@@ -102,6 +102,33 @@ function ReviewsCarousel({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** A link that stays in the app for a page of this site, jumps for a #section and opens other sites normally. */
+function HeroLink({
+  href,
+  className,
+  children,
+  onClick,
+}: {
+  href: string;
+  className: string;
+  children: React.ReactNode;
+  onClick?: () => void;
+}) {
+  if (href.startsWith("/") && !href.startsWith("//")) {
+    return (
+      <Link className={className} to={href} onClick={onClick}>
+        {children}
+      </Link>
+    );
+  }
+  const external = /^https?:\/\//.test(href);
+  return (
+    <a className={className} href={href} onClick={onClick} {...(external ? { target: "_blank", rel: "noopener" } : {})}>
+      {children}
+    </a>
+  );
+}
+
 /** One guest review; a long one is cut after a few lines with a Read more button. */
 function ReviewCard({ review }: { review: { rating: number; text?: string; name: string; google?: boolean } }) {
   const [open, setOpen] = useState(false);
@@ -269,6 +296,10 @@ export default function Landing() {
   const logo = restaurant.logoUrl || `${ASSET}/logo.jpeg`;
 
   const serveItems = c?.serve.items.length ? c.serve.items : FALLBACK_SERVE;
+  // The main hero button goes to the order page unless the owner chose another link; it is hidden by its own switch
+  // (and, while it still points at the order page, by the "Order now" buttons switch).
+  const primaryHref = c?.hero.primaryUrl || "/order";
+  const showPrimary = c?.hero.primaryShow !== false && (primaryHref !== "/order" || showOrder);
   const heroSubtitle = c?.hero.subtitle || restaurant.tagline || "";
   const storyText = c?.story.text || restaurant.aboutText || "";
   // The story is written as paragraphs: a new line starts a new one.
@@ -343,11 +374,11 @@ export default function Landing() {
                   )}
                 </li>
               ))}
-              {showOrder && (
+              {showPrimary && (
                 <li className="nav__item">
-                  <Link className="nav__link nav__link--cta" to="/order" onClick={() => setNavOpen(false)}>
+                  <HeroLink className="nav__link nav__link--cta" href={primaryHref} onClick={() => setNavOpen(false)}>
                     {c?.hero.primaryLabel || "Order Now"}
-                  </Link>
+                  </HeroLink>
                 </li>
               )}
             </ul>
@@ -398,14 +429,16 @@ export default function Landing() {
               </p>
             )}
             <div className="hero__actions">
-              {showOrder && (
-                <Link className="btn btn--primary btn--lg" to="/order">
+              {showPrimary && (
+                <HeroLink className="btn btn--primary btn--lg" href={primaryHref}>
                   {c?.hero.primaryLabel || "Order Now"}
-                </Link>
+                </HeroLink>
               )}
-              <a className="btn btn--secondary btn--lg" href="#menu">
-                {c?.hero.secondaryLabel || "Explore Menu"}
-              </a>
+              {c?.hero.secondaryShow !== false && (
+                <HeroLink className="btn btn--secondary btn--lg" href={c?.hero.secondaryUrl || "#menu"}>
+                  {c?.hero.secondaryLabel || "Explore Menu"}
+                </HeroLink>
+              )}
             </div>
           </div>
         </section>

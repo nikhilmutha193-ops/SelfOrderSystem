@@ -8,6 +8,9 @@ import {
   countSchema,
   foodParams,
   idParams,
+  syncSchema,
+  disposableRulesSchema,
+  disposalSchema,
   movementSchema,
   purchaseSchema,
   rangeQuery,
@@ -49,6 +52,16 @@ export const itemLedger = asyncHandler(async (req: Request, res: Response) => {
 export const postMovement = asyncHandler(async (req: Request, res: Response) => {
   const input = parse(movementSchema, req.body);
   res.status(201).json(await inventory.postMovement(getContext(req), input));
+});
+
+export const createDisposal = asyncHandler(async (req: Request, res: Response) => {
+  const input = parse(disposalSchema, req.body);
+  res.status(201).json(await inventory.createDisposal(getContext(req), input));
+});
+
+export const listDisposals = asyncHandler(async (req: Request, res: Response) => {
+  const { from, to } = parse(rangeQuery, req.query);
+  res.json(await inventory.listDisposals(getContext(req), from, to));
 });
 
 export const listRecipes = asyncHandler(async (req: Request, res: Response) => {
@@ -107,6 +120,20 @@ export const getSettings = asyncHandler(async (req: Request, res: Response) => {
 export const updateSettings = asyncHandler(async (req: Request, res: Response) => {
   const { autoSoldOut } = parse(settingsSchema, req.body);
   res.json(await inventory.updateSettings(getContext(req), autoSoldOut));
+});
+
+export const getDisposableRules = asyncHandler(async (req: Request, res: Response) => {
+  res.json(await inventory.getDisposableRules(getContext(req)));
+});
+
+export const saveDisposableRules = asyncHandler(async (req: Request, res: Response) => {
+  const input = parse(disposableRulesSchema, req.body);
+  res.json(await inventory.saveDisposableRules(getContext(req), input));
+});
+
+export const syncStock = asyncHandler(async (req: Request, res: Response) => {
+  const input = parse(syncSchema, req.body);
+  res.json(await inventory.syncStock(getContext(req), input));
 });
 
 export const previewImport = asyncHandler(async (req: Request, res: Response) => {

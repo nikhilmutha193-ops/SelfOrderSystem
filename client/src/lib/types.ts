@@ -803,6 +803,10 @@ export interface LandingContent {
     showSubtitle: boolean;
     primaryLabel: string;
     secondaryLabel: string;
+    primaryShow?: boolean;
+    primaryUrl?: string;
+    secondaryShow?: boolean;
+    secondaryUrl?: string;
     eyebrowColor: string;
     headlineColor: string;
     subtitleColor: string;
@@ -1187,8 +1191,17 @@ export type StockUnit =
   | "tray"
   | "bunch";
 
+export interface DisposableRule {
+  stockItemId: string;
+  orderTypes: ("dine-in" | "takeaway" | "delivery")[];
+  per: "dish" | "order";
+  quantity: number;
+}
+
 export interface StockItem {
   _id: string;
+  /** `disposable` items (plates, cups, cutlery) are on the Disposables tab. */
+  category?: "ingredient" | "disposable";
   name: string;
   unit: StockUnit;
   purchaseUnit: string;
@@ -1199,14 +1212,52 @@ export interface StockItem {
   onHand: number;
   low: boolean;
   value: number;
+  /** The dishes whose recipe uses this item (a modifier option's extra names the option). */
+  usedIn?: {
+    foodItemId: string;
+    name: string;
+    isActive: boolean;
+    quantity: number;
+    key: boolean;
+    modifier?: string;
+  }[];
 }
 
 export type StockItemInput = Pick<
   StockItem,
   "name" | "unit" | "purchaseUnit" | "purchaseFactor" | "reorderLevel" | "isActive"
->;
+> & { category?: "ingredient" | "disposable" };
 
-export type StockMovementType = "opening" | "purchase" | "consumption" | "reversal" | "wastage" | "adjustment";
+export type StockMovementType =
+  | "opening"
+  | "purchase"
+  | "consumption"
+  | "reversal"
+  | "wastage"
+  | "adjustment"
+  | "disposal";
+
+export type DisposalReason = "expired" | "spoiled" | "damaged" | "spilled" | "returned" | "other";
+
+export interface DisposalRow {
+  _id: string;
+  stockItemId: string;
+  name: string;
+  unit: StockUnit;
+  quantity: number;
+  value: number;
+  reason: DisposalReason;
+  note: string;
+  byName: string;
+  createdAt: string;
+}
+
+export interface DisposalList {
+  from: string;
+  to: string;
+  rows: DisposalRow[];
+  totalValue: number;
+}
 
 export interface StockMovement {
   _id: string;

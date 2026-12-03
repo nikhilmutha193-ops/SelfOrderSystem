@@ -24,6 +24,11 @@ import {
   updateStockItem,
   updateVendor,
   usageReport,
+  createDisposal,
+  listDisposals,
+  getDisposableRules,
+  saveDisposableRules,
+  syncStock,
 } from "./inventory.controller";
 
 const router = Router();
@@ -37,6 +42,11 @@ router.put("/items/:id", updateStockItem);
 router.delete("/items/:id", deleteStockItem);
 router.get("/items/:id/movements", itemLedger);
 router.post("/movements", postMovement);
+router.post("/sync", syncStock);
+router.get("/disposable-rules", getDisposableRules);
+router.put("/disposable-rules", saveDisposableRules);
+router.get("/disposals", listDisposals);
+router.post("/disposals", createDisposal);
 router.get("/recipes", listRecipes);
 router.put("/recipes/:foodItemId", saveRecipe);
 router.get("/vendors", listVendors);

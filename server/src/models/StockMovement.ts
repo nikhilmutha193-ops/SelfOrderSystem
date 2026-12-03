@@ -1,6 +1,6 @@
 import { model, Schema, Types } from "mongoose";
 
-export type StockMovementType = "opening" | "purchase" | "consumption" | "reversal" | "wastage" | "adjustment";
+export type StockMovementType = "opening" | "purchase" | "consumption" | "reversal" | "wastage" | "adjustment" | "disposal";
 
 export interface IStockMovement {
   _id: Types.ObjectId;
@@ -14,6 +14,8 @@ export interface IStockMovement {
   purchaseId?: Types.ObjectId | null;
   countId?: Types.ObjectId | null;
   note?: string;
+  /** Why stock was disposed of (expired, spoiled, damaged ...); only on `disposal` movements. */
+  reason?: string;
   byName?: string;
   createdAt: Date;
 }
@@ -24,7 +26,7 @@ const stockMovementSchema = new Schema<IStockMovement>(
     stockItemId: { type: Schema.Types.ObjectId, ref: "StockItem", required: true },
     type: {
       type: String,
-      enum: ["opening", "purchase", "consumption", "reversal", "wastage", "adjustment"],
+      enum: ["opening", "purchase", "consumption", "reversal", "wastage", "adjustment", "disposal"],
       required: true,
     },
     quantity: { type: Number, required: true },
@@ -34,6 +36,7 @@ const stockMovementSchema = new Schema<IStockMovement>(
     purchaseId: { type: Schema.Types.ObjectId, ref: "Purchase", default: null },
     countId: { type: Schema.Types.ObjectId, ref: "StockCount", default: null },
     note: { type: String, trim: true },
+    reason: { type: String, trim: true },
     byName: { type: String },
   },
   { timestamps: { createdAt: true, updatedAt: false } }

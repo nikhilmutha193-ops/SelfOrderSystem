@@ -40,6 +40,16 @@ export const updateLandingContent = asyncHandler(async (req: Request, res: Respo
       doc.set(key, body[key]);
     }
   }
+  if (body.hero !== undefined) {
+    // Where a hero button goes: a place on this page, a page of this site, or another site; nothing that runs script.
+    for (const key of ["primaryUrl", "secondaryUrl"] as const) {
+      const value = typeof doc.hero[key] === "string" ? doc.hero[key].trim() : "";
+      if (value && !/^(#[A-Za-z0-9_-]+|\/[^\s]*|https?:\/\/[^\s]+)$/.test(value)) {
+        throw new HttpError(400, "A button link must start with #, / or https://");
+      }
+      doc.hero[key] = value;
+    }
+  }
   if (body.nav !== undefined) {
     // Links go to a place on this page, a page of this site, or another site: nothing that runs script.
     const links = ((body.nav as { items?: unknown[] })?.items ?? []) as { label?: unknown; href?: unknown; visible?: unknown }[];

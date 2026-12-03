@@ -52,3 +52,15 @@ describe("landing page search tags and embed codes", () => {
     expect((await api().get("/api/landing/seo-head")).text).toMatch(/^<title>.+<\/title>/);
   });
 });
+
+describe("hero buttons", () => {
+  it("saves show and link for each button, and refuses a link that could run script", async () => {
+    const hero = (await api().get("/api/restaurant/landing-content").set(bearer(owner))).body.hero;
+    const res = await save({ hero: { ...hero, primaryShow: false, primaryUrl: "", secondaryUrl: "https://example.com/menu" } });
+    expect(res.status).toBe(200);
+    const got = (await api().get("/api/landing")).body.content.hero;
+    expect(got).toMatchObject({ primaryShow: false, secondaryShow: true, secondaryUrl: "https://example.com/menu" });
+    expect((await save({ hero: { ...hero, primaryUrl: "javascript:alert(1)" } })).status).toBe(400);
+    expect((await save({ hero: { ...hero, secondaryUrl: "#menu" } })).status).toBe(200);
+  });
+});

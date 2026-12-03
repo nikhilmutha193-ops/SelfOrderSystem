@@ -3,12 +3,13 @@ import { useState } from "react";
 import type { StockItem, StockItemInput, StockUnit } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { confirmDialog } from "../../../shared/ui/confirm";
-import { Download, FileUp } from "lucide-react";
+import { Download, FileUp, RefreshCw } from "lucide-react";
 
 import { Badge, Button, Card, ErrorText, Input, Select, Switch, TableWrap } from "../../../shared/ui/ui";
-import { inPurchaseUnits, MOVEMENT_LABEL, qty, rupees, STOCK_UNIT_OPTIONS, unitShort } from "../format";
+import { inPurchaseUnits, MOVEMENT_LABEL, purchaseWord, qty, rupees, STOCK_UNIT_OPTIONS, unitShort } from "../format";
 import {
   useCreateCount,
+  useCreatePurchase,
   useCreateStockItem,
   useDeleteStockItem,
   useInventorySettings,
@@ -21,6 +22,7 @@ import {
 import { downloadCurrentStock } from "../stockExport";
 import { downloadStockSample } from "../stockSample";
 import { StockImportDialog } from "./StockImportDialog";
+import { SyncStockDialog } from "./SyncStockDialog";
 
 const NO_ITEMS: StockItem[] = [];
 const BLANK: StockItemInput = {
@@ -169,7 +171,7 @@ function UpdateStockForm({ item, onDone }: { item: StockItem; onDone: () => void
   const [cost, setCost] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const unitWord = item.purchaseUnit || unitShort(item.unit);
+  const unitWord = purchaseWord(item);
   const pending = move.isPending || count.isPending;
 
   return (
@@ -287,7 +289,103 @@ function Ledger({ item }: { item: StockItem }) {
   );
 }
 
-export function StockTab({ canEdit }: { canEdit: boolean }) {
+/** Stock bought: how many came in and what each cost, so the average cost (and the Purchases list) stays right. */
+function BuyStockForm({ item, onDone }: { item: StockItem; onDone: () => void }) {
+  const buy = useCreatePurchase();
+  const unitWord = purchaseWord(item);
+  const [quantity, setQuantity] = useState("");
+  const [price, setPrice] = useState(item.avgCost > 0 ? String(item.avgCost * item.purchaseFactor) : "");
+  const [error, setError] = useState<string | null>(null);
+  const total = Number(quantity) > 0 && Number(price) >= 0 ? Number(quantity) * Number(price) : 0;
+  return (
+    <form
+      className="flex flex-wrap items-end gap-2 rounded-md bg-slate-50 p-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setError(null);
+        if (!(Number(quantity) > 0)) return setError("Enter how many came in");
+        if (price === "" || !(Number(price) >= 0)) return setError("Enter the price of one " + unitWord);
+        try {
+          await buy.mutateAsync({
+            lines: [{ stockItemId: item._id, quantity: Number(quantity), unitPrice: Number(price) }],
+          });
+          onDone();
+        } catch (err) {
+          setError(extractErrorMessage(err));
+        }
+      }}
+    >
+      <label className="text-sm font-medium text-slate-700">
+        Bought ({unitWord})
+        <Input
+          className="mt-1 !w-36"
+          type="number"
+          min={0}
+          step="any"
+          autoFocus
+          value={quantity}
+          onChange={(e) => setQuantity(e.target.value)}
+        />
+      </label>
+      <label className="text-sm font-medium text-slate-700">
+        Price of one {unitWord} (₹)
+        <Input
+          className="mt-1 !w-40"
+          type="number"
+          min={0}
+          step="any"
+          value={price}
+          onChange={(e) => setPrice(e.target.value)}
+        />
+      </label>
+      {total > 0 && <span className="pb-2 text-sm text-slate-600">Total {rupees(total)}</span>}
+      <Button type="submit" loading={buy.isPending}>
+        Add stock
+      </Button>
+      <Button type="button" variant="secondary" onClick={onDone}>
+        Cancel
+      </Button>
+      <div className="w-full">
+        <ErrorText>{error}</ErrorText>
+      </div>
+    </form>
+  );
+}
+
+/** The dishes that use a stock item, with how much one portion takes. */
+function DishesUsing({ item }: { item: StockItem }) {
+  const rows = item.usedIn ?? [];
+  return (
+    <div className="rounded-md bg-slate-50 p-3">
+      <p className="mb-2 text-sm font-medium text-slate-700">Dishes that use {item.name}</p>
+      <ul className="divide-y divide-slate-200 text-sm">
+        {rows.map((u, i) => (
+          <li key={`${u.foodItemId}-${i}`} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+            <span>
+              {u.name}
+              {u.modifier && <span className="text-slate-500"> (when {u.modifier} is chosen)</span>}
+              {u.key && <Badge tone="blue">Key</Badge>} {!u.isActive && <Badge tone="gray">Dish off</Badge>}
+            </span>
+            <span className="tabular-nums text-slate-600">{qty(u.quantity, item.unit)} per portion</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Quick starts on the Disposables tab: the usual things a restaurant hands out and throws away. */
+const DISPOSABLE_PRESETS = ["Plate", "Plastic cup", "Cutlery set", "Spoon", "Paper napkin", "Carry bag"];
+
+export function StockTab({
+  canEdit,
+  category = "ingredient",
+}: {
+  canEdit: boolean;
+  /** `disposable` lists only plates, cups and cutlery; the Stock tab lists the ingredients only. */
+  category?: "ingredient" | "disposable";
+}) {
+  const disposables = category === "disposable";
   const items = useStockItems();
   const settings = useInventorySettings();
   const saveSettings = useSaveInventorySettings();
@@ -296,14 +394,15 @@ export function StockTab({ canEdit }: { canEdit: boolean }) {
   const remove = useDeleteStockItem();
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [open, setOpen] = useState<{
     id: string;
-    panel: "update" | "history";
+    panel: "update" | "history" | "dishes" | "buy";
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showInactive, setShowInactive] = useState(false);
-  const allItems = items.data ?? NO_ITEMS;
+  const allItems = (items.data ?? NO_ITEMS).filter((i) => (i.category ?? "ingredient") === category);
   const inactiveCount = allItems.filter((i) => !i.isActive).length;
   const list = showInactive ? allItems : allItems.filter((i) => i.isActive);
   const lowCount = list.filter((i) => i.low).length;
@@ -328,6 +427,7 @@ export function StockTab({ canEdit }: { canEdit: boolean }) {
               <span className="font-semibold">{rupees(list.reduce((s, i) => s + i.value, 0))}</span>
               {lowCount > 0 && <span className="ml-2 font-semibold text-red-600">{lowCount} running low</span>}
             </p>
+            {!disposables && (
             <div className="mt-3 flex items-center gap-3">
               <Switch
                 id="auto-sold-out"
@@ -344,6 +444,7 @@ export function StockTab({ canEdit }: { canEdit: boolean }) {
                 Mark dishes sold out when a key ingredient runs out
               </label>
             </div>
+            )}
             {inactiveCount > 0 && (
               <label className="mt-2 flex items-center gap-2 text-sm text-slate-700">
                 <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
@@ -356,27 +457,68 @@ export function StockTab({ canEdit }: { canEdit: boolean }) {
             <Button variant="secondary" icon={Download} onClick={() => void downloadCurrentStock(list)}>
               Export Excel
             </Button>
-            <Button variant="secondary" icon={Download} onClick={() => void downloadStockSample()}>
-              Sample Excel
-            </Button>
+            {!disposables && (
+              <Button variant="secondary" icon={Download} onClick={() => void downloadStockSample()}>
+                Sample Excel
+              </Button>
+            )}
             {canEdit && (
+              <Button variant="secondary" icon={RefreshCw} onClick={() => setSyncing(true)}>
+                Sync stock
+              </Button>
+            )}
+            {canEdit && !disposables && (
               <Button variant="secondary" icon={FileUp} onClick={() => setImporting(true)}>
                 Import Excel
               </Button>
             )}
-            {canEdit && !adding && <Button onClick={() => setAdding(true)}>Add stock item</Button>}
+            {canEdit && !adding && (
+              <Button onClick={() => setAdding(true)}>{disposables ? "Add disposable item" : "Add stock item"}</Button>
+            )}
           </div>
         </div>
         <StockImportDialog open={importing} onClose={() => setImporting(false)} />
+        <SyncStockDialog open={syncing} items={list} onClose={() => setSyncing(false)} />
+        {canEdit && disposables && !adding && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="text-sm text-slate-500">Quick add:</span>
+            {DISPOSABLE_PRESETS.filter((n) => !allItems.some((i) => i.name.toLowerCase() === n.toLowerCase())).map(
+              (name) => (
+                <Button
+                  key={name}
+                  size="sm"
+                  variant="secondary"
+                  disabled={create.isPending}
+                  onClick={() =>
+                    run(
+                      () =>
+                        create.mutateAsync({
+                          ...BLANK,
+                          name,
+                          unit: "pcs",
+                          purchaseUnit: "pcs",
+                          purchaseFactor: 1,
+                          category: "disposable",
+                        }),
+                      () => {}
+                    )
+                  }
+                >
+                  + {name}
+                </Button>
+              )
+            )}
+          </div>
+        )}
         {adding && (
           <div className="mt-4">
             <ItemForm
-              initial={BLANK}
+              initial={disposables ? { ...BLANK, unit: "pcs", purchaseUnit: "pcs", purchaseFactor: 1, category } : BLANK}
               saving={create.isPending}
               onCancel={() => setAdding(false)}
               onSave={(input) =>
                 run(
-                  () => create.mutateAsync(input),
+                  () => create.mutateAsync({ ...input, category }),
                   () => setAdding(false)
                 )
               }
@@ -434,7 +576,9 @@ export function StockTab({ canEdit }: { canEdit: boolean }) {
               {list.length === 0 && (
                 <tr>
                   <td colSpan={6} className="py-6 text-center text-slate-400">
-                    Add the ingredients you buy, then give each dish a recipe.
+                    {disposables
+                      ? "Add the plates, cups and cutlery you buy, then set how many an order uses below."
+                      : "Add the ingredients you buy, then give each dish a recipe."}
                   </td>
                 </tr>
               )}
@@ -460,8 +604,8 @@ function StockRow({
   item: StockItem;
   canEdit: boolean;
   editing: boolean;
-  open: "update" | "history" | null;
-  onOpen: (panel: "update" | "history" | null) => void;
+  open: "update" | "history" | "dishes" | "buy" | null;
+  onOpen: (panel: "update" | "history" | "dishes" | "buy" | null) => void;
   onEdit: (on: boolean) => void;
   onSave: (input: StockItemInput) => void;
   saving: boolean;
@@ -474,6 +618,16 @@ function StockRow({
         <td>
           <span className="font-medium text-slate-800">{item.name}</span> {item.low && <Badge tone="red">Low</Badge>}{" "}
           {!item.isActive && <Badge tone="gray">Not in use</Badge>}
+          {(item.usedIn?.length ?? 0) > 0 && (
+            <button
+              type="button"
+              className="mt-0.5 block text-xs text-slate-500 underline"
+              onClick={() => onOpen(open === "dishes" ? null : "dishes")}
+            >
+              Used in {new Set(item.usedIn!.map((u) => u.foodItemId)).size} dish
+              {new Set(item.usedIn!.map((u) => u.foodItemId)).size === 1 ? "" : "es"}
+            </button>
+          )}
         </td>
         <td className="text-right tabular-nums">
           {qty(item.onHand, item.unit)}
@@ -484,13 +638,22 @@ function StockRow({
         </td>
         <td className="text-right tabular-nums">
           {rupees(item.avgCost * item.purchaseFactor)}
-          <span className="text-xs text-slate-400">/{item.purchaseUnit || unitShort(item.unit)}</span>
+          <span className="text-xs text-slate-400">/{purchaseWord(item)}</span>
         </td>
         <td className="text-right tabular-nums">{rupees(item.value)}</td>
         <td>
           <div className="flex flex-wrap justify-end gap-x-3 gap-y-1 text-xs font-medium">
             {canEdit && (
               <>
+                {item.category === "disposable" && (
+                  <button
+                    type="button"
+                    className="rounded-md px-2 py-1 text-sm font-medium transition-colors text-emerald-700 hover:bg-emerald-50"
+                    onClick={() => onOpen("buy")}
+                  >
+                    Add stock
+                  </button>
+                )}
                 <button
                   type="button"
                   className="rounded-md px-2 py-1 text-sm font-medium transition-colors text-orange-700 hover:bg-orange-50"
@@ -531,6 +694,10 @@ function StockRow({
               <ItemForm initial={item} saving={saving} onSave={onSave} onCancel={() => onEdit(false)} />
             ) : open === "history" ? (
               <Ledger item={item} />
+            ) : open === "dishes" ? (
+              <DishesUsing item={item} />
+            ) : open === "buy" ? (
+              <BuyStockForm item={item} onDone={() => onOpen(null)} />
             ) : (
               open && <UpdateStockForm item={item} onDone={() => onOpen(null)} />
             )}

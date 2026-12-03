@@ -85,6 +85,14 @@ describe("stock items and recipes", () => {
         ],
       });
     expect(twice.status).toBe(400);
+
+    // Each stock item lists the dishes that use it.
+    const milk = await onHand("Milk");
+    expect(milk.usedIn).toEqual([
+      expect.objectContaining({ name: "Filter Coffee", quantity: 150, key: true }),
+      expect.objectContaining({ name: "Filter Coffee", quantity: 50, modifier: "Size: Large" }),
+    ]);
+    expect((await onHand("Oil")).usedIn).toEqual([expect.objectContaining({ name: "Masala Dosa", quantity: 10 })]);
   });
 
   it("keeps inventory to staff with the Inventory permission", async () => {
@@ -180,14 +188,14 @@ describe("consumption follows the kitchen", () => {
 });
 
 describe("average cost, counts and adjustments", () => {
-  it("re-averages the cost on a new purchase", async () => {
+  it("sets the cost to the latest purchase price", async () => {
     await api()
       .post(inv("/purchases"))
       .set(bearer(owner))
       .send({ lines: [{ stockItemId: stock.Milk, quantity: 5, unitPrice: 72 }] });
     const milk = await onHand("Milk");
     expect(milk.onHand).toBe(13100);
-    expect(milk.avgCost).toBeCloseTo((8100 * 0.06 + 5000 * 0.072) / 13100, 6);
+    expect(milk.avgCost).toBeCloseTo(0.072, 6);
   });
 
   it("records wastage with a reason and refuses it without one", async () => {
@@ -319,5 +327,97 @@ describe("deleting stock items", () => {
   it("404s deleting a stock item that doesn't exist", async () => {
     const res = await api().delete(inv(`/items/${stock.Oil.slice(0, -3)}abc`)).set(bearer(owner));
     expect(res.status).toBe(404);
+  });
+});
+
+describe("disposal", () => {
+  it("takes stock off with a reason, lists it with its value, and refuses more than is in stock", async () => {
+    const id = (await api().post(inv("/items")).set(bearer(owner)).send({ name: "Curd", unit: "g" })).body._id;
+    await api().post(inv("/movements")).set(bearer(owner)).send({ stockItemId: id, type: "opening", quantity: 1000, unitCost: 0.1 });
+
+    const post = (body: object) => api().post(inv("/disposals")).set(bearer(owner)).send({ stockItemId: id, ...body });
+    expect((await post({ quantity: 200 })).status).toBe(400);
+    expect((await post({ quantity: 0, reason: "expired" })).status).toBe(400);
+    expect((await post({ quantity: 5000, reason: "expired" })).status).toBe(409);
+
+    const ok = await post({ quantity: 300, reason: "spoiled", note: "Fridge was off" });
+    expect(ok.status).toBe(201);
+    expect(ok.body).toMatchObject({ name: "Curd", quantity: 300, reason: "spoiled", value: 30 });
+    expect((await onHand("Curd")).onHand).toBe(700);
+
+    const list = await api().get(inv("/disposals")).set(bearer(owner));
+    expect(list.status).toBe(200);
+    expect(list.body.rows[0]).toMatchObject({ name: "Curd", quantity: 300, reason: "spoiled", note: "Fridge was off" });
+    expect(list.body.totalValue).toBeGreaterThanOrEqual(30);
+
+    const ledger = await api().get(inv(`/items/${id}/movements`)).set(bearer(owner));
+    expect(ledger.body.movements.some((m: { type: string }) => m.type === "disposal")).toBe(true);
+  });
+});
+
+describe("disposables used by orders", () => {
+  it("keeps plates and cups apart from ingredients and takes them off by the order rules", async () => {
+    const make = async (name: string) =>
+      (await api().post(inv("/items")).set(bearer(owner)).send({ name, unit: "pcs", category: "disposable" })).body._id as string;
+    const plate = await make("Paper plate");
+    const bag = await make("Carry bag");
+    const stockIn = (id: string) =>
+      api().post(inv("/movements")).set(bearer(owner)).send({ stockItemId: id, type: "opening", quantity: 100, unitCost: 2 });
+    await stockIn(plate);
+    await stockIn(bag);
+    expect((await onHand("Paper plate")).category).toBe("disposable");
+
+    // Rules can only use disposable items.
+    const rule = (stockItemId: string, per: string, quantity: number, orderTypes = ["takeaway"]) => ({
+      stockItemId,
+      per,
+      quantity,
+      orderTypes,
+    });
+    const ingredient = stock.Milk;
+    expect(
+      (await api().put(inv("/disposable-rules")).set(bearer(owner)).send({ rules: [rule(ingredient, "dish", 1)] })).status
+    ).toBe(400);
+    const saved = await api()
+      .put(inv("/disposable-rules"))
+      .set(bearer(owner))
+      .send({ rules: [rule(plate, "dish", 1), rule(bag, "order", 1)] });
+    expect(saved.status).toBe(200);
+    expect((await api().get(inv("/disposable-rules")).set(bearer(owner))).body.rules).toHaveLength(2);
+
+    // A takeaway order of 3 dishes: 3 plates, and one bag once, even when a second round goes out.
+    const orderId = await counterOrder(owner, [{ foodItemId: world.food.dosa, quantity: 3 }]);
+    expect((await onHand("Paper plate")).onHand).toBe(97);
+    expect((await onHand("Carry bag")).onHand).toBe(99);
+    await api().post(`/api/orders/${orderId}/items`).set(bearer(owner)).send({ items: [{ foodItemId: world.food.dosa, quantity: 2 }] });
+    await api().post(`/api/orders/${orderId}/kot/print`).set(bearer(owner));
+    expect((await onHand("Paper plate")).onHand).toBe(95);
+    expect((await onHand("Carry bag")).onHand).toBe(99);
+  });
+});
+
+describe("sync stock by count and value", () => {
+  it("sets the stock to the current count and the cost from the value, and refuses a value with no count", async () => {
+    const id = (await api().post(inv("/items")).set(bearer(owner)).send({ name: "Tissue box", unit: "pcs" })).body._id;
+    await api().post(inv("/movements")).set(bearer(owner)).send({ stockItemId: id, type: "opening", quantity: 10, unitCost: 5 });
+    const sync = (lines: object[], note?: string) => api().post(inv("/sync")).set(bearer(owner)).send({ lines, note });
+
+    expect((await sync([{ stockItemId: id }])).status).toBe(400);
+    expect((await sync([{ stockItemId: id, counted: 0, value: 50 }])).body.message).toMatch(/needs a count above zero/);
+
+    // 8 counted, worth 80 in all: the cost becomes 10 each.
+    const both = await sync([{ stockItemId: id, counted: 8, value: 80 }], "Month end");
+    expect(both.status).toBe(200);
+    expect(both.body).toMatchObject({ counted: 1, costsChanged: 1 });
+    const item = await onHand("Tissue box");
+    expect(item.onHand).toBe(8);
+    expect(item.avgCost).toBe(10);
+    expect(item.value).toBe(80);
+
+    // Value only: the count stays, the cost changes.
+    expect((await sync([{ stockItemId: id, value: 40 }])).status).toBe(200);
+    const after = await onHand("Tissue box");
+    expect(after.onHand).toBe(8);
+    expect(after.avgCost).toBe(5);
   });
 });

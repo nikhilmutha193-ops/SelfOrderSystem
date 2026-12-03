@@ -39,19 +39,16 @@ function BarChart({
   valueFormat?: (n: number) => string;
 }) {
   const max = Math.max(1, ...data.map((d) => d.value));
-  // Long ranges (e.g. 90 days) get thin bars that fit the card, and a label only every few bars.
+  // The bars share the card's width, whatever the number of bars, so the chart never pushes the page sideways. A long
+  // series (24 hours, 30 or 90 days) gets thinner bars and a label only every few bars.
   const dense = data.length > 31;
-  const labelEvery = dense ? Math.ceil(data.length / 8) : 1;
+  const labelEvery = data.length > 12 ? Math.ceil(data.length / 8) : 1;
   const format = (n: number) => (valueFormat ? valueFormat(n) : String(n));
   return (
-    <div>
-      <div className={`flex items-end overflow-x-auto ${dense ? "gap-px" : "gap-1"}`} style={{ height: 130 }}>
+    <div className="min-w-0">
+      <div className={`flex items-end ${dense ? "gap-px" : "gap-1"}`} style={{ height: 130 }}>
         {data.map((d, i) => (
-          <div
-            key={i}
-            className={`flex h-full flex-1 items-end ${dense ? "min-w-[2px]" : "min-w-[24px]"}`}
-            title={`${d.label}: ${format(d.value)}`}
-          >
+          <div key={i} className="flex h-full min-w-0 flex-1 items-end" title={`${d.label}: ${format(d.value)}`}>
             <div
               className="w-full rounded-t-sm transition-opacity hover:opacity-80"
               style={{ height: `${(d.value / max) * 100}%`, minHeight: d.value > 0 ? 2 : 0, background: color }}
@@ -61,9 +58,11 @@ function BarChart({
       </div>
       <div className={`mt-1 flex ${dense ? "gap-px" : "gap-1"}`}>
         {data.map((d, i) => (
-          <div key={i} className={`flex flex-1 justify-center ${dense ? "min-w-[2px]" : "min-w-[24px]"}`}>
+          <div key={i} className="relative h-4 min-w-0 flex-1">
             {i % labelEvery === 0 && (
-              <span className="whitespace-nowrap text-[10px] text-slate-400 tabular-nums">{d.label}</span>
+              <span className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] text-slate-400 tabular-nums">
+                {d.label}
+              </span>
             )}
           </div>
         ))}

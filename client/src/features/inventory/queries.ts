@@ -10,8 +10,10 @@ export const inventoryKeys = {
   vendors: ["inventory", "vendors"] as const,
   purchases: (range: DateRange) => ["inventory", "purchases", range] as const,
   counts: ["inventory", "counts"] as const,
+  disposals: (range: DateRange) => ["inventory", "disposals", range] as const,
   usage: (range: DateRange) => ["inventory", "usage", range] as const,
   settings: ["inventory", "settings"] as const,
+  disposableRules: ["inventory", "disposable-rules"] as const,
 };
 
 export const useStockItems = () => useQuery({ queryKey: inventoryKeys.items, queryFn: inventoryApi.items });
@@ -30,6 +32,12 @@ export const useCounts = () => useQuery({ queryKey: inventoryKeys.counts, queryF
 
 export const useUsage = (range: DateRange) =>
   useQuery({ queryKey: inventoryKeys.usage(range), queryFn: () => inventoryApi.usage(range) });
+
+export const useDisposals = (range: DateRange) =>
+  useQuery({ queryKey: inventoryKeys.disposals(range), queryFn: () => inventoryApi.disposals(range) });
+
+export const useDisposableRules = () =>
+  useQuery({ queryKey: inventoryKeys.disposableRules, queryFn: inventoryApi.disposableRules });
 
 export const useInventorySettings = () =>
   useQuery({ queryKey: inventoryKeys.settings, queryFn: inventoryApi.settings });
@@ -54,5 +62,8 @@ export const useMoveStock = () => useInventoryMutation(inventoryApi.move);
 export const useSaveRecipe = () => useInventoryMutation(inventoryApi.saveRecipe);
 export const useCreateVendor = () => useInventoryMutation(inventoryApi.createVendor);
 export const useCreatePurchase = () => useInventoryMutation(inventoryApi.createPurchase);
+export const useSyncStock = () => useInventoryMutation(inventoryApi.syncStock);
+export const useSaveDisposableRules = () => useInventoryMutation(inventoryApi.saveDisposableRules);
+export const useCreateDisposal = () => useInventoryMutation(inventoryApi.createDisposal);
 export const useCreateCount = () => useInventoryMutation(inventoryApi.createCount);
 export const useSaveInventorySettings = () => useInventoryMutation(inventoryApi.saveSettings);

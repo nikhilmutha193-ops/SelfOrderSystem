@@ -10,6 +10,10 @@ import type {
   StockMovement,
   UsageReport,
   Vendor,
+  DisposableRule,
+  DisposalList,
+  DisposalReason,
+  DisposalRow,
 } from "../../lib/types";
 import { api } from "../../shared/api/client";
 
@@ -142,8 +146,20 @@ export const inventoryApi = {
   counts: () => api.get<StockCountRecord[]>("/inventory/counts").then((res) => res.data),
   createCount: (input: { note?: string; lines: { stockItemId: string; counted: number }[] }) =>
     api.post<StockCountRecord>("/inventory/counts", input).then((res) => res.data),
+  disposals: (range: DateRange) =>
+    api.get<DisposalList>("/inventory/disposals", { params: range }).then((res) => res.data),
+  createDisposal: (input: { stockItemId: string; quantity: number; reason: DisposalReason; note?: string }) =>
+    api.post<DisposalRow>("/inventory/disposals", input).then((res) => res.data),
   usage: (range: DateRange) =>
     api.get<UsageReport>("/inventory/reports/usage", { params: range }).then((res) => res.data),
+  syncStock: (input: { note?: string; lines: { stockItemId: string; counted?: number; value?: number }[] }) =>
+    api
+      .post<{ counted: number; costsChanged: number; variance: number }>("/inventory/sync", input)
+      .then((res) => res.data),
+  disposableRules: () =>
+    api.get<{ rules: DisposableRule[] }>("/inventory/disposable-rules").then((res) => res.data),
+  saveDisposableRules: (rules: DisposableRule[]) =>
+    api.put<{ rules: DisposableRule[] }>("/inventory/disposable-rules", { rules }).then((res) => res.data),
   settings: () => api.get<{ autoSoldOut: boolean }>("/inventory/settings").then((res) => res.data),
   saveSettings: (autoSoldOut: boolean) =>
     api.put<{ autoSoldOut: boolean }>("/inventory/settings", { autoSoldOut }).then((res) => res.data),

@@ -18,6 +18,11 @@ export interface ILandingContent {
     showSubtitle: boolean;
     primaryLabel: string;
     secondaryLabel: string;
+    /** The two buttons under the headline: shown or hidden, and where they go ("" = the order page / the menu section). */
+    primaryShow: boolean;
+    primaryUrl: string;
+    secondaryShow: boolean;
+    secondaryUrl: string;
     eyebrowColor: string;
     headlineColor: string;
     subtitleColor: string;
@@ -167,6 +172,10 @@ const landingContentSchema = new Schema<ILandingContent>(
       showSubtitle: { type: Boolean, default: true },
       primaryLabel: { type: String, default: "Order Now" },
       secondaryLabel: { type: String, default: "Explore Menu" },
+      primaryShow: { type: Boolean, default: true },
+      primaryUrl: { type: String, default: "" },
+      secondaryShow: { type: Boolean, default: true },
+      secondaryUrl: { type: String, default: "" },
       eyebrowColor: { type: String, default: "" },
       headlineColor: { type: String, default: "" },
       subtitleColor: { type: String, default: "" },

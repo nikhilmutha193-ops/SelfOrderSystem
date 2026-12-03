@@ -36,6 +36,14 @@ export function qty(n: number, unit: StockUnit) {
   return `${Number(n.toFixed(3)).toLocaleString()} ${unitShort(unit)}`;
 }
 
+/**
+ * What a purchase is counted in: the purchase unit only when it really holds more than one counting unit (a box of
+ * 50 pcs). With one per purchase unit the item is bought by the piece, kg, litre ... so its own unit is the word.
+ */
+export function purchaseWord(item: Pick<StockItem, "purchaseUnit" | "purchaseFactor" | "unit">) {
+  return item.purchaseUnit && item.purchaseFactor > 1 ? item.purchaseUnit : unitShort(item.unit);
+}
+
 export function inPurchaseUnits(n: number, item: Pick<StockItem, "purchaseFactor" | "purchaseUnit">) {
   if (!item.purchaseUnit || item.purchaseFactor <= 1) return null;
   return `${Number((n / item.purchaseFactor).toFixed(2)).toLocaleString()} ${item.purchaseUnit}`;
@@ -61,4 +69,14 @@ export const MOVEMENT_LABEL = {
   reversal: "Returned (cancelled)",
   wastage: "Wastage",
   adjustment: "Adjustment",
+  disposal: "Disposal",
+} as const;
+
+export const DISPOSAL_REASON_LABEL = {
+  expired: "Expired",
+  spoiled: "Spoiled",
+  damaged: "Damaged",
+  spilled: "Spilled or dropped",
+  returned: "Returned to the vendor",
+  other: "Other",
 } as const;

@@ -38,6 +38,8 @@ export const stockItemSchema = z.object({
     .min(0, { error: "Reorder level can't be negative" })
     .default(0),
   isActive: z.boolean().default(true),
+  /** Left out, it keeps what the item already is (new items are ingredients). */
+  category: z.enum(["ingredient", "disposable"]).optional(),
 });
 
 export const movementSchema = z
@@ -58,6 +60,18 @@ export const movementSchema = z
     error: "Add a reason for wastage or adjustments",
     path: ["note"],
   });
+
+export const DISPOSAL_REASONS = ["expired", "spoiled", "damaged", "spilled", "returned", "other"] as const;
+
+/** Stock thrown away or sent back (expired, spoiled, damaged ...), kept apart from wastage in the kitchen. */
+export const disposalSchema = z.object({
+  stockItemId: objectId("Choose a stock item"),
+  quantity: z
+    .number({ error: "Enter a quantity" })
+    .refine((n) => Number.isFinite(n) && n > 0, { error: "Enter a quantity above zero" }),
+  reason: z.enum(DISPOSAL_REASONS, { error: "Choose why it is being disposed of" }),
+  note,
+});
 
 export const recipeSchema = z.object({
   lines: z.array(
@@ -124,9 +138,44 @@ export const countSchema = z.object({
     .min(1, { error: "Count at least one item" }),
 });
 
+/** Sync: make stock match what is really there, by count and by value (what that stock is worth in rupees). */
+export const syncSchema = z.object({
+  note,
+  lines: z
+    .array(
+      z
+        .object({
+          stockItemId: objectId("Choose a stock item"),
+          counted: z.number({ error: "Enter the current count" }).min(0, { error: "The count can't be negative" }).optional(),
+          value: z.number({ error: "Enter the value in rupees" }).min(0, { error: "The value can't be negative" }).optional(),
+        })
+        .refine((l) => l.counted !== undefined || l.value !== undefined, { error: "Give a count, a value or both" }),
+      { error: "Sync at least one item" }
+    )
+    .min(1, { error: "Sync at least one item" })
+    .max(2000, { error: "Sync at most 2000 items at a time" }),
+});
+
 export const rangeQuery = z.object({
   from: blankToUndefined(businessDate),
   to: blankToUndefined(businessDate),
+});
+
+export const disposableRulesSchema = z.object({
+  rules: z
+    .array(
+      z.object({
+        stockItemId: objectId("Choose a disposable item"),
+        orderTypes: z
+          .array(z.enum(["dine-in", "takeaway", "delivery"]))
+          .min(1, { error: "Choose at least one order type for each rule" }),
+        per: z.enum(["dish", "order"], { error: "Choose per dish or per order" }),
+        quantity: z
+          .number({ error: "Enter how many are used" })
+          .refine((n) => Number.isFinite(n) && n > 0 && n <= 100, { error: "Enter how many are used (up to 100)" }),
+      })
+    )
+    .max(20, { error: "You can add up to 20 rules" }),
 });
 
 export const settingsSchema = z.object({
@@ -135,10 +184,13 @@ export const settingsSchema = z.object({
 
 export type StockItemInput = z.output<typeof stockItemSchema>;
 export type MovementInput = z.output<typeof movementSchema>;
+export type DisposableRulesInput = z.output<typeof disposableRulesSchema>;
+export type DisposalInput = z.output<typeof disposalSchema>;
 export type RecipeInput = z.output<typeof recipeSchema>;
 export type VendorInput = z.output<typeof vendorSchema>;
 export type PurchaseInput = z.output<typeof purchaseSchema>;
 export type CountInput = z.output<typeof countSchema>;
+export type SyncInput = z.output<typeof syncSchema>;
 
 export const stockImportSchema = z.object({
   // One object per spreadsheet row: the header text as the key, the cell as the value.

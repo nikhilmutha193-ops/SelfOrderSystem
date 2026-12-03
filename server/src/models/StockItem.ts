@@ -17,6 +17,8 @@ export interface IStockItem {
   reorderLevel: number;
   avgCost: number;
   isActive: boolean;
+  /** `disposable` items (plates, plastic cups, cutlery) are listed on the Disposables tab and used up by order rules. */
+  category?: "ingredient" | "disposable";
   createdAt: Date;
   updatedAt: Date;
 }
@@ -31,6 +33,7 @@ const stockItemSchema = new Schema<IStockItem>(
     reorderLevel: { type: Number, default: 0, min: 0 },
     avgCost: { type: Number, default: 0, min: 0 },
     isActive: { type: Boolean, default: true },
+    category: { type: String, enum: ["ingredient", "disposable"], default: "ingredient" },
   },
   { timestamps: true }
 );

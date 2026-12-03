@@ -229,8 +229,17 @@ export interface ILoyaltySettings {
   expiryDays: number;
 }
 
+/** How many of a disposable item an order uses: per dish sent, or once per order, for the chosen order types. */
+export interface IDisposableRule {
+  stockItemId: Types.ObjectId;
+  orderTypes: ("dine-in" | "takeaway" | "delivery")[];
+  per: "dish" | "order";
+  quantity: number;
+}
+
 export interface IInventorySettings {
   autoSoldOut: boolean;
+  disposableRules?: IDisposableRule[];
 }
 
 export interface IBookingSettings {
@@ -580,7 +589,26 @@ const restaurantSchema = new Schema<IRestaurant>(
       default: () => ({}),
     },
     inventorySettings: {
-      type: new Schema<IInventorySettings>({ autoSoldOut: { type: Boolean, default: false } }, { _id: false }),
+      type: new Schema<IInventorySettings>(
+        {
+          autoSoldOut: { type: Boolean, default: false },
+          disposableRules: {
+            type: [
+              new Schema(
+                {
+                  stockItemId: { type: Schema.Types.ObjectId, ref: "StockItem", required: true },
+                  orderTypes: { type: [String], default: [] },
+                  per: { type: String, enum: ["dish", "order"], default: "dish" },
+                  quantity: { type: Number, default: 1, min: 0 },
+                },
+                { _id: false }
+              ),
+            ],
+            default: [],
+          },
+        },
+        { _id: false }
+      ),
       default: () => ({}),
     },
     bookingSettings: {

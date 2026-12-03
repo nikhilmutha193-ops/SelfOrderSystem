@@ -38,7 +38,7 @@ import { activateStoredAuth, api, clearStoredToken, setActiveAuth } from "../../
 import { useStaffTheme } from "../../shared/theme";
 import { TourProvider, useTour } from "../../shared/ui/PageTour";
 import { buttonClass } from "../../shared/ui/styles";
-import { IconButton } from "../../shared/ui/ui";
+import { IconButton, SearchInput } from "../../shared/ui/ui";
 
 const PINS_KEY = "selforder_admin_nav_pins";
 const COLLAPSE_KEY = "selforder_admin_nav_collapsed";
@@ -192,8 +192,32 @@ function NavList({
   const rowClass =
     mode === "full" ? "px-3" : mode === "rail" ? "justify-center" : "justify-center lg:justify-start lg:px-3";
   const pinnedSet = new Set(pinned.map((p) => p.to));
-  const sections: AdminNavGroup[] =
-    pinned.length > 0 && !editing ? [{ label: "Pinned", items: pinned }, ...groups] : groups;
+  // The search box at the top narrows the list to the pages whose name (or keywords) match; Enter opens the first one.
+  const navigate = useNavigate();
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const found = useMemo(() => {
+    if (!needle) return null;
+    const seen = new Set<string>();
+    const items: AdminNavItem[] = [];
+    for (const group of groups) {
+      for (const item of group.items) {
+        if (seen.has(item.to)) continue;
+        if (`${item.label} ${item.keywords ?? ""} ${group.label}`.toLowerCase().includes(needle)) {
+          seen.add(item.to);
+          items.push(item);
+        }
+      }
+    }
+    return items;
+  }, [groups, needle]);
+  const sections: AdminNavGroup[] = found
+    ? found.length > 0
+      ? [{ label: "Search results", items: found }]
+      : []
+    : pinned.length > 0 && !editing
+      ? [{ label: "Pinned", items: pinned }, ...groups]
+      : groups;
   const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsed);
   function save(next: Set<string>) {
     try {
@@ -223,26 +247,47 @@ function NavList({
 
   return (
     <nav aria-label="Admin" className="flex flex-col gap-4">
-      {foldable.length > 0 && (
-        <button
-          type="button"
-          onClick={toggleAll}
-          title={allShut ? "Expand all" : "Collapse all"}
-          aria-label={allShut ? "Expand all" : "Collapse all"}
-          className={`-mb-2 items-center justify-center self-end rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 ${headingRowClass}`}
-        >
-          {allShut ? (
-            <UnfoldVertical size={16} aria-hidden="true" />
-          ) : (
-            <FoldVertical size={16} aria-hidden="true" />
-          )}
-        </button>
+      <div className={`sticky top-0 z-10 -mx-1 items-center gap-1 bg-white px-1 pb-1 ${headingRowClass}`}>
+        <SearchInput
+          className="min-w-0 flex-1"
+          aria-label="Search pages"
+          placeholder="Search pages..."
+          value={query}
+          autoComplete="off"
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setQuery("");
+            if (e.key === "Enter" && found && found[0]) {
+              navigate(found[0].to);
+              setQuery("");
+              onNavigate?.();
+            }
+          }}
+        />
+        {foldable.length > 0 && !found && (
+          <button
+            type="button"
+            onClick={toggleAll}
+            title={allShut ? "Expand all" : "Collapse all"}
+            aria-label={allShut ? "Expand all" : "Collapse all"}
+            className="flex shrink-0 items-center justify-center rounded-md p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+          >
+            {allShut ? (
+              <UnfoldVertical size={18} aria-hidden="true" />
+            ) : (
+              <FoldVertical size={18} aria-hidden="true" />
+            )}
+          </button>
+        )}
+      </div>
+      {found && found.length === 0 && (
+        <p className={`px-3 text-sm text-slate-500 ${headingRowClass}`}>No page matches "{query.trim()}".</p>
       )}
       {sections.map((group, gi) => {
         const sectionId = group.section ? `s:${group.section}` : null;
-        const sectionShut = sectionId !== null && collapsed.has(sectionId);
+        const sectionShut = !found && sectionId !== null && collapsed.has(sectionId);
         const startsSection = !!group.section && group.section !== sections[gi - 1]?.section;
-        const groupShut = collapsed.has(`g:${group.label}`);
+        const groupShut = !found && collapsed.has(`g:${group.label}`);
         return (
           <div
             key={group.label}

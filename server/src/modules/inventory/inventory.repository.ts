@@ -4,7 +4,8 @@ import FoodItem, { IFoodItem } from "../../models/FoodItem";
 import OrderItem, { IOrderItem } from "../../models/OrderItem";
 import Purchase, { IPurchase } from "../../models/Purchase";
 import Recipe, { IRecipe } from "../../models/Recipe";
-import Restaurant from "../../models/Restaurant";
+import Order, { IOrder } from "../../models/Order";
+import Restaurant, { IDisposableRule } from "../../models/Restaurant";
 import StockCount, { IStockCount } from "../../models/StockCount";
 import StockItem, { IStockItem } from "../../models/StockItem";
 import StockMovement, { IStockMovement } from "../../models/StockMovement";
@@ -110,6 +111,14 @@ export class InventoryRepository {
     return StockMovement.find(this.scoped<IStockMovement>({ orderItemId: { $in: orderItemIds } })).lean();
   }
 
+  disposalsBetween(start: Date, end: Date) {
+    return StockMovement.find(
+      this.scoped<IStockMovement>({ type: "disposal", createdAt: { $gte: start, $lt: end } })
+    )
+      .sort({ createdAt: -1, _id: -1 })
+      .lean();
+  }
+
   usageBetween(start: Date, end: Date) {
     return StockMovement.aggregate<{ _id: { stockItemId: Types.ObjectId; type: string }; qty: number; value: number }>([
       { $match: { restaurantId: this.restaurantObjectId, createdAt: { $gte: start, $lt: end } } },
@@ -184,9 +193,31 @@ export class InventoryRepository {
     });
   }
 
+  findOrderBrief(orderId: string) {
+    return Order.findOne(this.scoped<IOrder>({ _id: orderId })).select("orderType").lean();
+  }
+
+  /** Disposables already taken off for an order under a once-per-order rule. */
+  async disposablesPostedForOrder(orderId: string): Promise<Set<string>> {
+    const rows = await StockMovement.find(
+      this.scoped<IStockMovement>({ orderId, reason: "disposable-order" })
+    )
+      .select("stockItemId")
+      .lean();
+    return new Set(rows.map((r) => r.stockItemId.toString()));
+  }
+
+  saveDisposableRules(rules: IDisposableRule[]) {
+    return Restaurant.findByIdAndUpdate(
+      this.restaurantId,
+      { $set: { "inventorySettings.disposableRules": rules } },
+      { new: true }
+    ).select("inventorySettings");
+  }
+
   findOrderItems(ids: (string | Types.ObjectId)[]) {
     return OrderItem.find(this.scoped<IOrderItem>({ _id: { $in: ids } }))
-      .select("orderId foodItemId foodName quantity modifiers status components")
+      .select("orderId foodItemId foodName quantity modifiers status components isPacked")
       .lean();
   }
 

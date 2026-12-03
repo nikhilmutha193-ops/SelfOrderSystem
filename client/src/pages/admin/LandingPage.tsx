@@ -355,6 +355,53 @@ function LandingDishes({ canEdit }: { canEdit: boolean }) {
 }
 
 /** Where a menu link can go: the sections of the landing page, the order page, or any link of the owner's own. */
+/** A hero button: a show switch, its text and where it goes (a place on the page, a page of the site or any https link). */
+function HeroButtonFields({
+  title,
+  show,
+  label,
+  url,
+  defaultUrl,
+  onShow,
+  onLabel,
+  onUrl,
+}: {
+  title: string;
+  show: boolean;
+  label: string;
+  url: string;
+  defaultUrl: string;
+  onShow: (v: boolean) => void;
+  onLabel: (v: string) => void;
+  onUrl: (v: string) => void;
+}) {
+  const value = url || defaultUrl;
+  const known = LINK_TARGETS.some((t) => t.href === value);
+  return (
+    <div className={`flex flex-col gap-2 rounded-lg border border-slate-200 p-3 ${show ? "" : "bg-slate-50 opacity-70"}`}>
+      <div className="flex items-center justify-between">
+        <span className="text-sm font-semibold text-slate-800">{title}</span>
+        <Toggle label="Show" value={show} onChange={onShow} />
+      </div>
+      <Field label="Text" value={label} onChange={onLabel} />
+      <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
+        Goes to
+        <Select value={known ? value : "custom"} onChange={(e) => onUrl(e.target.value === "custom" ? "https://" : e.target.value)}>
+          {LINK_TARGETS.map((t) => (
+            <option key={t.href} value={t.href}>
+              {t.label}
+            </option>
+          ))}
+          <option value="custom">Another link...</option>
+        </Select>
+      </label>
+      {!known && (
+        <Field label="Link (https://... or /page)" value={url} onChange={onUrl} placeholder="https://" />
+      )}
+    </div>
+  );
+}
+
 const LINK_TARGETS: { href: string; label: string }[] = [
   { href: "#serve", label: "What We Serve" },
   { href: "#menu", label: "Menu highlights" },
@@ -659,17 +706,30 @@ export default function LandingPageEditor() {
             </p>
 
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field
-                label="Primary button"
-                value={hero.primaryLabel}
-                onChange={(v) => patch("hero", { primaryLabel: v })}
+              <HeroButtonFields
+                title="Primary button"
+                show={hero.primaryShow !== false}
+                label={hero.primaryLabel}
+                url={hero.primaryUrl ?? ""}
+                defaultUrl="/order"
+                onShow={(v) => patch("hero", { primaryShow: v })}
+                onLabel={(v) => patch("hero", { primaryLabel: v })}
+                onUrl={(v) => patch("hero", { primaryUrl: v })}
               />
-              <Field
-                label="Secondary button"
-                value={hero.secondaryLabel}
-                onChange={(v) => patch("hero", { secondaryLabel: v })}
+              <HeroButtonFields
+                title="Secondary button"
+                show={hero.secondaryShow !== false}
+                label={hero.secondaryLabel}
+                url={hero.secondaryUrl ?? ""}
+                defaultUrl="#menu"
+                onShow={(v) => patch("hero", { secondaryShow: v })}
+                onLabel={(v) => patch("hero", { secondaryLabel: v })}
+                onUrl={(v) => patch("hero", { secondaryUrl: v })}
               />
             </div>
+            <p className="text-xs text-slate-500">
+              The main button is also the highlighted button in the top menu. Hide it to remove both.
+            </p>
           </div>
         </Card>
 
