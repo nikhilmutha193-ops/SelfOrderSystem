@@ -1,3 +1,5 @@
+import { freeQtyOf } from "../../utils/complimentaryLimits";
+import { complimentaryLimits } from "../../utils/complimentaryLimits";
 import { RequestContext } from "../../core/context";
 import { IOrder } from "../../models/Order";
 import { writeAudit } from "../../utils/audit";
@@ -46,6 +48,7 @@ export async function getMenu(ctx: RequestContext) {
       useTables: restaurant?.billingSettings?.posUseTables !== false,
       footerNote: restaurant?.invoiceSettings?.footerNote ?? "",
       serviceFlow: restaurant?.serviceFlow ?? "restaurant",
+      complimentary: complimentaryLimits(restaurant?.billingSettings),
     },
     categories: categories.map((c) => ({ _id: c._id, name: c.name })),
     items: foods
@@ -290,6 +293,7 @@ export async function getToday(ctx: RequestContext) {
         jain: !!d.isJain,
         pack: !!d.isPacked,
         free: !!d.complimentary,
+        freeQty: freeQtyOf(d),
         options: (d.modifiers ?? []).map((m) => m.label).filter(Boolean),
         note: d.note ?? "",
         combo: (d.components ?? []).map((c) => (c.quantity > 1 ? `${c.quantity}× ${c.name}` : c.name)),

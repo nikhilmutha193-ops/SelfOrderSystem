@@ -1,6 +1,7 @@
 import { RequestContext } from "../../core/context";
 import { withTransaction } from "../../core/transaction";
 import { writeAudit } from "../../utils/audit";
+import { assertComplimentaryWithinLimits, complimentaryLimits, freeQtyOf } from "../../utils/complimentaryLimits";
 import { HttpError } from "../../utils/httpError";
 import { round2 } from "../../utils/invoice";
 import { detachUnpaidOrders, syncTableState } from "../../utils/tableState";
@@ -226,39 +227,41 @@ export async function setItemPacked(ctx: RequestContext, itemId: string, packed:
   return updated;
 }
 
-export async function markComplimentary(ctx: RequestContext, itemId: string, reason: string) {
+export async function markComplimentary(ctx: RequestContext, itemId: string, reason: string, quantity = 1) {
   const repo = new OrdersRepository(ctx.restaurantId);
   const item = await repo.findItem(itemId);
   if (!item || item.status === "cancelled") throw new HttpError(404, "Order item not found");
-  if (item.complimentary) throw new HttpError(409, "This item is already complimentary");
+  if (item.complimentary || freeQtyOf(item) >= item.quantity) {
+    throw new HttpError(409, "This item is already complimentary");
+  }
   const order = await repo.findOrder(item.orderId.toString());
   if (!order) throw new HttpError(404, "Order not found");
   requireOpen(order.status, "changed");
 
-  // One plate of a dish can be complimentary in an order; the rest of a line is still paid for.
-  const others = (await repo.findItems(order._id)).filter(
-    (i) =>
-      i.complimentary &&
-      i.status !== "cancelled" &&
-      !i._id.equals(item._id) &&
-      i.foodItemId &&
-      item.foodItemId &&
-      i.foodItemId.equals(item.foodItemId)
-  );
-  if (others.length > 0) throw new HttpError(409, `Only one ${item.foodName} can be complimentary in an order`);
-
-  const value = item.unitPrice;
-  let updated;
-  if (item.quantity > 1) {
-    updated = await withTransaction((session) => repo.splitComplimentaryPlate(item, reason, session));
-  } else {
-    updated = await repo.markItemComplimentary(item._id, reason);
+  // Plates are made free on the same line (its quantity stays; only the rest is charged), within the limits per dish
+  // and per order.
+  const have = freeQtyOf(item);
+  const add = Math.min(quantity, item.quantity - have);
+  const free = new Map<string, number>();
+  for (const i of await repo.findItems(order._id)) {
+    if (i.status !== "cancelled" && i.foodItemId && freeQtyOf(i) > 0) {
+      free.set(i.foodItemId.toString(), (free.get(i.foodItemId.toString()) ?? 0) + freeQtyOf(i));
+    }
   }
+  const limits = complimentaryLimits((await repo.findRestaurant("billingSettings"))?.billingSettings);
+  assertComplimentaryWithinLimits(
+    limits,
+    free,
+    [{ dishId: item.foodItemId?.toString() ?? item._id.toString(), name: item.foodName, quantity: add }],
+    409
+  );
+
+  const updated = await repo.setItemFreeQty(item, have + add, reason);
   await refreshCouponDiscount(repo, order);
   await writeAudit(
     ctx,
     "orderItem.complimentary",
-    `Made 1 "${item.foodName}" complimentary (₹${value.toFixed(2)}): ${reason}`
+    `Made ${add} "${item.foodName}" complimentary (₹${(item.unitPrice * add).toFixed(2)}): ${reason}`
   );
   return updated;
 }

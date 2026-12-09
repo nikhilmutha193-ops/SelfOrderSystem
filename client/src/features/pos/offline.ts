@@ -129,7 +129,7 @@ export function toOfflineLines(draft: DraftLine[]): OfflineLine[] {
     quantity: line.quantity,
     // On the house: nothing to pay. (The server prices it normally unless staff mark it free there, so a sale
     // synced later may be held for a check.)
-    unitPrice: line.complimentary ? 0 : draftUnitPrice(line),
+    unitPrice: line.quantity > 0 ? (draftUnitPrice(line) * (line.quantity - Math.min(line.freeQty ?? 0, line.quantity))) / line.quantity : 0,
     modifiers: line.modifiers,
     note: line.note,
     isJain: line.isJain || undefined,

@@ -24,6 +24,7 @@ import {
   orderFilterQuery,
   orderIdParams,
   packedSchema,
+  complimentarySchema,
   reasonSchema,
   extraChargeSchema,
   serviceChargeSchema,
@@ -263,6 +264,6 @@ export const setItemPacked = asyncHandler(async (req: Request, res: Response) =>
 
 export const markComplimentary = asyncHandler(async (req: Request, res: Response) => {
   const { itemId } = parse(itemIdParams, req.params);
-  const { reason } = parse(reasonSchema, req.body);
-  res.json(await operations.markComplimentary(getContext(req), itemId, reason));
+  const { reason, quantity } = parse(complimentarySchema, req.body);
+  res.json(await operations.markComplimentary(getContext(req), itemId, reason, quantity));
 });

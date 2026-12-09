@@ -15,6 +15,7 @@ import { useTodayShifts } from "../../shifts/queries";
 import { CashDrawerDialog } from "../components/CashDrawerDialog";
 import { ShortcutsDialog } from "../components/ShortcutsDialog";
 import ReasonDialog from "../../../shared/ui/ReasonDialog";
+import { CancelQuantity } from "../../orders/components/CancelQuantity";
 import { ThemeToggleButton } from "../../../shared/ui/ThemeToggle";
 import { CustomerPanel } from "../../customers/components/CustomerPanel";
 import { kitchenApi, openPdfInTab } from "../../kitchen/api";
@@ -47,7 +48,7 @@ import {
 import { kotHtml, printHtml, receiptHtml } from "../offlinePrint";
 import { posKeys, usePosFloor, usePosMenu, usePosToday, useReleasePosTable } from "../queries";
 import { filterMenu, hasOptions, pricedMenu, usePosCart } from "../usePosCart";
-import { posApi, type DraftLine } from "../api";
+import { freeQtyOf, posApi, type DraftLine } from "../api";
 import { usePrintSlips } from "../usePrintSlips";
 
 type Mode = "tables" | "takeaway" | "cashier";
@@ -99,6 +100,13 @@ export default function Pos() {
   const billing = rawMenu.billing;
   // Cafe flow: pay first, and the kitchen gets the order the moment it is paid.
   const cafe = billing?.serviceFlow === "cafe";
+  // How many plates may be free (Settings > Billing), and what the saved order already gives free.
+  const freeLimits = billing?.complimentary ?? { perItem: 1, perOrder: 0 };
+  const savedFreeByDish: Record<string, number> = {};
+  for (const i of activeDetail?.items ?? []) {
+    const free = freeQtyOf(i);
+    if (free > 0 && i.status !== "cancelled") savedFreeByDish[i.foodItemId] = (savedFreeByDish[i.foodItemId] ?? 0) + free;
+  }
   // Tables switched off in Settings: no table map, every order starts without a table (the "takeaway" mode below).
   const tablesOff = billing?.useTables === false;
   const online = useOnlineStatus();
@@ -168,6 +176,8 @@ export default function Pos() {
   const [cancellingSent, setCancellingSent] = useState<string | null>(null);
   // One dish the kitchen already has, cancelled with a reason.
   const [cancellingItem, setCancellingItem] = useState<OrderItem | null>(null);
+  // How many plates of that line to cancel (a line of 3 can lose 1 or 2).
+  const [cancelQty, setCancelQty] = useState(1);
   // One plate of a saved dish made complimentary (after the KOT too), with a reason.
   const [freeingItem, setFreeingItem] = useState<OrderItem | null>(null);
   const makeComplimentary = useComplimentary();
@@ -796,11 +806,11 @@ export default function Pos() {
       <ReasonDialog
         open={freeFor !== null}
         title={`Make ${freeFor?.item.name ?? "this dish"} complimentary?`}
-        description={`One plate is complimentary${(freeFor?.quantity ?? 1) > 1 ? " and the rest are charged" : ""}. The reason is kept with the order.`}
+        description={`One plate is complimentary${(freeFor?.quantity ?? 1) > 1 ? ", the line keeps its quantity and the rest are charged" : ""}. The reason is kept with the order.`}
         confirmLabel="Make complimentary"
         onCancel={() => setFreeFor(null)}
         onConfirm={async ({ note }) => {
-          if (freeFor) cart.toggleComplimentary(freeFor.key, note);
+          if (freeFor) cart.addFree(freeFor.key, note, { limits: freeLimits, savedByDish: savedFreeByDish });
           setFreeFor(null);
         }}
       />
@@ -941,7 +951,12 @@ export default function Pos() {
             onCustomerName={setCustomerName}
             onDraftQuantity={cart.changeQuantity}
             onDraftRemove={cart.removeLine}
-            onDraftComplimentary={(line) => (line.complimentary ? cart.toggleComplimentary(line.key) : setFreeFor(line))}
+            onDraftComplimentary={(line) =>
+              line.freeQty
+                ? cart.addFree(line.key, "", { limits: freeLimits, savedByDish: savedFreeByDish })
+                : setFreeFor(line)
+            }
+            onDraftCharge={(line) => cart.removeFree(line.key)}
               onDraftEdit={(line) => {
                 setEditLine(line);
                 setDishFor(line.item);
@@ -963,8 +978,12 @@ export default function Pos() {
                 : null
             }
             onCancelSent={() => orderId && setCancellingSent(orderId)}
-            onCancelSentItem={(item) => setCancellingItem(item)}
+            onCancelSentItem={(item) => {
+              setCancelQty(item.quantity);
+              setCancellingItem(item);
+            }}
             onSavedComplimentary={(item) => setFreeingItem(item)}
+            complimentaryLimits={freeLimits}
             onCancelOrder={() => orderId && void cancelEmptyOrder(orderId, activeDetail?.order.customerName || "This order")}
             onTogglePacked={(item) =>
               void run(async () => {
@@ -1068,13 +1087,23 @@ export default function Pos() {
       <ReasonDialog
         open={cancellingItem !== null}
         title={cancellingItem ? `Cancel ${cancellingItem.foodName}?` : ""}
+        extra={
+          cancellingItem ? (
+            <CancelQuantity total={cancellingItem.quantity} value={cancelQty} onChange={setCancelQty} />
+          ) : null
+        }
         description="The kitchen already has this dish. It comes off the bill, and what was cooked is written off."
         confirmLabel="Cancel dish"
         danger
         options={ITEM_CANCEL_OPTIONS}
         onCancel={() => setCancellingItem(null)}
         onConfirm={async ({ option, note }) => {
-          await cancelItem.mutateAsync({ itemId: cancellingItem!._id, reason: option, note: note || undefined });
+          await cancelItem.mutateAsync({
+            itemId: cancellingItem!._id,
+            reason: option,
+            note: note || undefined,
+            quantity: cancelQty < cancellingItem!.quantity ? cancelQty : undefined,
+          });
           setCancellingItem(null);
           setMessage({ tone: "ok", text: "Dish cancelled" });
         }}

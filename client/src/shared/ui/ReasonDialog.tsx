@@ -17,6 +17,8 @@ interface ReasonDialogProps<T extends string> {
   danger?: boolean;
   options?: ReasonOption<T>[];
   noteRequired?: boolean;
+  /** Extra controls shown above the reason (for example how many plates to cancel). */
+  extra?: React.ReactNode;
   onCancel: () => void;
   onConfirm: (result: { option?: T; note: string }) => Promise<void>;
 }
@@ -33,6 +35,7 @@ function ReasonDialogForm<T extends string>({
   danger = false,
   options,
   noteRequired = !options,
+  extra,
   onCancel,
   onConfirm,
 }: ReasonDialogProps<T>) {
@@ -76,6 +79,7 @@ function ReasonDialogForm<T extends string>({
       }
     >
       <div className="flex flex-col gap-4">
+        {extra}
         {options && (
           <Field label="Reason" htmlFor="reason-dialog-option">
             <Select id="reason-dialog-option" value={option} onChange={(e) => setOption(e.target.value as T)}>

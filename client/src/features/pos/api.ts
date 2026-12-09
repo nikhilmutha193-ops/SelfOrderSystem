@@ -11,9 +11,9 @@ export interface DraftLine {
   note: string;
   isJain?: boolean;
   isPacked?: boolean;
-  /** Complimentary: priced at zero when the order is saved. */
-  complimentary?: boolean;
-  /** Why it is complimentary: required when `complimentary` is set. */
+  /** Plates of the line that are complimentary: the line keeps its quantity and only the rest is charged. */
+  freeQty?: number;
+  /** Why they are complimentary: required when `freeQty` is set. */
   complimentaryReason?: string;
 }
 
@@ -40,8 +40,9 @@ export function toOrderLines(lines: DraftLine[]): NewOrderLine[] {
     note: line.note || undefined,
     isJain: line.isJain || undefined,
     isPacked: line.isPacked || undefined,
-    complimentary: line.complimentary || undefined,
-    complimentaryReason: line.complimentary ? line.complimentaryReason : undefined,
+    complimentary: line.freeQty ? true : undefined,
+    complimentaryQty: line.freeQty ? Math.min(line.freeQty, line.quantity) : undefined,
+    complimentaryReason: line.freeQty ? line.complimentaryReason : undefined,
     modifiers: line.modifiers.map(({ groupName, label }) => ({
       groupName,
       label,
@@ -53,9 +54,14 @@ export function draftUnitPrice(line: DraftLine): number {
   return line.item.price + line.modifiers.reduce((sum, m) => sum + m.priceDelta, 0);
 }
 
-/** What the line adds to the bill: nothing when it is complimentary. */
+/** What the line adds to the bill: its plates less the complimentary ones. */
 export function draftLineTotal(line: DraftLine): number {
-  return line.complimentary ? 0 : draftUnitPrice(line) * line.quantity;
+  return draftUnitPrice(line) * Math.max(0, line.quantity - Math.min(line.freeQty ?? 0, line.quantity));
+}
+
+/** How many plates of a saved order line are free. */
+export function freeQtyOf(item: { quantity: number; complimentary?: boolean; freeQty?: number }): number {
+  return item.complimentary ? item.quantity : Math.min(item.quantity, item.freeQty ?? 0);
 }
 
 export interface OfflineSyncInput {

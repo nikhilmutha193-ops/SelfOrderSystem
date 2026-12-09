@@ -209,6 +209,9 @@ export interface IBillingSettings {
   packagingFlatCharge: number;
   extraCharges: IExtraCharge[];
   maxStaffDiscountPercent: number;
+  /** Free plates staff may give: of one dish in an order, and of all dishes together (0 = no limit). */
+  complimentaryPerItemMax?: number;
+  complimentaryPerOrderMax?: number;
   upiVpa: string;
   upiPayeeName: string;
   /** Retired: how you serve (cafe flow) now decides this. Only read for settings saved before. */
@@ -475,6 +478,8 @@ const billingSettingsSchema = new Schema<IBillingSettings>(
       default: [],
     },
     maxStaffDiscountPercent: { type: Number, default: 10, min: 0, max: 100 },
+    complimentaryPerItemMax: { type: Number, default: 1, min: 1, max: 50 },
+    complimentaryPerOrderMax: { type: Number, default: 0, min: 0, max: 200 },
     upiVpa: { type: String, default: "", trim: true },
     upiPayeeName: { type: String, default: "", trim: true },
     dineInPayment: { type: String, enum: ["after", "upfront"], default: "after" },

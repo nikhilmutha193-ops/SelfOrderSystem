@@ -1541,6 +1541,46 @@ export default function RestaurantSettings() {
                       }
                     />
                   </Field>
+                  <Field
+                    label="Free plates of one dish per order"
+                    htmlFor="free-per-item"
+                    hint="How many plates of the same dish staff can give complimentary in one order."
+                  >
+                    <Input
+                      id="free-per-item"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={50}
+                      value={billingSettings.complimentaryPerItemMax ?? 1}
+                      onChange={(e) =>
+                        setBillingSettings((prev) => ({
+                          ...prev,
+                          complimentaryPerItemMax: Math.min(50, Math.max(1, Math.round(Number(e.target.value)) || 1)),
+                        }))
+                      }
+                    />
+                  </Field>
+                  <Field
+                    label="Free plates in all per order"
+                    htmlFor="free-per-order"
+                    hint="The most complimentary plates, of all dishes together, in one order. 0 means no limit."
+                  >
+                    <Input
+                      id="free-per-order"
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={200}
+                      value={billingSettings.complimentaryPerOrderMax ?? 0}
+                      onChange={(e) =>
+                        setBillingSettings((prev) => ({
+                          ...prev,
+                          complimentaryPerOrderMax: Math.min(200, Math.max(0, Math.round(Number(e.target.value)) || 0)),
+                        }))
+                      }
+                    />
+                  </Field>
                   <Field label="UPI ID" htmlFor="upi-vpa">
                     <Input
                       id="upi-vpa"

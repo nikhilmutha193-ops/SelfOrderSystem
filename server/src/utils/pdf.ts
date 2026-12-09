@@ -1,3 +1,4 @@
+import { freeLabel } from "./complimentaryLimits";
 import dns from "dns/promises";
 import fs from "fs/promises";
 import net from "net";
@@ -385,7 +386,7 @@ export async function streamInvoicePdf(
           .filter((i) => i.status !== "cancelled")
           .map((i) =>
             doc.widthOfString(
-              i.foodName + (showJainTag && i.isJain ? " (Jain)" : "") + (i.complimentary ? " (Complimentary)" : "")
+              i.foodName + (showJainTag && i.isJain ? " (Jain)" : "") + freeLabel(i)
             )
           )
       );
@@ -428,7 +429,7 @@ export async function streamInvoicePdf(
 
       for (const item of items.filter((i) => i.status !== "cancelled")) {
         const name =
-          item.foodName + (showJainTag && item.isJain ? " (Jain)" : "") + (item.complimentary ? " (Complimentary)" : "");
+          item.foodName + (showJainTag && item.isJain ? " (Jain)" : "") + freeLabel(item);
         const rowCols: Column[] = showUnitPrice
           ? [
               { text: name, width: cols[0].width },

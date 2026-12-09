@@ -151,7 +151,7 @@ function DishLines({ lines }: { lines: PosTodayLine[] }) {
           const tags = [
             line.jain && "Jain",
             line.pack && "Pack",
-            line.free && "Complimentary",
+            line.free ? "Complimentary" : line.freeQty ? `${line.freeQty} complimentary` : "",
             ...line.options,
             line.combo.length > 0 && `Combo: ${line.combo.join(", ")}`,
           ].filter(Boolean) as string[];

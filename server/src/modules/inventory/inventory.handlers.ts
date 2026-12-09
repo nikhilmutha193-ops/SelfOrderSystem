@@ -1,5 +1,11 @@
 import { on } from "../../core/events";
-import { consumeDisposables, consumeForKot, settleCancelledItems, settleCancelledOrder } from "./inventory.service";
+import {
+  consumeDisposables,
+  consumeForKot,
+  settleCancelledItems,
+  settleCancelledOrder,
+  splitConsumption,
+} from "./inventory.service";
 
 let registered = false;
 
@@ -10,6 +16,10 @@ export function registerInventoryHandlers(): void {
   on("order.kotSent", async (event) => {
     await consumeForKot(event.restaurantId, event.itemIds);
     await consumeDisposables(event.restaurantId, event.orderId, event.itemIds);
+  });
+
+  on("order.itemSplit", async (event) => {
+    await splitConsumption(event.restaurantId, event.fromItemId, event.toItemId, event.fraction);
   });
 
   on("order.itemCancelled", async (event) => {

@@ -794,6 +794,34 @@ export async function consumeDisposables(restaurantId: string, orderId: string, 
   if (movements.length > 0) await refreshSoldOut(restaurantId);
 }
 
+/**
+ * Some plates of an item were split off to be cancelled: the stock they used moves to the new item (a share of each
+ * consumption), so cancelling it puts back or writes off just those plates.
+ */
+export async function splitConsumption(restaurantId: string, fromItemId: string, toItemId: string, fraction: number) {
+  const repo = new InventoryRepository(restaurantId);
+  const used = (await repo.movementsForOrderItems([new Types.ObjectId(fromItemId)])).filter(
+    (m) => m.type === "consumption"
+  );
+  if (used.length === 0) return;
+  const moved: NewMovement[] = [];
+  for (const m of used) {
+    const share = round3(m.quantity * fraction);
+    if (share === 0) continue;
+    moved.push({
+      stockItemId: m.stockItemId,
+      type: "consumption",
+      quantity: share,
+      unitCost: m.unitCost,
+      orderId: m.orderId,
+      orderItemId: new Types.ObjectId(toItemId),
+      note: m.note,
+    });
+    await repo.addToMovement(m._id, -share);
+  }
+  await repo.insertMovements(moved);
+}
+
 export async function settleCancelledItems(restaurantId: string, entries: { itemId: string; cooked: boolean }[]) {
   if (entries.length === 0) return;
   const repo = new InventoryRepository(restaurantId);

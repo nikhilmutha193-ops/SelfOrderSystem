@@ -104,8 +104,9 @@ export function useSetItemPacked() {
 }
 
 export function useCancelOrderItem() {
-  return useOrderMutation(({ itemId, reason, note }: { itemId: string; reason?: ItemCancelReason; note?: string }) =>
-    ordersApi.cancelItem(itemId, reason, note)
+  return useOrderMutation(
+    ({ itemId, reason, note, quantity }: { itemId: string; reason?: ItemCancelReason; note?: string; quantity?: number }) =>
+      ordersApi.cancelItem(itemId, reason, note, quantity)
   );
 }
 

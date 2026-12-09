@@ -1,3 +1,4 @@
+import { freeLabel } from "../../utils/complimentaryLimits";
 import { IOrder, IPayment } from "../../models/Order";
 import { IOrderItem } from "../../models/OrderItem";
 import { IRestaurant } from "../../models/Restaurant";
@@ -133,7 +134,7 @@ export interface BillTicket {
     | "manualDiscount"
   > & { payments?: IPayment[] };
   orderLabel: string;
-  items: (Pick<IOrderItem, "foodName" | "quantity" | "total" | "status" | "complimentary"> &
+  items: (Pick<IOrderItem, "foodName" | "quantity" | "total" | "status" | "complimentary" | "freeQty"> &
     Partial<Pick<IOrderItem, "unitPrice" | "isJain">>)[];
   /** Cafe flow: the token the guest collects the order by, printed large under the invoice number. */
   tokenText?: string;
@@ -206,7 +207,7 @@ export function renderBill(ticket: BillTicket): Buffer {
     const tag = show.tags && item.isJain ? " (Jain)" : "";
     const unit = item.unitPrice ?? (item.quantity ? item.total / item.quantity : item.total);
     p.table(
-      `${item.foodName}${tag}${item.complimentary ? " (Complimentary)" : ""}`,
+      `${item.foodName}${tag}${freeLabel(item)}`,
       String(item.quantity),
       withPrice ? money(unit) : null,
       money(item.total),

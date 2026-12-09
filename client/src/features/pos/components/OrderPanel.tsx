@@ -8,7 +8,7 @@ import { refundState } from "../../orders/status";
 import { Badge, Button, Input } from "../../../shared/ui/ui";
 import { WhatsAppBillButton } from "../../customers/components/CustomerPanel";
 import BillActions from "../../orders/components/BillActions";
-import { draftLineTotal, type DraftLine } from "../api";
+import { draftLineTotal, freeQtyOf, type DraftLine } from "../api";
 import { CouponRow } from "./CouponDialog";
 
 const rupees = (n: number) => `₹${n.toFixed(2)}`;
@@ -159,12 +159,14 @@ export function OrderPanel({
   onDraftRemove,
   onDraftEdit,
   onDraftComplimentary,
+  onDraftCharge,
   onTogglePacked,
   onCancelItem,
   onCancelOrder,
   onCancelSent,
   onCancelSentItem,
   onSavedComplimentary,
+  complimentaryLimits,
   onBillBoth,
   onSettleBoth,
   onPrintInvoice,
@@ -195,6 +197,8 @@ export function OrderPanel({
   onDraftEdit?: (line: DraftLine) => void;
   /** Staff can make a new dish complimentary (or charge for it again) before the order is saved. */
   onDraftComplimentary?: (line: DraftLine) => void;
+  /** Takes one free plate of a new line back (it is charged again). */
+  onDraftCharge?: (line: DraftLine) => void;
   /** Staff can mark a saved line to be packed (or not) while the order is open. */
   onTogglePacked?: (item: OrderItem) => void;
   /** Staff can take a saved line off the order while the kitchen has not got it yet (held takeaways, bills left to pay). */
@@ -207,6 +211,8 @@ export function OrderPanel({
   onCancelSentItem?: (item: OrderItem) => void;
   /** Make one plate of a saved dish (already sent or not) complimentary; asks for a reason. Open orders, staff only. */
   onSavedComplimentary?: (item: OrderItem) => void;
+  /** How many plates may be free: of one dish in an order, and of all dishes together (0 = no limit). */
+  complimentaryLimits?: { perItem: number; perOrder: number };
   /** Send what is unsent to the kitchen, make the bill, and print the KOT and the invoice as two separate slips. */
   onBillBoth?: () => void;
   /** Pay first (cafe): take the payment, which sends the KOT, then print the KOT and the invoice as two separate slips. */
@@ -238,8 +244,23 @@ export function OrderPanel({
   const order = detail?.order ?? null;
   const savedItems = detail?.items ?? [];
   const draftSubtotal = draft.reduce((sum, line) => sum + draftLineTotal(line), 0);
-  // One plate of a dish can be complimentary in an order: the button goes once a plate of that dish already is.
-  const freeDishes = new Set(draft.filter((l) => l.complimentary).map((l) => l.item._id));
+  // Free plates are limited per dish and per order (Settings > Billing): the button goes once the limit is reached.
+  const limits = complimentaryLimits ?? { perItem: 1, perOrder: 0 };
+  const freeByDish = new Map<string, number>();
+  let freeAll = 0;
+  for (const l of draft) {
+    if (!l.freeQty) continue;
+    freeByDish.set(l.item._id, (freeByDish.get(l.item._id) ?? 0) + l.freeQty);
+    freeAll += l.freeQty;
+  }
+  for (const i of savedItems) {
+    const free = freeQtyOf(i);
+    if (free <= 0 || i.status === "cancelled") continue;
+    freeByDish.set(i.foodItemId, (freeByDish.get(i.foodItemId) ?? 0) + free);
+    freeAll += free;
+  }
+  const canMakeFree = (dishId: string) =>
+    (freeByDish.get(dishId) ?? 0) < limits.perItem && (limits.perOrder === 0 || freeAll < limits.perOrder);
   const unsent = savedItems.filter(
     (i) => i.kotRound == null && i.status !== "cancelled",
   ).length;
@@ -356,7 +377,11 @@ export function OrderPanel({
                 <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
                   {kitchenBadge(item, payFirst, cafe)}
                   {item.isPacked && <Badge tone="blue">Pack</Badge>}
-                  {item.complimentary && item.status !== "cancelled" && <Badge tone="green">Complimentary</Badge>}
+                  {freeQtyOf(item) > 0 && item.status !== "cancelled" && (
+                    <Badge tone="green">
+                      {freeQtyOf(item) >= item.quantity ? "Complimentary" : `${freeQtyOf(item)} complimentary`}
+                    </Badge>
+                  )}
                   {onTogglePacked && item.status !== "cancelled" && isOpen && (
                     <button
                       type="button"
@@ -371,10 +396,8 @@ export function OrderPanel({
                     isOpen &&
                     !offline &&
                     item.status !== "cancelled" &&
-                    !item.complimentary &&
-                    !savedItems.some(
-                      (i) => i.complimentary && i.status !== "cancelled" && i.foodItemId === item.foodItemId,
-                    ) && (
+                    freeQtyOf(item) < item.quantity &&
+                    canMakeFree(item.foodItemId) && (
                       <button
                         type="button"
                         className="text-xs font-medium text-slate-600 hover:underline"
@@ -382,7 +405,7 @@ export function OrderPanel({
                         disabled={busy}
                         onClick={() => onSavedComplimentary(item)}
                       >
-                        {item.quantity > 1 ? "1 complimentary…" : "Complimentary…"}
+                        {item.quantity > 1 || freeQtyOf(item) > 0 ? "+1 complimentary…" : "Complimentary…"}
                       </button>
                     )}
                   {onCancelSentItem && order && isOpen && !offline && item.status !== "cancelled" && item.kotRound != null && (
@@ -446,12 +469,14 @@ export function OrderPanel({
                   line.note ||
                   line.isJain ||
                   line.isPacked ||
-                  line.complimentary) && (
+                  !!line.freeQty) && (
                   <span className="block truncate text-xs text-slate-500">
                     {[
                       line.isJain ? "Jain" : "",
                       line.isPacked ? "Pack" : "",
-                      line.complimentary ? `Complimentary: ${line.complimentaryReason ?? ""}` : "",
+                      line.freeQty
+                        ? `${line.freeQty >= line.quantity ? "Complimentary" : `${line.freeQty} complimentary`}: ${line.complimentaryReason ?? ""}`
+                        : "",
                       ...line.modifiers.map((m) => m.label),
                       line.note,
                     ]
@@ -466,15 +491,27 @@ export function OrderPanel({
                   {rupees(draftLineTotal(line))}
                 </span>
                 <span className="flex gap-3">
-                  {onDraftComplimentary && !offline && (line.complimentary || !freeDishes.has(line.item._id)) && (
+                  {onDraftComplimentary &&
+                    !offline &&
+                    (line.freeQty ?? 0) < line.quantity &&
+                    canMakeFree(line.item._id) && (
+                      <button
+                        type="button"
+                        aria-label={`Make a plate of ${line.item.name} complimentary`}
+                        className="text-xs font-medium text-slate-600 hover:underline"
+                        onClick={() => onDraftComplimentary(line)}
+                      >
+                        {line.freeQty ? "+1 complimentary" : line.quantity > 1 ? "1 complimentary…" : "Complimentary…"}
+                      </button>
+                    )}
+                  {onDraftCharge && !offline && !!line.freeQty && (
                     <button
                       type="button"
-                      aria-pressed={!!line.complimentary}
-                      aria-label={`${line.complimentary ? "Charge for" : "Make complimentary"} ${line.item.name}`}
-                      className={`text-xs font-medium hover:underline ${line.complimentary ? "text-green-700" : "text-slate-600"}`}
-                      onClick={() => onDraftComplimentary(line)}
+                      aria-label={`Charge for a plate of ${line.item.name} again`}
+                      className="text-xs font-medium text-green-700 hover:underline"
+                      onClick={() => onDraftCharge(line)}
                     >
-                      {line.complimentary ? "Charge" : line.quantity > 1 ? "1 complimentary…" : "Complimentary…"}
+                      Charge
                     </button>
                   )}
                   {onDraftEdit && (

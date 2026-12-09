@@ -119,6 +119,11 @@ export class InventoryRepository {
       .lean();
   }
 
+  /** Moves part of a consumption off its movement (used when plates of an item are split off). */
+  addToMovement(movementId: Types.ObjectId, delta: number) {
+    return StockMovement.updateOne(this.scoped<IStockMovement>({ _id: movementId }), { $inc: { quantity: delta } });
+  }
+
   usageBetween(start: Date, end: Date) {
     return StockMovement.aggregate<{ _id: { stockItemId: Types.ObjectId; type: string }; qty: number; value: number }>([
       { $match: { restaurantId: this.restaurantObjectId, createdAt: { $gte: start, $lt: end } } },

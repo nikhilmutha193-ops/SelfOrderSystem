@@ -12,6 +12,7 @@ import { extractErrorMessage } from "../../../shared/api/client";
 import { confirmDialog } from "../../../shared/ui/confirm";
 import { usePageTour, type TourStep } from "../../../shared/ui/PageTour";
 import ReasonDialog from "../../../shared/ui/ReasonDialog";
+import { CancelQuantity } from "../../orders/components/CancelQuantity";
 import { Alert, Card, EmptyState, ErrorText, IconButton, Tabs } from "../../../shared/ui/ui";
 import { useCancelOrder, useCancelOrderItem } from "../../orders/queries";
 import { RefundDialog } from "../../refunds/components/RefundDialog";
@@ -61,6 +62,8 @@ export default function KotQueueView({ canCancel }: { canCancel: boolean }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<OrderItem | null>(null);
+  // How many plates of the line to cancel (a line of 3 can lose 1 or 2).
+  const [cancelQty, setCancelQty] = useState(1);
   // A paid order can't have items cancelled: the money goes back through a refund instead.
   const [refunding, setRefunding] = useState<KotQueueGroup["order"] | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, true>>(loadCollapsed);
@@ -106,6 +109,7 @@ export default function KotQueueView({ canCancel }: { canCancel: boolean }) {
       return;
     }
     if (item.kotRound != null) {
+      setCancelQty(item.quantity);
       setCancelling(item);
       return;
     }
@@ -385,13 +389,21 @@ export default function KotQueueView({ canCancel }: { canCancel: boolean }) {
       <ReasonDialog
         open={cancelling !== null}
         title={cancelling ? `Cancel ${cancelling.foodName} x${cancelling.quantity}?` : ""}
+        extra={
+          cancelling ? <CancelQuantity total={cancelling.quantity} value={cancelQty} onChange={setCancelQty} /> : null
+        }
         description="The kitchen already has this item, so the reason is recorded in the audit log."
         confirmLabel="Cancel item"
         danger
         options={CANCEL_OPTIONS}
         onCancel={() => setCancelling(null)}
         onConfirm={async ({ option, note }) => {
-          await cancelItem.mutateAsync({ itemId: cancelling!._id, reason: option, note: note || undefined });
+          await cancelItem.mutateAsync({
+            itemId: cancelling!._id,
+            reason: option,
+            note: note || undefined,
+            quantity: cancelQty < cancelling!.quantity ? cancelQty : undefined,
+          });
           setCancelling(null);
         }}
       />

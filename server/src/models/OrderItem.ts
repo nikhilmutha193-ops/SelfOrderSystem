@@ -30,6 +30,8 @@ export interface IOrderItem {
   cancelReason?: string;
   cancelNote?: string;
   complimentary?: boolean;
+  /** Plates of this line that are free (the line keeps its quantity; only the rest is charged). */
+  freeQty?: number;
   /** Units already refunded after payment. */
   refundedQty?: number;
   packagingCharge?: number;
@@ -72,6 +74,7 @@ const orderItemSchema = new Schema<IOrderItem>(
     readyAt: { type: Date, default: null },
     cancelReason: { type: String },
     complimentary: { type: Boolean, default: false },
+    freeQty: { type: Number, default: 0, min: 0 },
     packagingCharge: { type: Number, default: 0, min: 0 },
     components: {
       type: [

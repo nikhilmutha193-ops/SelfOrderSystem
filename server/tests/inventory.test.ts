@@ -421,3 +421,37 @@ describe("sync stock by count and value", () => {
     expect(after.avgCost).toBe(5);
   });
 });
+
+describe("cancelling some plates of a line", () => {
+  it("keeps the rest of the line, puts back only the stock of the cancelled plates, and needs a reason after the KOT", async () => {
+    const before = (await onHand("Dosa batter")).onHand as number;
+    const orderId = await counterOrder(owner, [{ foodItemId: world.food.dosa, quantity: 3 }]);
+    expect(((await onHand("Dosa batter")).onHand as number) - before).toBe(-600);
+    const detail = async () => (await api().get(`/api/orders/${orderId}`).set(bearer(owner))).body;
+    const line = (await detail()).items[0];
+
+    const noReason = await api().patch(`/api/orders/items/${line._id}/cancel`).set(bearer(owner)).send({ quantity: 1 });
+    expect(noReason.status).toBe(400);
+    expect((await api().patch(`/api/orders/items/${line._id}/cancel`).set(bearer(owner)).send({ quantity: 5, reason: "wrong_item" })).status).toBe(400);
+
+    const res = await api().patch(`/api/orders/items/${line._id}/cancel`).set(bearer(owner)).send({ quantity: 1, reason: "wrong_item" });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: "cancelled", quantity: 1, cancelReason: "wrong_item" });
+
+    const after = await detail();
+    const live = after.items.filter((i: { status: string }) => i.status !== "cancelled");
+    expect(live).toHaveLength(1);
+    expect(live[0]).toMatchObject({ _id: line._id, quantity: 2, kotRound: 1 });
+    expect(live[0].total).toBe(live[0].unitPrice * 2);
+    expect(after.totals.subtotal).toBe(live[0].unitPrice * 2);
+    // Only the cancelled plate's batter came back (200 of 600).
+    expect(((await onHand("Dosa batter")).onHand as number) - before).toBe(-400);
+
+    // Then cancel one more, one by one.
+    expect((await api().patch(`/api/orders/items/${line._id}/cancel`).set(bearer(owner)).send({ quantity: 1, reason: "quality" })).status).toBe(200);
+    expect(((await onHand("Dosa batter")).onHand as number) - before).toBe(-200);
+    // The last plate: no quantity cancels the whole line.
+    expect((await api().patch(`/api/orders/items/${line._id}/cancel`).set(bearer(owner)).send({ reason: "quality" })).status).toBe(200);
+    expect(((await onHand("Dosa batter")).onHand as number) - before).toBe(0);
+  });
+});

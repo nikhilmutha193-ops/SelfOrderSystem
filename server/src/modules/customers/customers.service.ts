@@ -1,3 +1,4 @@
+import { freeQtyOf } from "../../utils/complimentaryLimits";
 import jwt from "jsonwebtoken";
 import { FilterQuery, Types } from "mongoose";
 
@@ -631,6 +632,7 @@ export async function publicBill(restaurantId: string, token: string) {
         unitPrice: i.unitPrice,
         total: i.total,
         complimentary: !!i.complimentary,
+        freeQty: freeQtyOf(i),
         isJain: !!i.isJain,
       })),
     totals,

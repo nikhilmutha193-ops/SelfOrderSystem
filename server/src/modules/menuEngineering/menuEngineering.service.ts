@@ -1,3 +1,4 @@
+import { chargedQtyOf } from "../../utils/complimentaryLimits";
 import { RequestContext } from "../../core/context";
 import { MenuEngineeringRepository } from "./menuEngineering.repository";
 
@@ -98,8 +99,9 @@ export async function menuEngineering(ctx: RequestContext, days: number) {
     const key = item.foodItemId.toString();
     const entry = sales.get(key) ?? { qty: 0, paidQty: 0, revenue: 0 };
     entry.qty += item.quantity;
-    if (!item.complimentary) {
-      entry.paidQty += item.quantity;
+    const paid = chargedQtyOf(item);
+    if (paid > 0) {
+      entry.paidQty += paid;
       entry.revenue += item.total;
     }
     sales.set(key, entry);

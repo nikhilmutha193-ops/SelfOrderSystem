@@ -14,6 +14,8 @@ export interface DomainEvents {
   "order.customerUpdated": OrderRef & { customerBirthday?: string };
   "order.itemsAdded": OrderRef & { itemIds: string[]; addedByRole: "admin" | "chef" | "table" | "kiosk" };
   "order.itemCancelled": OrderRef & { itemId: string; previousStatus: string };
+  /** Some plates of an item were split off into a new item (to be cancelled): `fraction` of its stock use moves too. */
+  "order.itemSplit": OrderRef & { fromItemId: string; toItemId: string; fraction: number };
   "order.kotSent": OrderRef & { round: number; tokenNumber: number; itemIds: string[]; silent?: boolean };
   "order.billed": OrderRef;
   "order.settled": OrderRef;

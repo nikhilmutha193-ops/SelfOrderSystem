@@ -42,6 +42,8 @@ export interface NewOrderLine {
   isPacked?: boolean;
   /** Staff only: the dish is on the house. */
   complimentary?: boolean;
+  /** How many plates of the line are free (left out: the whole line). */
+  complimentaryQty?: number;
   complimentaryReason?: string;
   modifiers?: { groupName: string; label: string }[];
 }
@@ -99,8 +101,8 @@ export const ordersApi = {
 
   addItems: (orderId: string, items: NewOrderLine[]) =>
     api.post<OrderItem[]>(`/orders/${orderId}/items`, { items }, once()).then((res) => res.data),
-  cancelItem: (itemId: string, reason?: ItemCancelReason, note?: string) =>
-    api.patch<OrderItem>(`/orders/items/${itemId}/cancel`, { reason, note }).then((res) => res.data),
+  cancelItem: (itemId: string, reason?: ItemCancelReason, note?: string, quantity?: number) =>
+    api.patch<OrderItem>(`/orders/items/${itemId}/cancel`, { reason, note, quantity }).then((res) => res.data),
 
   printBill: (orderId: string) => api.post<{ queued: number }>(`/orders/${orderId}/bill/print`).then((res) => res.data),
   generateBill: (orderId: string, customerGstin?: string) =>

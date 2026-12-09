@@ -1,3 +1,4 @@
+import { chargedQtyOf } from "./complimentaryLimits";
 import { IManualDiscount } from "../models/Order";
 import { IOrderItem } from "../models/OrderItem";
 import { ITaxRate } from "../models/Restaurant";
@@ -48,13 +49,13 @@ export function manualDiscountAmount(
 }
 
 export type InvoiceItem = Pick<IOrderItem, "status" | "total"> &
-  Partial<Pick<IOrderItem, "quantity" | "packagingCharge" | "complimentary" | "isPacked">>;
+  Partial<Pick<IOrderItem, "quantity" | "packagingCharge" | "complimentary" | "freeQty" | "isPacked">>;
 
 export function packagingTotal(items: InvoiceItem[]): number {
   return round2(
     items
-      .filter((i) => i.status !== "cancelled" && !i.complimentary)
-      .reduce((sum, i) => sum + (i.packagingCharge ?? 0) * (i.quantity ?? 0), 0)
+      .filter((i) => i.status !== "cancelled")
+      .reduce((sum, i) => sum + (i.packagingCharge ?? 0) * chargedQtyOf(i), 0)
   );
 }
 

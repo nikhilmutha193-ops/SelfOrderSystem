@@ -81,7 +81,7 @@ export class PosRepository {
   billingInfo() {
     return Restaurant.findById(this.restaurantId)
       .select(
-        "name address gstin taxRates serviceFlow billingSettings.serviceChargePercent billingSettings.dineInPayment billingSettings.takeawayPayFirst billingSettings.posUseTables invoiceSettings.footerNote"
+        "name address gstin taxRates serviceFlow billingSettings.serviceChargePercent billingSettings.dineInPayment billingSettings.takeawayPayFirst billingSettings.posUseTables billingSettings.complimentaryPerItemMax billingSettings.complimentaryPerOrderMax invoiceSettings.footerNote"
       )
       .lean();
   }
@@ -173,7 +173,7 @@ export class PosRepository {
   itemLines(orderIds: Types.ObjectId[]) {
     return OrderItem.find({ restaurantId: this.restaurantId, orderId: { $in: orderIds } })
       .select(
-        "orderId foodName quantity isJain isPacked modifiers note status kotRound tokenNumber complimentary components"
+        "orderId foodName quantity isJain isPacked modifiers note status kotRound tokenNumber complimentary freeQty components"
       )
       .sort({ createdAt: 1 })
       .lean();

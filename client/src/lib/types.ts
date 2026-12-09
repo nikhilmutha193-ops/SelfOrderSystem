@@ -384,6 +384,9 @@ export interface BillingSettings {
   packagingFlatCharge?: number;
   extraCharges?: ExtraCharge[];
   maxStaffDiscountPercent: number;
+  /** Free plates of one dish per order (1 to 50), and of all dishes together (0 = no limit). */
+  complimentaryPerItemMax?: number;
+  complimentaryPerOrderMax?: number;
   upiVpa: string;
   upiPayeeName: string;
   /** Retired: "How you serve" decides whether dine-in guests pay first. */
@@ -527,6 +530,8 @@ export interface OrderItem {
   cancelReason?: ItemCancelReason;
   cancelNote?: string;
   complimentary?: boolean;
+  /** Plates of the line that are free (the line keeps its quantity; only the rest is charged). */
+  freeQty?: number;
   complimentaryReason?: string;
   stationId?: string | null;
   packagingCharge?: number;
@@ -1083,6 +1088,8 @@ export interface PosBilling {
   /** False: no table map in the POS; every order starts without a table. */
   useTables?: boolean;
   serviceFlow?: ServiceFlow;
+  /** Free plates staff may give: of one dish in an order, and of all dishes together (0 = no limit). */
+  complimentary?: { perItem: number; perOrder: number };
 }
 
 export interface PosMenu {
@@ -1146,6 +1153,7 @@ export interface PosTodayLine {
   jain: boolean;
   pack: boolean;
   free: boolean;
+  freeQty?: number;
   options: string[];
   /** Spice choice and the guest's comment. */
   note: string;
@@ -1503,6 +1511,7 @@ export interface PublicBill {
     unitPrice: number;
     total: number;
     complimentary: boolean;
+    freeQty?: number;
     isJain: boolean;
   }[];
   totals: InvoiceTotals;

@@ -85,6 +85,8 @@ const orderLineSchema = z.object({
   isPacked: z.boolean().nullish(),
   /** Staff only: the dish is on the house. It is priced at zero and its value is kept for the reports. */
   complimentary: z.boolean().nullish(),
+  /** How many plates of the line are free (a whole number up to its quantity); left out, the whole line is free. */
+  complimentaryQty: z.number().int().min(1).nullish(),
   /** Why the dish is on the house: required whenever `complimentary` is set. */
   complimentaryReason: z
     .string()
@@ -162,6 +164,8 @@ export const applyCouponSchema = z.object({
 export const ITEM_CANCEL_REASONS = ["wrong_item", "guest_changed_mind", "quality", "out_of_stock", "other"] as const;
 
 export const cancelItemSchema = z.object({
+  /** How many plates of the line to cancel; left out, the whole line is cancelled. */
+  quantity: z.number().int().min(1).nullish().transform((value) => value ?? undefined),
   reason: blankToUndefined(z.enum(ITEM_CANCEL_REASONS, { error: "Choose a valid reason" })),
   note: z
     .string()
@@ -178,6 +182,11 @@ const reason = z
   .max(200, { error: "Keep the reason under 200 characters" });
 
 export const reasonSchema = z.object({ reason });
+export const complimentarySchema = z.object({
+  reason,
+  /** Plates to make free (default 1). */
+  quantity: z.number().int().min(1).max(50).optional(),
+});
 
 export const packedSchema = z.object({ packed: z.boolean({ error: "Choose whether the item is packed" }) });
 

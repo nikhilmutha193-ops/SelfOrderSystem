@@ -1,3 +1,4 @@
+import { freeQtyOf } from "../../utils/complimentaryLimits";
 import { HydratedDocument } from "mongoose";
 
 import { RequestContext } from "../../core/context";
@@ -165,7 +166,7 @@ export async function buildDayReport(ctx: RequestContext, date: string | undefin
   const items = await repo.findItemsForOrders(paid.map((o) => o._id));
   const categoryOf = await repo.categoryNamesForFoods(items.filter((i) => i.foodItemId).map((i) => i.foodItemId!));
   const sold = items.filter((i) => !i.complimentary);
-  const complimentary = items.filter((i) => i.complimentary);
+  const complimentary = items.filter((i) => freeQtyOf(i) > 0);
 
   const bills = paid.map((o) => o.bill).filter((b): b is NonNullable<IOrder["bill"]> => !!b);
   const sum = (pick: (b: NonNullable<IOrder["bill"]>) => number) => round2(bills.reduce((s, b) => s + pick(b), 0));
@@ -230,8 +231,8 @@ export async function buildDayReport(ctx: RequestContext, date: string | undefin
       })),
     },
     complimentary: {
-      count: complimentary.reduce((s, i) => s + i.quantity, 0),
-      value: round2(complimentary.reduce((s, i) => s + i.unitPrice * i.quantity, 0)),
+      count: complimentary.reduce((s, i) => s + freeQtyOf(i), 0),
+      value: round2(complimentary.reduce((s, i) => s + i.unitPrice * freeQtyOf(i), 0)),
     },
     unsettled: unsettled.map((o) => ({
       orderId: o._id,

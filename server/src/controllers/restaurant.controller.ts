@@ -420,6 +420,16 @@ export const updateRestaurantSettings = asyncHandler(async (req: Request, res: R
   }
   if (billingSettings !== undefined) {
     const { serviceChargePercent, maxStaffDiscountPercent, upiVpa, upiPayeeName, dineInPayment } = billingSettings;
+    for (const [key, min, max, what] of [
+      ["complimentaryPerItemMax", 1, 50, "Free plates of one dish per order"],
+      ["complimentaryPerOrderMax", 0, 200, "Free plates per order in all"],
+    ] as const) {
+      const value = billingSettings[key];
+      if (value === undefined) continue;
+      if (!Number.isInteger(value) || value < min || value > max) {
+        throw new HttpError(400, `${what} must be a whole number from ${min} to ${max}`);
+      }
+    }
     const { packagingMode, packagingFlatCharge } = billingSettings;
     if (packagingMode !== undefined && packagingMode !== "perPlate" && packagingMode !== "flat") {
       throw new HttpError(400, "Choose whether packaging is charged per plate or once per order");

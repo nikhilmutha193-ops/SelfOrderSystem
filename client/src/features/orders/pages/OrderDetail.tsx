@@ -448,6 +448,7 @@ export default function OrderDetail({
                     {item.isJain && <span className="text-xs font-semibold text-emerald-700">Jain</span>}
                     {item.isPacked && <Badge tone="blue">Pack</Badge>}
                     {item.complimentary && <Badge tone="green">On the house</Badge>}
+                    {!item.complimentary && !!item.freeQty && <Badge tone="green">{item.freeQty} on the house</Badge>}
                   </p>
                   {extras && <p className="truncate text-xs text-slate-500">{extras}</p>}
                   {(item.components ?? []).length > 0 && (

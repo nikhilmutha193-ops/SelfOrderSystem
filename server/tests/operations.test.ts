@@ -134,9 +134,8 @@ describe("discounts and complimentary items", () => {
     expect((await detail(orderId)).body.totals.subtotal).toBe(120);
   });
 
-  it("makes one plate complimentary after the KOT, splitting a line of several, and only one plate per dish", async () => {
+  it("makes plates complimentary on the same line after the KOT: the quantity stays and only the rest is charged", async () => {
     const orderId = await counterOrder(owner, [{ foodItemId: world.food.dosa, quantity: 3 }]);
-    await api().post(`/api/orders/${orderId}/kot/print`).set(bearer(owner)).send({});
     const line = (await detail(orderId)).body.items[0];
     expect(line.kotRound).toBe(1);
 
@@ -145,19 +144,74 @@ describe("discounts and complimentary items", () => {
       .set(bearer(owner))
       .send({ reason: "Guest complaint" });
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ complimentary: true, quantity: 1, total: 0, kotRound: 1 });
+    // One line of 3, one plate free: only 2 are charged, and no new item is made.
+    expect(res.body).toMatchObject({ _id: line._id, quantity: 3, freeQty: 1, complimentary: false, kotRound: 1 });
+    expect(res.body.total).toBe(res.body.unitPrice * 2);
 
     const after = (await detail(orderId)).body;
-    const paid = after.items.find((i: { complimentary: boolean }) => !i.complimentary);
-    expect(paid.quantity).toBe(2);
-    expect(paid.total).toBe(paid.unitPrice * 2);
-    expect(after.totals.subtotal).toBe(paid.unitPrice * 2);
+    expect(after.items).toHaveLength(1);
+    expect(after.totals.subtotal).toBe(line.unitPrice * 2);
 
-    // A second plate of the same dish cannot also be made free.
+    // A second plate is refused while the limit is one per dish.
     const again = await api()
-      .patch(`/api/orders/items/${paid._id}/complimentary`)
+      .patch(`/api/orders/items/${line._id}/complimentary`)
       .set(bearer(owner))
       .send({ reason: "Another one" });
     expect(again.status).toBe(409);
+  });
+});
+
+describe("complimentary limits per dish and per order", () => {
+  it("follows the limits set in Billing settings", async () => {
+    const setLimits = (billingSettings: object) =>
+      api().put("/api/restaurant/settings").set(bearer(owner)).send({ billingSettings });
+    expect((await setLimits({ complimentaryPerItemMax: 0 })).status).toBe(400);
+    expect((await setLimits({ complimentaryPerOrderMax: 1.5 })).status).toBe(400);
+    expect((await setLimits({ complimentaryPerItemMax: 2, complimentaryPerOrderMax: 3 })).status).toBe(200);
+
+    const orderId = await counterOrder(owner, [
+      { foodItemId: world.food.dosa, quantity: 4 },
+      { foodItemId: world.food.coffee, quantity: 4 },
+    ]);
+    const free = async (name: string, quantity?: number) => {
+      const lines = (await detail(orderId)).body.items as { _id: string; foodName: string }[];
+      const line = lines.find((i) => i.foodName === name)!;
+      return api()
+        .patch(`/api/orders/items/${line._id}/complimentary`)
+        .set(bearer(owner))
+        .send({ reason: "Guest complaint", quantity });
+    };
+    // Two plates of the dosa line, in one go: the line stays 4, two are charged.
+    const two = await free("Masala Dosa", 2);
+    expect(two.status).toBe(200);
+    expect(two.body).toMatchObject({ quantity: 4, freeQty: 2 });
+    expect(two.body.total).toBe(two.body.unitPrice * 2);
+    const third = await free("Masala Dosa");
+    expect(third.status).toBe(409);
+    expect(third.body.message).toMatch(/Only 2 plates of Masala Dosa/);
+
+    // The order allows 3 free plates in all, so one coffee is fine and the next is refused.
+    expect((await free("Filter Coffee")).status).toBe(200);
+    const all = await free("Filter Coffee");
+    expect(all.status).toBe(409);
+    expect(all.body.message).toMatch(/at most 3 plates complimentary in all/);
+
+    // POS reads the limits.
+    const menu = await api().get("/api/pos/menu").set(bearer(owner));
+    expect(menu.body.billing.complimentary).toEqual({ perItem: 2, perOrder: 3 });
+
+    // A new order line with 3 dishes and 2 free keeps quantity 3 and charges one.
+    const added = await api()
+      .post(`/api/orders/${(await counterOrder(owner, [], "Walk-in", { sendToKitchen: false }))}/items`)
+      .set(bearer(owner))
+      .send({
+        items: [
+          { foodItemId: world.food.dosa, quantity: 3, complimentary: true, complimentaryQty: 2, complimentaryReason: "Birthday" },
+        ],
+      });
+    expect(added.status).toBe(201);
+    expect(added.body[0]).toMatchObject({ quantity: 3, freeQty: 2, complimentary: false });
+    expect(added.body[0].total).toBe(added.body[0].unitPrice);
+    await setLimits({ complimentaryPerItemMax: 1, complimentaryPerOrderMax: 0 });
   });
 });

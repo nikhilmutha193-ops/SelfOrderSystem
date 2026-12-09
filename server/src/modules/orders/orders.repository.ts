@@ -110,50 +110,20 @@ export class OrdersRepository {
     return OrderItem.updateMany(this.scoped<IOrderItem>({ orderId: fromOrderId }), { $set: { orderId: toOrderId } });
   }
 
-  markItemComplimentary(itemId: Types.ObjectId, reason: string) {
+  /** Sets how many plates of a line are free; the line keeps its quantity and only the rest is charged. */
+  setItemFreeQty(item: IOrderItem, freeQty: number, reason: string) {
     return OrderItem.findOneAndUpdate(
-      this.scoped<IOrderItem>({ _id: itemId, status: { $ne: "cancelled" } }),
-      { $set: { complimentary: true, complimentaryReason: reason, total: 0 } },
-      { new: true }
-    );
-  }
-
-  /**
-   * Makes one plate of a line of two or more complimentary: the line keeps the other plates (and their price) and a
-   * new one-plate line carries the same choices, kitchen round and progress at zero.
-   */
-  async splitComplimentaryPlate(item: HydratedDocument<IOrderItem>, reason: string, session?: ClientSession) {
-    const quantity = item.quantity;
-    const packagingEach = (item.packagingCharge ?? 0) / quantity;
-    const original = item.toObject() as unknown as Record<string, unknown>;
-    delete original._id;
-    delete original.createdAt;
-    delete original.updatedAt;
-    const free = await OrderItem.create(
-      [
-        {
-          ...original,
-          quantity: 1,
-          total: 0,
-          complimentary: true,
-          complimentaryReason: reason,
-          packagingCharge: Math.round(packagingEach * 100) / 100,
-        },
-      ],
-      { session }
-    );
-    await OrderItem.updateOne(
-      this.scoped<IOrderItem>({ _id: item._id }),
+      this.scoped<IOrderItem>({ _id: item._id, status: { $ne: "cancelled" } }),
       {
         $set: {
-          quantity: quantity - 1,
-          total: Math.round(item.unitPrice * (quantity - 1) * 100) / 100,
-          packagingCharge: Math.round(packagingEach * (quantity - 1) * 100) / 100,
+          freeQty,
+          complimentary: freeQty >= item.quantity,
+          complimentaryReason: reason,
+          total: Math.round(item.unitPrice * (item.quantity - freeQty) * 100) / 100,
         },
       },
-      { session }
+      { new: true }
     );
-    return free[0];
   }
 
   setItemPacked(itemId: Types.ObjectId, packed: boolean, packagingCharge: number) {
@@ -184,6 +154,55 @@ export class OrdersRepository {
       { $set: { status: "cancelled", cancelReason: reason, cancelNote: note, cancelledAt: new Date() } },
       { new: true }
     );
+  }
+
+  /**
+   * Cancels some plates of a line: the line keeps the other plates (with its price, free plates and packaging worked
+   * out again) and a new cancelled item carries the cancelled ones, so every plate has its own record.
+   */
+  async splitCancelledPlates(
+    item: HydratedDocument<IOrderItem>,
+    quantity: number,
+    freeBefore: number,
+    reason: string | undefined,
+    note: string | undefined,
+    session?: ClientSession
+  ) {
+    const remaining = item.quantity - quantity;
+    const freeLeft = Math.min(freeBefore, remaining);
+    const original = item.toObject() as unknown as Record<string, unknown>;
+    delete original._id;
+    delete original.createdAt;
+    delete original.updatedAt;
+    const [cancelled] = await OrderItem.create(
+      [
+        {
+          ...original,
+          quantity,
+          freeQty: freeBefore - freeLeft,
+          complimentary: false,
+          total: Math.round(item.unitPrice * (quantity - (freeBefore - freeLeft)) * 100) / 100,
+          status: "cancelled",
+          cancelReason: reason,
+          cancelNote: note,
+          cancelledAt: new Date(),
+        },
+      ],
+      { session }
+    );
+    await OrderItem.updateOne(
+      this.scoped<IOrderItem>({ _id: item._id }),
+      {
+        $set: {
+          quantity: remaining,
+          freeQty: freeLeft,
+          complimentary: freeLeft >= remaining,
+          total: Math.round(item.unitPrice * (remaining - freeLeft) * 100) / 100,
+        },
+      },
+      { session }
+    );
+    return cancelled;
   }
 
   cancelPendingItems(orderId: Types.ObjectId) {
