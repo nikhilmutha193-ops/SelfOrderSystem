@@ -9,6 +9,18 @@ export function todayIst(): string {
   );
 }
 
+/** "12 Dec 2026, 6:05 pm" in IST, whatever the device's timezone is. */
+export function formatIstDateTime(iso: string): string {
+  return new Date(iso).toLocaleString("en-IN", {
+    timeZone: IST,
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 export function formatIstTime(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: IST });
 }

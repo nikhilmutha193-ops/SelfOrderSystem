@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 
 import type { InvoiceRegisterRow } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
-import { DATE_TIME, MONEY, sheet, type ExcelColumn } from "../../../shared/export/excel";
+import { formatIstDateTime, todayIst } from "../../../lib/istDate";
+import { MONEY, sheet, type ExcelColumn } from "../../../shared/export/excel";
 import { ExcelButton } from "../../../shared/ui/ExcelButton";
 import { usePageTour, type TourStep } from "../../../shared/ui/PageTour";
 import { Badge, Card, ErrorText, Input, PageHeader, TableWrap } from "../../../shared/ui/ui";
@@ -20,9 +21,8 @@ function registerSheet(rows: InvoiceRegisterRow[]) {
     },
     {
       header: "Billed",
-      value: (r) => (r.billedAt ? new Date(r.billedAt) : null),
-      format: DATE_TIME,
-      width: 18,
+      value: (r) => (r.billedAt ? formatIstDateTime(r.billedAt) : ""),
+      width: 22,
     },
     { header: "Customer", value: (r) => r.customerName, width: 22 },
     { header: "GST No.", value: (r) => r.sellerGstin ?? "", width: 18 },
@@ -54,7 +54,7 @@ function registerSheet(rows: InvoiceRegisterRow[]) {
 }
 
 function today(): string {
-  return new Date().toLocaleDateString("en-CA");
+  return todayIst();
 }
 
 export default function Invoices() {
@@ -185,7 +185,7 @@ export default function Invoices() {
                       <span className="block text-xs font-normal text-slate-500">Paid before numbering</span>
                     )}
                   </td>
-                  <td className="text-slate-600">{row.billedAt ? new Date(row.billedAt).toLocaleString() : "-"}</td>
+                  <td className="text-slate-600">{row.billedAt ? formatIstDateTime(row.billedAt) : "-"}</td>
                   <td>
                     {row.customerName}
                     {row.customerGstin && (
