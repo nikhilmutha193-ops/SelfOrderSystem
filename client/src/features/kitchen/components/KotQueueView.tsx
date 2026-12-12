@@ -19,7 +19,10 @@ import { RefundDialog } from "../../refunds/components/RefundDialog";
 import { useMyStation, usePrintingStatus } from "../../printing/queries";
 import { kitchenApi, openPdfInTab } from "../api";
 import {
-  balanceColumns,
+  columnsFor,
+  loadBoardLayout,
+  saveBoardLayout,
+  type BoardLayout,
   itemFilter,
   loadCollapsed,
   saveCollapsed,
@@ -67,7 +70,10 @@ export default function KotQueueView({ canCancel }: { canCancel: boolean }) {
   // A paid order can't have items cancelled: the money goes back through a refund instead.
   const [refunding, setRefunding] = useState<KotQueueGroup["order"] | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, true>>(loadCollapsed);
-  const { ref: boardRef, columns } = useColumnCount(330, 5);
+  const { ref: boardRef, width: boardWidth, columns: fitColumns } = useColumnCount(330, 5);
+  const [layout, setLayout] = useState<BoardLayout>(loadBoardLayout);
+  // A chosen 2×, 3× or 4× is lowered only when the screen is too narrow to keep a ticket readable (about 250 px).
+  const columns = layout === "auto" ? fitColumns : Math.min(Number(layout), columnsFor(boardWidth, 250, 4));
   const error = actionError ?? (queue.error ? extractErrorMessage(queue.error) : null);
 
   const startPreparingItem = useStartPreparing();
@@ -102,14 +108,14 @@ export default function KotQueueView({ canCancel }: { canCancel: boolean }) {
     }
   }
 
-  async function cancelLine(item: OrderItem) {
+  async function cancelLine(item: OrderItem, quantity?: number) {
     const paidOrder = groups.find((g) => g.order._id === item.orderId)?.order;
     if (paidOrder?.status === "closed") {
       setRefunding(paidOrder);
       return;
     }
     if (item.kotRound != null) {
-      setCancelQty(item.quantity);
+      setCancelQty(quantity ?? item.quantity);
       setCancelling(item);
       return;
     }
@@ -160,10 +166,10 @@ export default function KotQueueView({ canCancel }: { canCancel: boolean }) {
   }
 
   const actions: TicketActions = {
-    start: (item) => run(() => startPreparingItem.mutateAsync(item._id)),
-    ready: (item) => run(() => markItemReady.mutateAsync(item._id)),
-    serve: (item) => run(() => serveItem.mutateAsync(item._id)),
-    cancel: (item) => void cancelLine(item),
+    start: (item, quantity) => run(() => startPreparingItem.mutateAsync({ itemId: item._id, quantity })),
+    ready: (item, quantity) => run(() => markItemReady.mutateAsync({ itemId: item._id, quantity })),
+    serve: (item, quantity) => run(() => serveItem.mutateAsync({ itemId: item._id, quantity })),
+    cancel: (item, quantity) => void cancelLine(item, quantity),
     // A paid order can only go back through a refund; an unpaid one is simply cancelled.
     cancelOrder: (order) => (order.status === "closed" ? setRefunding(order) : setCancellingOrder(order)),
     cancelToken: (group) => setCancellingToken(group),
@@ -179,7 +185,7 @@ export default function KotQueueView({ canCancel }: { canCancel: boolean }) {
       }),
     send: (orderId) => printKot(orderId),
     reprint: (orderId, round) => void reprintKot(orderId, round),
-    setPriority: (orderId, priority) => run(() => setPriority.mutateAsync({ orderId, priority })),
+    setPriority: (orderId, priority, token) => run(() => setPriority.mutateAsync({ orderId, priority, token })),
   };
 
   const totals = { waiting: 0, cooking: 0, ready: 0, unsent: 0 };
@@ -191,12 +197,8 @@ export default function KotQueueView({ canCancel }: { canCancel: boolean }) {
     totals.unsent += c.unsent;
   }
 
+  const allCollapsed = groups.length > 0 && groups.every((g) => collapsed[g.key ?? g.order._id]);
   const shown = filter === "all" ? groups : groups.filter((g) => g.items.some((i) => itemFilter(i) === filter));
-  const laidOut = balanceColumns(shown, columns, (g) =>
-    collapsed[g.key ?? g.order._id]
-      ? 2
-      : 3 + (filter === "all" ? g.items.length : g.items.filter((i) => itemFilter(i) === filter).length)
-  );
 
   // A step switched off in Settings has no tab of its own (unless a dish is still sitting in it).
   const steps = groups.find((g) => g.steps)?.steps;
@@ -257,25 +259,42 @@ export default function KotQueueView({ canCancel }: { canCancel: boolean }) {
             {queue.error ? "Offline" : "Live"}
             {updated && <span className="hidden text-slate-400 sm:inline">· {updated}</span>}
           </span>
-          {groups.length > 1 && (
-            <div className="flex items-center gap-1 border-l border-slate-200 pl-2">
-              <IconButton
-                size="sm"
-                icon={ChevronsDownUp}
-                label="Collapse all tickets"
+          <div
+            className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 p-0.5"
+            role="group"
+            aria-label="Tickets across the screen"
+          >
+            {(["auto", "2", "3", "4"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={layout === value}
+                title={value === "auto" ? "Fit to the screen" : `${value} tickets across`}
+                className={`h-8 min-w-8 rounded-md px-2 text-xs font-bold ${
+                  layout === value ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
+                }`}
                 onClick={() => {
-                  const next = { ...collapsed };
-                  for (const g of groups) next[g.key ?? g.order._id] = true;
-                  updateCollapsed(next);
+                  setLayout(value);
+                  saveBoardLayout(value);
                 }}
-              />
+              >
+                {value === "auto" ? "Fit" : `${value}×`}
+              </button>
+            ))}
+          </div>
+          {groups.length > 1 && (
+            <div className="border-l border-slate-200 pl-2">
+              {/* One button: collapses every ticket, or opens them all once they are all collapsed. */}
               <IconButton
                 size="sm"
-                icon={ChevronsUpDown}
-                label="Expand all tickets"
+                icon={allCollapsed ? ChevronsUpDown : ChevronsDownUp}
+                label={allCollapsed ? "Expand all tickets" : "Collapse all tickets"}
                 onClick={() => {
                   const next = { ...collapsed };
-                  for (const g of groups) delete next[g.key ?? g.order._id];
+                  for (const g of groups) {
+                    if (allCollapsed) delete next[g.key ?? g.order._id];
+                    else next[g.key ?? g.order._id] = true;
+                  }
                   updateCollapsed(next);
                 }}
               />
@@ -317,27 +336,24 @@ export default function KotQueueView({ canCancel }: { canCancel: boolean }) {
         </Card>
       )}
 
+      {/* Tickets in rows of the chosen width (2, 3 or 4 across, or fit to the screen). Tickets in a row are the same height and a row is only as tall as its tallest ticket, so collapsed tickets leave no gaps; a long ticket scrolls inside its card. */}
       <div
         ref={boardRef}
-        className="grid items-start gap-4"
+        className="grid gap-4"
         style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
         data-tour="kot-grid"
       >
-        {laidOut.map((column, index) => (
-          <div key={index} className="flex min-w-0 flex-col gap-4">
-            {column.map((group) => (
-              <KotTicket
-                key={group.key ?? group.order._id}
-                group={group}
-                filter={filter}
-                collapsed={Boolean(collapsed[group.key ?? group.order._id])}
-                onToggle={() => toggleTicket(group.key ?? group.order._id)}
-                canCancel={canCancel}
-                sharesOrder={groups.some((g) => g !== group && g.order._id === group.order._id)}
-                actions={actions}
-              />
-            ))}
-          </div>
+        {shown.map((group) => (
+          <KotTicket
+            key={group.key ?? group.order._id}
+            group={group}
+            filter={filter}
+            collapsed={Boolean(collapsed[group.key ?? group.order._id])}
+            onToggle={() => toggleTicket(group.key ?? group.order._id)}
+            canCancel={canCancel}
+            sharesOrder={groups.some((g) => g !== group && g.order._id === group.order._id)}
+            actions={actions}
+          />
         ))}
       </div>
 

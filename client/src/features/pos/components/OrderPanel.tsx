@@ -29,6 +29,58 @@ function kitchenBadge(item: OrderItem, payFirst: boolean, cafe = false) {
   return <Badge tone="gray">{payFirst ? "Not paid yet" : "Not sent"}</Badge>;
 }
 
+/**
+ * The same dish in the same KOT is one row, even when the kitchen moved its plates on one by one (so 1 served and 2
+ * cooking show as "3×" with a badge for each state). `item` is the row as shown; `parts` are the real order items.
+ */
+function groupSavedItems(items: OrderItem[]): { item: OrderItem; parts: OrderItem[] }[] {
+  const groups = new Map<string, OrderItem[]>();
+  for (const i of items) {
+    const key = [
+      i.status === "cancelled" ? `cancelled-${i._id}` : "live",
+      i.foodName,
+      i.unitPrice,
+      i.isJain ? "jain" : "",
+      i.isPacked ? "pack" : "",
+      i.kotRound ?? "unsent",
+      i.tokenNumber ?? "",
+      (i.note ?? "").trim(),
+      (i.modifiers ?? []).map((m) => m.label).join("+"),
+    ].join("|");
+    groups.set(key, [...(groups.get(key) ?? []), i]);
+  }
+  return [...groups.values()].map((parts) => {
+    const quantity = parts.reduce((n, p) => n + p.quantity, 0);
+    const free = parts.reduce((n, p) => n + freeQtyOf(p), 0);
+    return {
+      parts,
+      item: {
+        ...parts[0],
+        quantity,
+        total: Math.round(parts.reduce((n, p) => n + p.total, 0) * 100) / 100,
+        freeQty: free,
+        complimentary: free > 0 && free >= quantity,
+      },
+    };
+  });
+}
+
+/** One badge for a row, or a badge per kitchen state with its plate count when the plates are at different steps. */
+function kitchenBadges(parts: OrderItem[], payFirst: boolean, cafe: boolean) {
+  const byState = new Map<string, OrderItem[]>();
+  for (const p of parts) byState.set(p.status, [...(byState.get(p.status) ?? []), p]);
+  if (byState.size <= 1) return kitchenBadge(parts[0], payFirst, cafe);
+  const rank: Record<string, number> = { served: 0, ready: 1, preparing: 2, pending: 3 };
+  return [...byState.entries()]
+    .sort((a, b) => (rank[a[0]] ?? 9) - (rank[b[0]] ?? 9))
+    .map(([state, list]) => (
+      <span key={state} className="inline-flex items-center gap-1">
+        <span className="text-xs font-semibold text-slate-600">{list.reduce((n, p) => n + p.quantity, 0)}×</span>
+        {kitchenBadge(list[0], payFirst, cafe)}
+      </span>
+    ));
+}
+
 function Row({
   label,
   value,
@@ -202,13 +254,14 @@ export function OrderPanel({
   /** Staff can mark a saved line to be packed (or not) while the order is open. */
   onTogglePacked?: (item: OrderItem) => void;
   /** Staff can take a saved line off the order while the kitchen has not got it yet (held takeaways, bills left to pay). */
-  onCancelItem?: (item: OrderItem) => void;
+  /** `parts` are the order items behind the row (more than one when the kitchen split its plates). */
+  onCancelItem?: (item: OrderItem, parts: OrderItem[]) => void;
   /** Cancel an open order that has no dishes left (all removed), instead of leaving it running. */
   onCancelOrder?: () => void;
   /** Cancel an order whose dishes already went to the kitchen (asks for a reason); open or billed orders only. */
   onCancelSent?: () => void;
   /** Cancel one dish the kitchen already has (asks for a reason); open orders only. */
-  onCancelSentItem?: (item: OrderItem) => void;
+  onCancelSentItem?: (item: OrderItem, parts: OrderItem[]) => void;
   /** Make one plate of a saved dish (already sent or not) complimentary; asks for a reason. Open orders, staff only. */
   onSavedComplimentary?: (item: OrderItem) => void;
   /** How many plates may be free: of one dish in an order, and of all dishes together (0 = no limit). */
@@ -355,9 +408,9 @@ export function OrderPanel({
             </div>
           )}
         <ul className="flex flex-col divide-y divide-slate-100">
-          {savedItems.map((item) => (
+          {groupSavedItems(savedItems).map(({ item, parts }) => (
             <li
-              key={item._id}
+              key={parts[0]._id}
               className={`flex items-start gap-2 py-2 text-sm ${item.status === "cancelled" ? "opacity-50" : ""}`}
             >
               <span className="w-7 shrink-0 text-right font-semibold tabular-nums">
@@ -375,7 +428,7 @@ export function OrderPanel({
                   </span>
                 )}
                 <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                  {kitchenBadge(item, payFirst, cafe)}
+                  {kitchenBadges(parts, payFirst, cafe)}
                   {item.isPacked && <Badge tone="blue">Pack</Badge>}
                   {freeQtyOf(item) > 0 && item.status !== "cancelled" && (
                     <Badge tone="green">
@@ -386,7 +439,7 @@ export function OrderPanel({
                     <button
                       type="button"
                       className="text-xs text-slate-500 underline"
-                      onClick={() => onTogglePacked(item)}
+                      onClick={() => parts.forEach((part) => onTogglePacked(part))}
                     >
                       {item.isPacked ? "Unpack" : "Pack"}
                     </button>
@@ -403,7 +456,7 @@ export function OrderPanel({
                         className="text-xs font-medium text-slate-600 hover:underline"
                         aria-label={`Make ${item.foodName} complimentary`}
                         disabled={busy}
-                        onClick={() => onSavedComplimentary(item)}
+                        onClick={() => onSavedComplimentary(parts.find((p) => freeQtyOf(p) < p.quantity) ?? parts[0])}
                       >
                         {item.quantity > 1 || freeQtyOf(item) > 0 ? "+1 complimentary…" : "Complimentary…"}
                       </button>
@@ -414,7 +467,7 @@ export function OrderPanel({
                       className="text-xs text-red-600 hover:underline"
                       aria-label={`Cancel ${item.foodName}`}
                       disabled={busy}
-                      onClick={() => onCancelSentItem(item)}
+                      onClick={() => onCancelSentItem(item, parts)}
                     >
                       Cancel
                     </button>
@@ -424,7 +477,7 @@ export function OrderPanel({
                       type="button"
                       className="text-xs text-red-600 hover:underline"
                       aria-label={`Remove ${item.foodName}`}
-                      onClick={() => onCancelItem(item)}
+                      onClick={() => onCancelItem(item, parts)}
                     >
                       Remove
                     </button>
@@ -721,7 +774,10 @@ export function OrderPanel({
               <Button
                 onClick={onSaveKot}
                 disabled={
-                  busy || !isOpen || (draft.length === 0 && unsent === 0)
+                  // A billed order can take more dishes: the bill is reopened first (asked in usePosCart.save).
+                  busy ||
+                  (!isOpen && !(order?.status === "billed" && draft.length > 0)) ||
+                  (draft.length === 0 && unsent === 0)
                 }
                 title="F8"
               >

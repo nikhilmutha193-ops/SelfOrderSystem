@@ -136,7 +136,7 @@ function invoiceStatus(order: Pick<IOrder, "status" | "voidedAt">): InvoiceStatu
 
 export async function listInvoices(ctx: RequestContext, query: InvoiceRegisterInput) {
   const repo = new OrdersRepository(ctx.restaurantId);
-  const restaurant = await repo.findRestaurant("dayEndTime timezone");
+  const restaurant = await repo.findRestaurant("dayEndTime timezone gstin");
   const range: Record<string, Date> = {};
   if (query.from)
     range.$gte = getBusinessDayRangeForDate(query.from, restaurant?.dayEndTime, restaurant?.timezone).start;
@@ -162,12 +162,18 @@ export async function listInvoices(ctx: RequestContext, query: InvoiceRegisterIn
     billedAt: order.billedAt ?? order.checkoutTime ?? null,
     customerName: order.customerName,
     customerGstin: order.customerGstin ?? "",
+    // The restaurant's own GST number, so a downloaded register says whose invoices these are.
+    sellerGstin: restaurant?.gstin ?? "",
     orderType: order.orderType,
     status: invoiceStatus(order),
     paymentMethod: order.paymentMethod,
     grandTotal: order.bill?.grandTotal ?? null,
     taxableAmount: order.bill?.taxableAmount ?? null,
     taxLines: (order.bill?.taxLines ?? []).map((t) => ({ name: t.name, percent: t.percent, amount: t.amount })),
+    // The total GST on the bill, and the SAC and place of supply saved on it.
+    gst: order.bill ? Math.round((order.bill.taxLines ?? []).reduce((sum, t) => sum + t.amount, 0) * 100) / 100 : null,
+    sac: order.bill?.sac ?? "",
+    placeOfSupply: order.bill?.placeOfSupply ?? "",
     reason: order.voidReason || order.cancelReason || "",
   }));
 }

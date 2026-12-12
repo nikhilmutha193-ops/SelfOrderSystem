@@ -4,8 +4,9 @@ import { newId } from "../../lib/id";
 import type { PosMenu, PosMenuItem, SelectedModifier } from "../../lib/types";
 import { usePrintKot } from "../kitchen/queries";
 import { ordersApi } from "../orders/api";
+import { confirmDialog } from "../../shared/ui/confirm";
 import { askGuestName } from "../../shared/ui/GuestNameHost";
-import { useAddOrderItems, useGenerateBill, useOrder } from "../orders/queries";
+import { useAddOrderItems, useGenerateBill, useOrder, useReopenBill } from "../orders/queries";
 import { toOrderLines, type CreatePosOrderInput, type DraftLine } from "./api";
 import { useCreatePosOrder } from "./queries";
 
@@ -87,6 +88,7 @@ export function usePosCart() {
 
   const createOrder = useCreatePosOrder();
   const addItems = useAddOrderItems();
+  const reopenBill = useReopenBill();
   const printKot = usePrintKot();
   const generateBill = useGenerateBill();
 
@@ -218,6 +220,19 @@ export function usePosCart() {
         setOrderId(created.order._id);
         setDraft([]);
         return { id: created.order._id, kot: created.kot };
+      }
+      // The invoice of this order was already made (for example printed before the guests paid): more dishes need the
+      // bill reopened first. It keeps its invoice number, and is made again when billed.
+      if (activeDetail?.order.status === "billed") {
+        const ok = await confirmDialog({
+          title: "The invoice is already made",
+          message: `Adding dishes reopens invoice ${activeDetail.order.invoiceNumber ?? ""}. It keeps its number and is made again when you bill.`,
+          confirmLabel: "Reopen and add dishes",
+          cancelLabel: "Keep as it is",
+          tone: "primary",
+        });
+        if (!ok) throw new Error("The dishes were not added: the invoice was left as it is.");
+        await reopenBill.mutateAsync({ orderId: id, reason: "More dishes added at the counter" });
       }
       await addItems.mutateAsync({ orderId: id, items });
       setDraft([]);

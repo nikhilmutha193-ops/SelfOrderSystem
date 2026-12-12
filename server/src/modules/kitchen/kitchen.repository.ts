@@ -1,4 +1,4 @@
-import { FilterQuery, Types } from "mongoose";
+import { FilterQuery, HydratedDocument, Types } from "mongoose";
 
 import FoodItem from "../../models/FoodItem";
 import Order, { IOrder } from "../../models/Order";
@@ -98,6 +98,55 @@ export class KitchenRepository {
     );
   }
 
+  /**
+   * Moves some plates of a line on to a new status: the line keeps the other plates and the moved plates become their
+   * own item (same round, token and choices), so each plate can be at its own step. Returns the item holding the moved
+   * plates, and `from` (the line as it was, with how many plates it had) when the line had to be split.
+   */
+  async transitionPlates(
+    itemId: string,
+    from: FilterQuery<IOrderItem>,
+    update: Partial<IOrderItem>,
+    quantity?: number
+  ): Promise<{ item: HydratedDocument<IOrderItem>; split: { fromId: string; fraction: number } | null } | null> {
+    const line = await OrderItem.findOne(this.scoped<IOrderItem>({ _id: itemId, ...from }));
+    if (!line) return null;
+    if (quantity === undefined || quantity >= line.quantity) {
+      const moved = await this.transitionItem(itemId, from, update);
+      return moved ? { item: moved, split: null } : null;
+    }
+    const round = (n: number) => Math.round(n * 100) / 100;
+    const remaining = line.quantity - quantity;
+    const freeBefore = line.complimentary ? line.quantity : Math.min(line.quantity, line.freeQty ?? 0);
+    const freeLeft = Math.min(freeBefore, remaining);
+    const freeMoved = freeBefore - freeLeft;
+    const changed = await OrderItem.updateOne(
+      this.scoped<IOrderItem>({ _id: itemId, ...from, quantity: line.quantity }),
+      {
+        $set: {
+          quantity: remaining,
+          freeQty: freeLeft,
+          complimentary: freeLeft >= remaining && freeLeft > 0,
+          total: round(line.unitPrice * (remaining - freeLeft)),
+        },
+      }
+    );
+    if (changed.modifiedCount !== 1) return null;
+    const copy = line.toObject() as unknown as Record<string, unknown>;
+    delete copy._id;
+    delete copy.createdAt;
+    delete copy.updatedAt;
+    const item = await OrderItem.create({
+      ...copy,
+      ...update,
+      quantity,
+      freeQty: freeMoved,
+      complimentary: false,
+      total: round(line.unitPrice * (quantity - freeMoved)),
+    });
+    return { item, split: { fromId: itemId, fraction: quantity / line.quantity } };
+  }
+
   findRestaurant(fields?: string) {
     const query = Restaurant.findById(this.restaurantId);
     return fields ? query.select(fields) : query;
@@ -109,5 +158,10 @@ export class KitchenRepository {
 
   setPriority(orderId: Types.ObjectId, priority: string) {
     return Order.updateOne(this.scoped<IOrder>({ _id: orderId }), { $set: { priority } });
+  }
+
+  /** Sets the priority of one ticket (a token) of an order, leaving the order's other tickets as they are. */
+  setTicketPriority(orderId: Types.ObjectId, ticket: string, priority: string) {
+    return Order.updateOne(this.scoped<IOrder>({ _id: orderId }), { $set: { [`ticketPriority.${ticket}`]: priority } });
   }
 }

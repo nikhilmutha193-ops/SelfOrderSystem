@@ -16,11 +16,16 @@ export const kitchenApi = {
   printKot: (orderId: string) => api.post<KotPrintResult>(`/orders/${orderId}/kot/print`).then((res) => res.data),
   kotPdf: (orderId: string, round: number) =>
     api.get<Blob>(`/orders/${orderId}/kot/${round}/pdf`, { responseType: "blob" }).then((res) => res.data),
-  startPreparing: (itemId: string) => api.patch<OrderItem>(`/orders/items/${itemId}/preparing`).then((res) => res.data),
-  markReady: (itemId: string) => api.patch<OrderItem>(`/orders/items/${itemId}/ready`).then((res) => res.data),
-  serve: (itemId: string) => api.patch<OrderItem>(`/orders/items/${itemId}/serve`).then((res) => res.data),
-  setPriority: (orderId: string, priority: OrderPriority) =>
-    api.patch<{ priority: OrderPriority }>(`/orders/${orderId}/priority`, { priority }).then((res) => res.data),
+  // `quantity` moves only that many plates of a line on (the rest stay where they are); left out, the whole line.
+  startPreparing: (itemId: string, quantity?: number) =>
+    api.patch<OrderItem>(`/orders/items/${itemId}/preparing`, { quantity }).then((res) => res.data),
+  markReady: (itemId: string, quantity?: number) =>
+    api.patch<OrderItem>(`/orders/items/${itemId}/ready`, { quantity }).then((res) => res.data),
+  serve: (itemId: string, quantity?: number) =>
+    api.patch<OrderItem>(`/orders/items/${itemId}/serve`, { quantity }).then((res) => res.data),
+  // With a token the priority is for that ticket only (null: the ticket of dishes not sent yet).
+  setPriority: (orderId: string, priority: OrderPriority, token?: number | null) =>
+    api.patch<{ priority: OrderPriority }>(`/orders/${orderId}/priority`, { priority, token }).then((res) => res.data),
 };
 
 export async function openPdfInTab(tab: Window | null, loadPdf: () => Promise<Blob>): Promise<void> {

@@ -182,17 +182,19 @@ const BULK = {
 } as const;
 
 export interface TicketActions {
-  start: (item: OrderItem) => Promise<unknown>;
-  ready: (item: OrderItem) => Promise<unknown>;
-  serve: (item: OrderItem) => Promise<unknown>;
-  cancel: (item: OrderItem) => void;
+  /** `quantity` is how many plates of the line (default: all of them). */
+  start: (item: OrderItem, quantity?: number) => Promise<unknown>;
+  ready: (item: OrderItem, quantity?: number) => Promise<unknown>;
+  serve: (item: OrderItem, quantity?: number) => Promise<unknown>;
+  cancel: (item: OrderItem, quantity?: number) => void;
   cancelOrder: (order: KotQueueGroup["order"]) => void;
   /** Cancels only this ticket's dishes, for a table that has other tokens on the same order. */
   cancelToken: (group: KotQueueGroup) => void;
   bulk: (kind: "start" | "ready" | "serve", items: OrderItem[]) => Promise<unknown>;
   send: (orderId: string) => Promise<unknown> | void;
   reprint: (orderId: string, round: number) => void;
-  setPriority: (orderId: string, priority: OrderPriority) => Promise<unknown>;
+  /** `token` makes it this ticket's priority only; the order's other tickets keep theirs. */
+  setPriority: (orderId: string, priority: OrderPriority, token?: number | null) => Promise<unknown>;
 }
 
 export function KotTicket({
@@ -232,9 +234,13 @@ export function KotTicket({
   const byToken = [...visible].sort(
     (a, b) => (a.tokenNumber ?? Number.MAX_SAFE_INTEGER) - (b.tokenNumber ?? Number.MAX_SAFE_INTEGER),
   );
+  // A line of 2× Dosa shows as two plates, each with its own buttons, so plates are served one by one.
+  const plates = byToken.flatMap((item) =>
+    Array.from({ length: Math.max(1, item.quantity) }, (_, k) => ({ item, k, many: item.quantity > 1 })),
+  );
   const panelId = `kot-ticket-${group.key ?? order._id}`;
   const fresh = since != null && now - since < 2 * 60_000;
-  const priority = (order.priority ?? "normal") as OrderPriority;
+  const priority = (group.priority ?? order.priority ?? "normal") as OrderPriority;
   const priorityStyle = PRIORITY_STYLE[priority];
   const NEXT_PRIORITY: Record<OrderPriority, OrderPriority> = { normal: "high", high: "rush", rush: "normal" };
 
@@ -255,7 +261,9 @@ export function KotTicket({
   return (
     <article
       aria-label={`${tokenNumber != null ? `Token ${tokenNumber}, ` : ""}${label.place}`}
-      className={`overflow-hidden rounded-xl border shadow-card ${style.card} ${
+      className={`flex max-h-[78vh] min-h-0 flex-col overflow-hidden rounded-xl border shadow-card ${
+        collapsed ? "self-start" : ""
+      } ${style.card} ${
         priority === "rush" ? "ring-2 ring-red-500" : priority === "high" ? "ring-2 ring-violet-400" : style.ring
       }`}
     >
@@ -296,7 +304,7 @@ export function KotTicket({
                 </span>
               )}
               {priorityStyle && (
-                <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-wide ${priorityStyle.badge}`}>
+                <span className={`rounded-md px-2.5 py-1 text-sm leading-none font-extrabold tracking-wide ${priorityStyle.badge}`}>
                   {priorityStyle.label}
                 </span>
               )}
@@ -343,16 +351,23 @@ export function KotTicket({
             {rounds.length > 0 && (
               <TicketMenu rounds={rounds} onReprint={(round) => actions.reprint(order._id, round)} />
             )}
-            <IconButton
-              size="sm"
-              icon={Siren}
-              label={`Priority: ${priority} — click to cycle`}
-              className={priority === "rush" ? "!text-red-600" : priority === "high" ? "!text-violet-600" : "!text-slate-400"}
+            {/* A big icon button, easy to hit: its colour shows the priority; tap to cycle Normal, High, Rush. */}
+            <button
+              type="button"
+              aria-label={`Priority: ${priority} — tap to change`}
+              title={`Priority: ${priority} — tap to change`}
+              className={`mr-1 flex h-10 w-10 items-center justify-center rounded-lg border-2 transition-colors disabled:opacity-50 ${
+                priority === "rush"
+                  ? "border-red-600 bg-red-600 text-white"
+                  : priority === "high"
+                    ? "border-violet-500 bg-violet-100 text-violet-700"
+                    : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
               disabled={busy === "priority"}
-              onClick={() =>
-                act("priority", () => actions.setPriority(order._id, NEXT_PRIORITY[priority]))
-              }
-            />
+              onClick={() => act("priority", () => actions.setPriority(order._id, NEXT_PRIORITY[priority], tokenNumber))}
+            >
+              <Siren size={22} aria-hidden="true" />
+            </button>
             <button
               type="button"
               onClick={onToggle}
@@ -370,15 +385,18 @@ export function KotTicket({
         </div>
       </div>
 
-      <div id={panelId} hidden={collapsed}>
-        <ul className="border-t border-slate-100">
-          {byToken.map((item, index) => {
-            const newToken = allTokens.length > 1 && (index === 0 || byToken[index - 1].tokenNumber !== item.tokenNumber);
+      <div id={panelId} hidden={collapsed} className={collapsed ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+        <ul className="min-h-0 flex-1 overflow-y-auto border-t border-slate-100">
+          {plates.map(({ item, k, many }, index) => {
+            const plate = many ? 1 : undefined;
+            const plateKey = `${item._id}-${k}`;
+            const newToken =
+              allTokens.length > 1 && (index === 0 || plates[index - 1].item.tokenNumber !== item.tokenNumber);
             const state = itemFilter(item);
             const look = ITEM_STATE[state];
             const extras = [...(item.modifiers?.map((m) => m.label) ?? []), item.note].filter(Boolean).join(", ");
             return (
-              <Fragment key={item._id}>
+              <Fragment key={plateKey}>
               {newToken && (
                 <li className="flex items-center gap-2 border-b border-slate-100 bg-slate-50 px-3 py-1.5 text-[11px] font-bold tracking-wide text-slate-600 uppercase">
                   {item.tokenNumber != null ? `Token ${item.tokenNumber}` : "Not sent yet"}
@@ -389,7 +407,7 @@ export function KotTicket({
                 className={`flex items-start gap-3 border-b border-l-4 border-b-slate-100 py-2.5 pr-3 pl-3 last:border-b-0 ${look.border} ${look.row}`}
               >
                 <span className="w-8 shrink-0 pt-0.5 text-lg leading-none font-bold text-slate-900 tabular-nums">
-                  {item.quantity}×
+                  1×
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="leading-snug font-semibold text-slate-900">
@@ -410,7 +428,7 @@ export function KotTicket({
                     <ul className="mt-1 flex flex-col gap-0.5 border-l-2 border-slate-200 pl-2 text-sm text-slate-700">
                       {item.components!.map((part) => (
                         <li key={part.name}>
-                          <span className="font-semibold tabular-nums">{part.quantity * item.quantity}×</span> {part.name}
+                          <span className="font-semibold tabular-nums">{part.quantity}×</span> {part.name}
                         </li>
                       ))}
                     </ul>
@@ -427,8 +445,12 @@ export function KotTicket({
                           size="sm"
                           variant={look.variant}
                           icon={look.icon}
-                          loading={busy === `${step}-${item._id}`}
-                          onClick={() => act(`${step}-${item._id}`, () => actions[step === "start" ? "start" : step === "ready" ? "ready" : "serve"](item))}
+                          loading={busy === `${step}-${plateKey}`}
+                          onClick={() =>
+                            act(`${step}-${plateKey}`, () =>
+                              actions[step === "start" ? "start" : step === "ready" ? "ready" : "serve"](item, plate),
+                            )
+                          }
                         >
                           {look.single}
                         </Button>
@@ -438,19 +460,11 @@ export function KotTicket({
                     <Button
                       size="sm"
                       icon={HandPlatter}
-                      loading={busy === `serve-${item._id}`}
-                      onClick={() => act(`serve-${item._id}`, () => actions.serve(item))}
+                      loading={busy === `serve-${plateKey}`}
+                      onClick={() => act(`serve-${plateKey}`, () => actions.serve(item, plate))}
                     >
                       Serve
                     </Button>
-                  )}
-                  {(state === "waiting" || state === "cooking") && nextStep(state, steps) !== "serve" && (
-                    <IconButton
-                      size="sm"
-                      icon={HandPlatter}
-                      label={`Mark ${item.foodName} served`}
-                      onClick={() => act(`serve-${item._id}`, () => actions.serve(item))}
-                    />
                   )}
                   {canCancel && (
                     <IconButton
@@ -458,7 +472,7 @@ export function KotTicket({
                       icon={X}
                       label={`Cancel ${item.foodName}`}
                       className="!text-red-600 hover:!bg-red-50"
-                      onClick={() => actions.cancel(item)}
+                      onClick={() => actions.cancel(item, plate)}
                     />
                   )}
                 </div>
@@ -542,7 +556,7 @@ export function KotTicket({
                 loading={busy === "bulk-serve"}
                 onClick={() => act("bulk-serve", () => actions.bulk("serve", readyItems))}
               >
-                Serve all
+                Serve ready ({readyItems.reduce((n, i) => n + i.quantity, 0)})
               </Button>
             )}
           </div>

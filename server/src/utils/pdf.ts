@@ -1,3 +1,4 @@
+import { mergeBillLines } from "./billLines";
 import { freeLabel } from "./complimentaryLimits";
 import dns from "dns/promises";
 import fs from "fs/promises";
@@ -293,6 +294,9 @@ export async function streamInvoicePdf(
         )
       : null;
 
+  // The same dish at the same price is one line, even when it was ordered in several rounds.
+  const billItems = mergeBillLines(items.filter((i) => i.status !== "cancelled"));
+
   const archive = (pdf: Buffer) =>
     putObject("invoices", `${restaurant._id}/${order._id}.pdf`, pdf, "application/pdf").then(() => undefined);
 
@@ -382,13 +386,9 @@ export async function streamInvoicePdf(
       };
       const longestName = Math.max(
         0,
-        ...items
-          .filter((i) => i.status !== "cancelled")
-          .map((i) =>
-            doc.widthOfString(
-              i.foodName + (showJainTag && i.isJain ? " (Jain)" : "") + freeLabel(i)
-            )
-          )
+        ...billItems.map((i) =>
+          doc.widthOfString(i.foodName + (showJainTag && i.isJain ? " (Jain)" : "") + freeLabel(i))
+        )
       );
       const qtyMin = Math.max(widest(["Qty"], true), widest(["99"]));
       const priceMin = Math.max(widest(["Price"], true), widest(["9999.99"]));
@@ -427,7 +427,7 @@ export async function streamInvoicePdf(
       doc.y = y + 3;
       drawSeparator(doc, x0, usableWidth);
 
-      for (const item of items.filter((i) => i.status !== "cancelled")) {
+      for (const item of billItems) {
         const name =
           item.foodName + (showJainTag && item.isJain ? " (Jain)" : "") + freeLabel(item);
         const rowCols: Column[] = showUnitPrice

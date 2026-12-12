@@ -24,24 +24,29 @@ function useKitchenMutation<TInput, TResult>(mutationFn: (input: TInput) => Prom
   return useMutation({ mutationFn, onSuccess: () => refreshOrderData(queryClient) });
 }
 
+/** An item id (the whole line moves on), or an item id with how many of its plates. */
+type ItemStep = string | { itemId: string; quantity?: number };
+const stepArgs = (arg: ItemStep): [string, number | undefined] =>
+  typeof arg === "string" ? [arg, undefined] : [arg.itemId, arg.quantity];
+
 export function usePrintKot() {
   return useKitchenMutation((orderId: string) => kitchenApi.printKot(orderId));
 }
 
 export function useStartPreparing() {
-  return useKitchenMutation((itemId: string) => kitchenApi.startPreparing(itemId));
+  return useKitchenMutation((arg: ItemStep) => kitchenApi.startPreparing(...stepArgs(arg)));
 }
 
 export function useMarkReady() {
-  return useKitchenMutation((itemId: string) => kitchenApi.markReady(itemId));
+  return useKitchenMutation((arg: ItemStep) => kitchenApi.markReady(...stepArgs(arg)));
 }
 
 export function useServeItem() {
-  return useKitchenMutation((itemId: string) => kitchenApi.serve(itemId));
+  return useKitchenMutation((arg: ItemStep) => kitchenApi.serve(...stepArgs(arg)));
 }
 
 export function useSetPriority() {
-  return useKitchenMutation(({ orderId, priority }: { orderId: string; priority: OrderPriority }) =>
-    kitchenApi.setPriority(orderId, priority)
+  return useKitchenMutation(({ orderId, priority, token }: { orderId: string; priority: OrderPriority; token?: number | null }) =>
+    kitchenApi.setPriority(orderId, priority, token)
   );
 }

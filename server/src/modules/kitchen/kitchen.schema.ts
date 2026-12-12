@@ -7,8 +7,15 @@ export const kotQueueQuery = z.object({
   stationId: blankToUndefined(objectId("Invalid station")),
 });
 
+/** Which plates of a line a kitchen step is for; left out, the whole line moves on. */
+export const plateBody = z.object({
+  quantity: z.number().int().min(1).max(500).nullish().transform((value) => value ?? undefined),
+});
+
 export const setPriorityBody = z.object({
   priority: z.enum(["normal", "high", "rush"]),
+  /** The token of the ticket the priority is for (null: the ticket of dishes not sent yet); left out, the whole order. */
+  token: z.number().int().min(0).nullable().optional(),
 });
 
 export const kotPdfParams = z.object({

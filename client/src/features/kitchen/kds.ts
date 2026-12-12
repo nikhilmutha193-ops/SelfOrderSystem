@@ -58,12 +58,14 @@ export function splitByToken(groups: KotQueueGroup[]): KotQueueGroup[] {
         tokenNumber: token === "unsent" ? null : token,
         key: `${group.order._id}:${token}`,
         steps: group.steps,
+        // Each ticket has its own priority; the order's own setting is only the fallback.
+        priority: group.order.ticketPriority?.[String(token)] ?? group.order.priority ?? "normal",
       });
     }
   }
   return out.sort((a, b) => {
-    const pa = PRIORITY_ORDER[a.order.priority ?? "normal"] ?? 2;
-    const pb = PRIORITY_ORDER[b.order.priority ?? "normal"] ?? 2;
+    const pa = PRIORITY_ORDER[a.priority ?? a.order.priority ?? "normal"] ?? 2;
+    const pb = PRIORITY_ORDER[b.priority ?? b.order.priority ?? "normal"] ?? 2;
     if (pa !== pb) return pa - pb;
     return (a.tokenNumber ?? Number.MAX_SAFE_INTEGER) - (b.tokenNumber ?? Number.MAX_SAFE_INTEGER);
   });
@@ -152,20 +154,44 @@ export function useNow(intervalMs: number) {
   return now;
 }
 
+const LAYOUT_KEY = "selforder_kot_columns";
+export type BoardLayout = "auto" | "2" | "3" | "4";
+
+/** How many ticket columns the board uses: fit to the screen (auto) or a chosen 2, 3 or 4, remembered per device. */
+export function loadBoardLayout(): BoardLayout {
+  try {
+    const raw = localStorage.getItem(LAYOUT_KEY);
+    return raw === "2" || raw === "3" || raw === "4" ? raw : "auto";
+  } catch {
+    return "auto";
+  }
+}
+
+export function saveBoardLayout(layout: BoardLayout) {
+  try {
+    localStorage.setItem(LAYOUT_KEY, layout);
+  } catch {
+    // Remembering the layout is a convenience only.
+  }
+}
+
+/** How many columns of at least `minWidth` fit in a width (16 px gaps), from 1 to `max`. */
+export function columnsFor(width: number, minWidth: number, max: number) {
+  return Math.max(1, Math.min(max, Math.floor((width + 16) / (minWidth + 16))));
+}
+
+/** Watches an element's width, so a board can work out how many columns fit. */
 export function useColumnCount(minWidth: number, max: number) {
   const ref = useRef<HTMLDivElement>(null);
-  const [columns, setColumns] = useState(1);
+  const [width, setWidth] = useState(0);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const width = entry.contentRect.width;
-      setColumns(Math.max(1, Math.min(max, Math.floor((width + 16) / (minWidth + 16)))));
-    });
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
     observer.observe(el);
     return () => observer.disconnect();
-  }, [minWidth, max]);
-  return { ref, columns };
+  }, []);
+  return { ref, width, columns: columnsFor(width, minWidth, max) };
 }
 
 export function balanceColumns<T>(entries: T[], columns: number, weight: (entry: T) => number): T[][] {

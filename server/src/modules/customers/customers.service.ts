@@ -1,3 +1,4 @@
+import { mergeBillLines } from "../../utils/billLines";
 import { freeQtyOf } from "../../utils/complimentaryLimits";
 import jwt from "jsonwebtoken";
 import { FilterQuery, Types } from "mongoose";
@@ -624,8 +625,7 @@ export async function publicBill(restaurantId: string, token: string) {
       termsText: settings?.termsText ?? "",
       footerNote: settings?.footerNote || "Thank you for dining with us!",
     },
-    items: items
-      .filter((i) => i.status !== "cancelled")
+    items: mergeBillLines(items.filter((i) => i.status !== "cancelled"))
       .map((i) => ({
         foodName: i.foodName,
         quantity: i.quantity,

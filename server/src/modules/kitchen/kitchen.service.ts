@@ -42,8 +42,13 @@ export async function getKotQueue(ctx: RequestContext, tableId?: string, station
     })
     .filter((group) => group.items.length > 0)
     .sort((a, b) => {
-      const pa = PRIORITY_RANK[a.order.priority ?? "normal"] ?? 2;
-      const pb = PRIORITY_RANK[b.order.priority ?? "normal"] ?? 2;
+      const rank = (o: { priority?: string; ticketPriority?: Record<string, string> }) =>
+        Math.min(
+          PRIORITY_RANK[o.priority ?? "normal"] ?? 2,
+          ...Object.values(o.ticketPriority ?? {}).map((p) => PRIORITY_RANK[p] ?? 2)
+        );
+      const pa = rank(a.order);
+      const pb = rank(b.order);
       if (pa !== pb) return pa - pb;
       return (a.tokenNumber ?? Number.MAX_SAFE_INTEGER) - (b.tokenNumber ?? Number.MAX_SAFE_INTEGER);
     });
@@ -165,46 +170,90 @@ async function stepsFor(repo: KitchenRepository) {
   return kotStepsOf((await repo.findRestaurant("kotSettings.steps"))?.kotSettings);
 }
 
-export async function startPreparingItem(ctx: RequestContext, itemId: string) {
+/** Runs a kitchen step on some plates of a line; when the line is split, the stock use is shared out too. */
+async function stepPlates(
+  ctx: RequestContext,
+  repo: KitchenRepository,
+  itemId: string,
+  from: Parameters<KitchenRepository["transitionPlates"]>[1],
+  update: Parameters<KitchenRepository["transitionPlates"]>[2],
+  quantity?: number
+) {
+  const result = await repo.transitionPlates(itemId, from, update, quantity);
+  if (!result) return null;
+  if (result.split) {
+    await emit("order.itemSplit", {
+      restaurantId: ctx.restaurantId,
+      orderId: result.item.orderId.toString(),
+      fromItemId: result.split.fromId,
+      toItemId: result.item._id.toString(),
+      fraction: result.split.fraction,
+    });
+  }
+  return result.item;
+}
+
+export async function startPreparingItem(ctx: RequestContext, itemId: string, quantity?: number) {
   const repo = new KitchenRepository(ctx.restaurantId);
   if (!(await stepsFor(repo)).preparing) {
     throw new HttpError(409, "The Cooking step is turned off. Mark the dish ready or served instead.");
   }
-  const item = await repo.transitionItem(
+  const item = await stepPlates(
+    ctx,
+    repo,
     itemId,
     { status: "pending", kotRound: { $ne: null } },
-    { status: "preparing" }
+    { status: "preparing" },
+    quantity
   );
   if (!item) throw new HttpError(404, "Item not found, already in progress, or not yet sent to the kitchen");
   return item;
 }
 
-export async function markItemReady(ctx: RequestContext, itemId: string) {
+export async function markItemReady(ctx: RequestContext, itemId: string, quantity?: number) {
   const repo = new KitchenRepository(ctx.restaurantId);
   const steps = await stepsFor(repo);
   if (!steps.ready) throw new HttpError(409, "The Ready step is turned off. Mark the dish served instead.");
   // Without a Cooking step a dish can be marked ready as soon as it is sent; without a Served step ready is the last step.
   const from = steps.preparing ? { status: "preparing" as const } : { status: { $in: ["pending", "preparing"] }, kotRound: { $ne: null } };
-  const item = await repo.transitionItem(itemId, from, {
-    status: steps.served ? "ready" : "served",
-    readyAt: new Date(),
-  });
+  const item = await stepPlates(
+    ctx,
+    repo,
+    itemId,
+    from,
+    {
+      status: steps.served ? "ready" : "served",
+      readyAt: new Date(),
+    },
+    quantity
+  );
   if (!item) throw new HttpError(404, steps.preparing ? "Item is not currently preparing" : "Item is not waiting in the kitchen");
   return item;
 }
 
-export async function serveOrderItem(ctx: RequestContext, itemId: string) {
-  const item = await new KitchenRepository(ctx.restaurantId).transitionItem(
+export async function serveOrderItem(ctx: RequestContext, itemId: string, quantity?: number) {
+  const item = await stepPlates(
+    ctx,
+    new KitchenRepository(ctx.restaurantId),
     itemId,
     { status: { $in: ["pending", "preparing", "ready"] } },
-    { status: "served" }
+    { status: "served" },
+    quantity
   );
   if (!item) throw new HttpError(404, "Order item not found or already served/cancelled");
   return item;
 }
 
-export async function setOrderPriority(ctx: RequestContext, orderId: string, priority: OrderPriority) {
+export async function setOrderPriority(
+  ctx: RequestContext,
+  orderId: string,
+  priority: OrderPriority,
+  token?: number | null
+) {
   const order = await getOwnedOrder(ctx, orderId);
-  await new KitchenRepository(ctx.restaurantId).setPriority(order._id, priority);
-  return { priority };
+  const repo = new KitchenRepository(ctx.restaurantId);
+  // With a token the priority is for that ticket only; without one it is for the whole order, as it used to be.
+  if (token !== undefined) await repo.setTicketPriority(order._id, token === null ? "unsent" : String(token), priority);
+  else await repo.setPriority(order._id, priority);
+  return { priority, token };
 }

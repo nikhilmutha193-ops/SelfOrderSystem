@@ -25,7 +25,8 @@ function registerSheet(rows: InvoiceRegisterRow[]) {
       width: 18,
     },
     { header: "Customer", value: (r) => r.customerName, width: 22 },
-    { header: "GSTIN", value: (r) => r.customerGstin, width: 18 },
+    { header: "GST No.", value: (r) => r.sellerGstin ?? "", width: 18 },
+    { header: "Customer GSTIN", value: (r) => r.customerGstin, width: 18 },
     { header: "Type", value: (r) => orderTypeLabel(r) },
     { header: "Status", value: (r) => INVOICE_STATUS_BADGE[r.status].label },
     {
@@ -43,7 +44,10 @@ function registerSheet(rows: InvoiceRegisterRow[]) {
       value: (r) => r.taxLines?.find((t) => t.name === name)?.amount ?? null,
       format: MONEY,
     })),
+    { header: "Total GST", value: (r) => r.gst ?? null, format: MONEY },
     { header: "Total", value: (r) => r.grandTotal, format: MONEY, width: 12 },
+    { header: "SAC", value: (r) => r.sac ?? "" },
+    { header: "Place of supply", value: (r) => r.placeOfSupply ?? "", width: 18 },
     { header: "Reason", value: (r) => r.reason, width: 30 },
   ];
   return [sheet({ name: "Invoices", columns, rows })];
@@ -152,7 +156,7 @@ export default function Invoices() {
 
       <Card data-tour="invoices-list">
         <TableWrap>
-          <table className="w-full min-w-[46rem] text-sm">
+          <table className="w-full min-w-[56rem] text-sm">
             <thead>
               <tr>
                 <th>Invoice</th>
@@ -161,6 +165,9 @@ export default function Invoices() {
                 <th>Type</th>
                 <th>Status</th>
                 <th>Payment</th>
+                <th>SAC</th>
+                <th className="text-right">Taxable</th>
+                <th className="text-right">GST</th>
                 <th className="text-right">Total</th>
               </tr>
             </thead>
@@ -193,6 +200,11 @@ export default function Invoices() {
                     )}
                   </td>
                   <td className="capitalize">{row.status === "paid" ? row.paymentMethod : "-"}</td>
+                  <td className="tabular-nums text-slate-600">{row.sac || "-"}</td>
+                  <td className="text-right tabular-nums">
+                    {row.taxableAmount != null ? `₹${row.taxableAmount.toFixed(2)}` : "-"}
+                  </td>
+                  <td className="text-right tabular-nums">{row.gst != null ? `₹${row.gst.toFixed(2)}` : "-"}</td>
                   <td className="text-right tabular-nums">
                     {row.grandTotal != null ? `₹${row.grandTotal.toFixed(2)}` : "-"}
                   </td>
@@ -200,7 +212,7 @@ export default function Invoices() {
               ))}
               {rows.length === 0 && !register.isLoading && (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-sm text-slate-500">
+                  <td colSpan={10} className="py-10 text-center text-sm text-slate-500">
                     No bills match these filters
                   </td>
                 </tr>

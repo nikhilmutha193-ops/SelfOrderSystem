@@ -428,6 +428,8 @@ export interface Order {
   externalOrderId?: string;
   estimatedReadyAt?: string | null;
   priority?: OrderPriority;
+  /** Priority of each kitchen ticket by token number (or "unsent"). */
+  ticketPriority?: Record<string, OrderPriority>;
   /** Money already given back through refunds. */
   refundedTotal?: number;
   kitchen?: OrderKitchenSummary;
@@ -488,12 +490,18 @@ export interface InvoiceRegisterRow {
   billedAt: string | null;
   customerName: string;
   customerGstin: string;
+  /** The restaurant's own GST number. */
+  sellerGstin?: string;
   orderType: OrderType;
   status: InvoiceRegisterStatus;
   paymentMethod: PaymentMethod;
   grandTotal: number | null;
   taxableAmount?: number | null;
   taxLines?: { name: string; percent: number; amount: number }[];
+  /** Total GST on the bill, and the SAC and place of supply saved on it. */
+  gst?: number | null;
+  sac?: string;
+  placeOfSupply?: string;
   reason: string;
 }
 
@@ -601,6 +609,8 @@ export interface KotQueueGroup {
   tokenNumber: number | null;
   /** Set by the kitchen screen when an order's tokens are split into their own tickets. */
   key?: string;
+  /** This ticket's own priority (its token's, else the order's). */
+  priority?: OrderPriority;
   /** The kitchen steps in use, sent with every queue group. */
   steps?: KotSteps;
 }

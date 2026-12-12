@@ -124,6 +124,8 @@ export interface IOrder {
   payAtCounter?: boolean;
   payAtCounterAt?: Date;
   priority?: OrderPriority;
+  /** Priority of one kitchen ticket (by its token number, or "unsent"), so ticket 18 can be rush while ticket 21 is not. */
+  ticketPriority?: Record<string, OrderPriority>;
   mergedInto?: Types.ObjectId | null;
   splitFrom?: Types.ObjectId | null;
   offline?: IOfflineSync | null;
@@ -254,6 +256,7 @@ const orderSchema = new Schema<IOrder>(
     payAtCounter: { type: Boolean, default: false },
     payAtCounterAt: { type: Date },
     priority: { type: String, enum: ["normal", "high", "rush"], default: "normal" },
+    ticketPriority: { type: Schema.Types.Mixed, default: undefined },
     mergedInto: { type: Schema.Types.ObjectId, ref: "Order", default: null },
     kiosk: {
       type: new Schema<IKioskOrder>(

@@ -175,7 +175,9 @@ export default function Pos() {
   // An order whose dishes already went to the kitchen is cancelled with a reason.
   const [cancellingSent, setCancellingSent] = useState<string | null>(null);
   // One dish the kitchen already has, cancelled with a reason.
+  // The row being cancelled and the order items behind it (more than one when the kitchen split its plates).
   const [cancellingItem, setCancellingItem] = useState<OrderItem | null>(null);
+  const [cancellingParts, setCancellingParts] = useState<OrderItem[]>([]);
   // How many plates of that line to cancel (a line of 3 can lose 1 or 2).
   const [cancelQty, setCancelQty] = useState(1);
   // One plate of a saved dish made complimentary (after the KOT too), with a reason.
@@ -387,7 +389,7 @@ export default function Pos() {
   }
 
   /** Takes a saved line the kitchen has not got yet off the order (a held takeaway, a bill left to pay). */
-  async function removeSaved(item: OrderItem) {
+  async function removeSaved(item: OrderItem, parts: OrderItem[] = [item]) {
     const ok = await confirmDialog({
       title: `Remove ${item.foodName}?`,
       message: "It was never sent to the kitchen, so it is simply taken off the order.",
@@ -395,7 +397,7 @@ export default function Pos() {
     });
     if (!ok) return;
     void run(async () => {
-      await cancelItem.mutateAsync({ itemId: item._id });
+      for (const part of parts) await cancelItem.mutateAsync({ itemId: part._id });
     });
   }
 
@@ -961,7 +963,7 @@ export default function Pos() {
                 setEditLine(line);
                 setDishFor(line.item);
               }}
-            onCancelItem={(item) => void removeSaved(item)}
+            onCancelItem={(item, parts) => void removeSaved(item, parts)}
             onBillBoth={billAndPrintBoth}
             onSettleBoth={() => settle(true)}
             onPrintInvoice={() => orderId && printSlip("invoice", orderId)}
@@ -978,8 +980,9 @@ export default function Pos() {
                 : null
             }
             onCancelSent={() => orderId && setCancellingSent(orderId)}
-            onCancelSentItem={(item) => {
+            onCancelSentItem={(item, parts) => {
               setCancelQty(item.quantity);
+              setCancellingParts(parts);
               setCancellingItem(item);
             }}
             onSavedComplimentary={(item) => setFreeingItem(item)}
@@ -1098,12 +1101,20 @@ export default function Pos() {
         options={ITEM_CANCEL_OPTIONS}
         onCancel={() => setCancellingItem(null)}
         onConfirm={async ({ option, note }) => {
-          await cancelItem.mutateAsync({
-            itemId: cancellingItem!._id,
-            reason: option,
-            note: note || undefined,
-            quantity: cancelQty < cancellingItem!.quantity ? cancelQty : undefined,
-          });
+          // Plates that are not cooked yet go first, then cooking, ready and served ones.
+          const rank: Record<string, number> = { pending: 0, preparing: 1, ready: 2, served: 3 };
+          let left = cancelQty;
+          for (const part of [...cancellingParts].sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9))) {
+            if (left <= 0) break;
+            const take = Math.min(left, part.quantity);
+            await cancelItem.mutateAsync({
+              itemId: part._id,
+              reason: option,
+              note: note || undefined,
+              quantity: take < part.quantity ? take : undefined,
+            });
+            left -= take;
+          }
           setCancellingItem(null);
           setMessage({ tone: "ok", text: "Dish cancelled" });
         }}

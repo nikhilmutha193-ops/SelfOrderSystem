@@ -5,7 +5,7 @@ import { parse } from "../../core/validate";
 import { asyncHandler } from "../../middleware/errorHandler";
 import { streamKotPdf } from "../../utils/pdf";
 import { itemIdParams, orderIdParams } from "../orders/orders.schema";
-import { kotPdfParams, kotQueueQuery, setPriorityBody } from "./kitchen.schema";
+import { kotPdfParams, kotQueueQuery, plateBody, setPriorityBody } from "./kitchen.schema";
 import * as kitchenService from "./kitchen.service";
 
 export const getKotQueue = asyncHandler(async (req: Request, res: Response) => {
@@ -15,8 +15,8 @@ export const getKotQueue = asyncHandler(async (req: Request, res: Response) => {
 
 export const setOrderPriority = asyncHandler(async (req: Request, res: Response) => {
   const { orderId } = parse(orderIdParams, req.params);
-  const { priority } = parse(setPriorityBody, req.body);
-  res.json(await kitchenService.setOrderPriority(getContext(req), orderId, priority));
+  const { priority, token } = parse(setPriorityBody, req.body);
+  res.json(await kitchenService.setOrderPriority(getContext(req), orderId, priority, token));
 });
 
 export const printKot = asyncHandler(async (req: Request, res: Response) => {
@@ -36,15 +36,18 @@ export const getKotPdf = asyncHandler(async (req: Request, res: Response) => {
 
 export const startPreparingItem = asyncHandler(async (req: Request, res: Response) => {
   const { itemId } = parse(itemIdParams, req.params);
-  res.json(await kitchenService.startPreparingItem(getContext(req), itemId));
+  const { quantity } = parse(plateBody, req.body ?? {});
+  res.json(await kitchenService.startPreparingItem(getContext(req), itemId, quantity));
 });
 
 export const markItemReady = asyncHandler(async (req: Request, res: Response) => {
   const { itemId } = parse(itemIdParams, req.params);
-  res.json(await kitchenService.markItemReady(getContext(req), itemId));
+  const { quantity } = parse(plateBody, req.body ?? {});
+  res.json(await kitchenService.markItemReady(getContext(req), itemId, quantity));
 });
 
 export const serveOrderItem = asyncHandler(async (req: Request, res: Response) => {
   const { itemId } = parse(itemIdParams, req.params);
-  res.json(await kitchenService.serveOrderItem(getContext(req), itemId));
+  const { quantity } = parse(plateBody, req.body ?? {});
+  res.json(await kitchenService.serveOrderItem(getContext(req), itemId, quantity));
 });

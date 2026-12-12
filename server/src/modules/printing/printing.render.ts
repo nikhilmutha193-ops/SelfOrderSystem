@@ -1,3 +1,4 @@
+import { mergeBillLines } from "../../utils/billLines";
 import { freeLabel } from "../../utils/complimentaryLimits";
 import { IOrder, IPayment } from "../../models/Order";
 import { IOrderItem } from "../../models/OrderItem";
@@ -203,7 +204,7 @@ export function renderBill(ticket: BillTicket): Buffer {
   const withPrice = show.unitPrice;
   p.table("Item", "Qty", withPrice ? "Price" : null, "Total", itemCols);
   p.bold(false).divider("-", itemCols);
-  for (const item of ticket.items.filter((i) => i.status !== "cancelled")) {
+  for (const item of mergeBillLines(ticket.items.filter((i) => i.status !== "cancelled"))) {
     const tag = show.tags && item.isJain ? " (Jain)" : "";
     const unit = item.unitPrice ?? (item.quantity ? item.total / item.quantity : item.total);
     p.table(
