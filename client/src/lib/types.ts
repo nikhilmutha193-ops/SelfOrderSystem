@@ -89,6 +89,8 @@ export interface KotCategoryGroup {
 export interface InvoiceSettings {
   invoicePrefix: string;
   placeOfSupply: string;
+  /** The SAC printed on invoices and in the GST report; empty means 996331. */
+  sacCode?: string;
   /** The name printed on invoices when it is not the restaurant name (up to four lines). */
   displayName?: string;
   subText?: string;

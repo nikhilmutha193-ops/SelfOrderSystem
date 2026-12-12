@@ -137,6 +137,8 @@ export interface IInvoiceSettings {
   displayName: string;
   /** A second, smaller line under the name on invoices. */
   subText: string;
+  /** The SAC (service accounting code) printed on invoices and in the GST report; empty means 996331 (restaurant service). */
+  sacCode?: string;
   /** The order of the header lines (see utils/invoiceFields.ts); empty means the standard order. */
   headerOrder: string[];
   /** The order of the lines under the header; empty means the standard order. */
@@ -438,6 +440,7 @@ const invoiceSettingsSchema = new Schema<IInvoiceSettings>(
     placeOfSupply: { type: String, default: "", trim: true },
     displayName: { type: String, default: "", trim: true },
     subText: { type: String, default: "", trim: true },
+    sacCode: { type: String, default: "", trim: true },
     headerOrder: { type: [String], default: [] },
     detailsOrder: { type: [String], default: [] },
     autoPrintBill: { type: Boolean, default: false },

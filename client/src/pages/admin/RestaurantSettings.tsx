@@ -1661,6 +1661,22 @@ export default function RestaurantSettings() {
                   />
                 </Field>
                 <Field
+                  label="SAC code"
+                  htmlFor="invoice-sac"
+                  hint="The service code printed on invoices and listed in the GST report. Leave empty for 996331 (restaurant service). Bills already made keep their code."
+                >
+                  <Input
+                    id="invoice-sac"
+                    inputMode="numeric"
+                    maxLength={8}
+                    value={invoiceSettings.sacCode ?? ""}
+                    onChange={(e) =>
+                      setInvoiceSettings((prev) => ({ ...prev, sacCode: e.target.value.replace(/\D/g, "") }))
+                    }
+                    placeholder="996331"
+                  />
+                </Field>
+                <Field
                   label="Restaurant name on the invoice"
                   htmlFor="invoice-name"
                   hint="Leave empty to print the restaurant name. Its text size is set in the invoice layout below."

@@ -367,7 +367,7 @@ export async function streamInvoicePdf(
       }
       const placeOfSupply = order.bill?.placeOfSupply || settings?.placeOfSupply;
       if (show.placeOfSupply && placeOfSupply) doc.text(`Place of supply: ${placeOfSupply}`);
-      if (show.sac) doc.text(`SAC: ${order.bill?.sac || DEFAULT_SAC} (restaurant service)`);
+      if (show.sac) doc.text(`SAC: ${order.bill?.sac || settings?.sacCode || DEFAULT_SAC} (restaurant service)`);
       doc.moveDown(0.3);
       drawSeparator(doc, x0, usableWidth);
 

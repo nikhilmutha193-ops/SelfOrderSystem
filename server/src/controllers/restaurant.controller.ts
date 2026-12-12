@@ -389,6 +389,11 @@ export const updateRestaurantSettings = asyncHandler(async (req: Request, res: R
       if (displayName.length > 80) throw new HttpError(400, "The invoice name must be 80 characters or fewer");
       invoiceSettings.displayName = displayName;
     }
+    if (invoiceSettings.sacCode !== undefined) {
+      const sac = String(invoiceSettings.sacCode ?? "").trim();
+      if (sac !== "" && !/^[0-9]{4,8}$/.test(sac)) throw new HttpError(400, "The SAC code must be 4 to 8 digits");
+      invoiceSettings.sacCode = sac;
+    }
     if (invoiceSettings.subText !== undefined) {
       if (typeof invoiceSettings.subText !== "string") throw new HttpError(400, "The text under the name must be text");
       const subText = invoiceSettings.subText.replace(/\s+/g, " ").trim();

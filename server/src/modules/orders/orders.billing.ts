@@ -131,7 +131,7 @@ export function snapshotFromTotals(
     taxLines: totals.taxLines,
     roundOff: totals.roundOff,
     grandTotal: totals.grandTotal,
-    sac: DEFAULT_SAC,
+    sac: restaurant.invoiceSettings?.sacCode || DEFAULT_SAC,
     placeOfSupply: restaurant.invoiceSettings?.placeOfSupply ?? "",
     legacy,
   };

@@ -605,7 +605,7 @@ export async function publicBill(restaurantId: string, token: string) {
       orderType: order.orderType,
       orderTypeText: orderTypeText(order),
       placeOfSupply: order.bill?.placeOfSupply || settings?.placeOfSupply || "",
-      sac: order.bill?.sac || DEFAULT_SAC,
+      sac: order.bill?.sac || settings?.sacCode || DEFAULT_SAC,
       status: order.status,
       voided: !!order.voidedAt,
       paymentMethod: order.paymentMethod,
