@@ -202,6 +202,9 @@ export default function DishDialog({
                 {g.name}
                 {g.required && <span className="ml-1 text-xs font-normal text-red-500">required</span>}
                 {g.type === "multi" && <span className="ml-1 text-xs font-normal text-slate-400">choose any</span>}
+                {g.type === "single" && !g.required && (
+                  <span className="ml-1 text-xs font-normal text-slate-400">tap again to clear</span>
+                )}
               </p>
               <div className="flex flex-col gap-1.5">
                 {g.options.map((o) => {
@@ -220,6 +223,17 @@ export default function DishDialog({
                           name={`grp-${g.name}`}
                           checked={checked}
                           disabled={!canOrder}
+                          // A radio only fires onChange when it becomes selected: tapping the chosen option of an
+                          // optional group again takes the choice back.
+                          onClick={() => {
+                            if (g.type === "single" && !g.required && checked) {
+                              setSingle((p) => {
+                                const next = { ...p };
+                                delete next[g.name];
+                                return next;
+                              });
+                            }
+                          }}
                           onChange={() =>
                             g.type === "single"
                               ? setSingle((p) => ({ ...p, [g.name]: o.label }))

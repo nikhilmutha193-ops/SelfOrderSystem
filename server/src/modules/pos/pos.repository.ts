@@ -184,12 +184,13 @@ export class PosRepository {
   }
 
   /** The KOT rounds of an order whose ticket was queued for printing since `since` (it just came out of the printer). */
-  async recentlyPrintedRounds(orderId: Types.ObjectId, since: Date): Promise<number[]> {
+  async recentlyPrintedRounds(orderId: Types.ObjectId, since?: Date): Promise<number[]> {
     const rounds = (await PrintJob.distinct("round", {
       restaurantId: this.restaurantId,
       orderId,
       kind: "kot",
-      createdAt: { $gte: since },
+      status: { $ne: "failed" },
+      ...(since ? { createdAt: { $gte: since } } : {}),
     })) as (number | null)[];
     return rounds.filter((r): r is number => typeof r === "number");
   }

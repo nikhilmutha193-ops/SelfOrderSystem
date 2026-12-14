@@ -31,6 +31,7 @@ import Refund from "../models/Refund";
 import SmsCampaign from "../models/SmsCampaign";
 import SmsTemplate from "../models/SmsTemplate";
 import Display from "../models/Display";
+import { Staff, StaffAdjustment, StaffAttendance, StaffPayslip } from "../models/Staff";
 import Station from "../models/Station";
 import StockCount from "../models/StockCount";
 import StockItem from "../models/StockItem";
@@ -63,6 +64,10 @@ const TENANT_MODELS: { key: string; model: Model<any> }[] = [
   { key: "dayCloses", model: DayClose },
   { key: "stations", model: Station },
   { key: "displays", model: Display },
+  { key: "staffMembers", model: Staff },
+  { key: "staffAttendance", model: StaffAttendance },
+  { key: "staffAdjustments", model: StaffAdjustment },
+  { key: "staffPayslips", model: StaffPayslip },
   { key: "printers", model: Printer },
   { key: "stockItems", model: StockItem },
   { key: "recipes", model: Recipe },
@@ -104,6 +109,10 @@ const COLLECTION_LABELS: Record<string, string> = {
   dayCloses: "Day-close reports",
   stations: "Kitchen stations",
   displays: "Display slideshows",
+  staffMembers: "Staff members",
+  staffAttendance: "Staff attendance",
+  staffAdjustments: "Staff bonuses and advances",
+  staffPayslips: "Payslips",
   printers: "Printers",
   stockItems: "Stock items",
   recipes: "Recipes",

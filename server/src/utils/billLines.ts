@@ -10,7 +10,7 @@ interface BillLine {
   kotRound?: number | null;
   isPacked?: boolean;
   note?: string;
-  modifiers?: { label: string }[];
+  modifiers?: { label: string; priceDelta?: number }[];
   complimentary?: boolean;
   freeQty?: number;
 }
@@ -47,4 +47,26 @@ export function mergeBillLines<T extends BillLine>(items: T[]): T[] {
     ...line,
     complimentary: (line.freeQty ?? 0) > 0 && (line.freeQty ?? 0) >= line.quantity,
   }));
+}
+
+/**
+ * The add-on prices of one plate when customization options change its price: each chosen option with its extra
+ * price (the dish's own price is not repeated). Empty when no option costs anything, so plain dishes print as before.
+ */
+export function priceBreakup(item: {
+  unitPrice?: number;
+  modifiers?: { label: string; priceDelta?: number }[];
+}): { label: string; amount: number | null }[] {
+  const chosen = item.modifiers ?? [];
+  const extra = chosen.reduce((sum, m) => sum + (m.priceDelta ?? 0), 0);
+  if (!chosen.length || extra === 0 || item.unitPrice === undefined) return [];
+  return [
+    ...chosen.map((m) => ({ label: m.label, amount: m.priceDelta ? round2(m.priceDelta) : null })),
+  ];
+}
+
+/** The dish's own price per plate, without its priced options: this is the Price column on an invoice, and the Total includes the options. */
+export function baseUnitPrice(item: { unitPrice: number; modifiers?: { priceDelta?: number }[] }): number {
+  const extra = (item.modifiers ?? []).reduce((sum, m) => sum + (m.priceDelta ?? 0), 0);
+  return round2(item.unitPrice - extra);
 }

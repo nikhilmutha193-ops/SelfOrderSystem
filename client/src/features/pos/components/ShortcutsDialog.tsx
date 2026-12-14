@@ -17,7 +17,6 @@ const SHORTCUTS: { group: string; items: Shortcut[] }[] = [
       { keys: "F9", does: "Bill and print the invoice" },
       { keys: "F10", does: "Settle: take the payment" },
       { keys: "Alt + H", does: "Hold the order" },
-      { keys: "Alt + K", does: "KOT + invoice as two slips" },
       { keys: "Esc", does: "Clear the search and the quantity" },
     ],
   },

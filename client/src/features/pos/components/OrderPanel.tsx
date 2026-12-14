@@ -12,6 +12,9 @@ import { draftLineTotal, freeQtyOf, type DraftLine } from "../api";
 import { CouponRow } from "./CouponDialog";
 
 const rupees = (n: number) => `₹${n.toFixed(2)}`;
+/** A customization option with its extra price, e.g. "Large +₹20.00". */
+const modifierText = (m: { label: string; priceDelta?: number }) =>
+  m.priceDelta ? `${m.label} ${m.priceDelta > 0 ? "+" : "-"}${rupees(Math.abs(m.priceDelta))}` : m.label;
 
 function kitchenBadge(item: OrderItem, payFirst: boolean, cafe = false) {
   if (item.status === "cancelled") return <Badge tone="red">Cancelled</Badge>;
@@ -219,7 +222,6 @@ export function OrderPanel({
   onCancelSentItem,
   onSavedComplimentary,
   complimentaryLimits,
-  onBillBoth,
   onSettleBoth,
   onPrintInvoice,
   paid,
@@ -266,14 +268,12 @@ export function OrderPanel({
   onSavedComplimentary?: (item: OrderItem) => void;
   /** How many plates may be free: of one dish in an order, and of all dishes together (0 = no limit). */
   complimentaryLimits?: { perItem: number; perOrder: number };
-  /** Send what is unsent to the kitchen, make the bill, and print the KOT and the invoice as two separate slips. */
-  onBillBoth?: () => void;
   /** Pay first (cafe): take the payment, which sends the KOT, then print the KOT and the invoice as two separate slips. */
   onSettleBoth?: () => void;
   /** Print the invoice of a paid order whose invoice was never printed (a billed or open order uses the Bill button). */
   onPrintInvoice?: () => void;
   /** The order was just paid: the footer offers its invoice, the KOT with it, WhatsApp, and moving on to the next order. */
-  paid?: { onPrintInvoice: () => void; onPrintBoth: () => void; onNext: () => void } | null;
+  paid?: { onPrintInvoice: () => void; onPrintBoth?: () => void; onNext: () => void } | null;
   onSaveKot: () => void;
   onHold: (() => void) | null;
   onBill: () => void;
@@ -424,7 +424,7 @@ export function OrderPanel({
                 </span>
                 {(item.modifiers?.length ?? 0) > 0 && (
                   <span className="block truncate text-xs text-slate-500">
-                    {item.modifiers!.map((m) => m.label).join(", ")}
+                    {item.modifiers!.map(modifierText).join(", ")}
                   </span>
                 )}
                 <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
@@ -530,7 +530,7 @@ export function OrderPanel({
                       line.freeQty
                         ? `${line.freeQty >= line.quantity ? "Complimentary" : `${line.freeQty} complimentary`}: ${line.complimentaryReason ?? ""}`
                         : "",
-                      ...line.modifiers.map((m) => m.label),
+                      ...line.modifiers.map(modifierText),
                       line.note,
                     ]
                       .filter(Boolean)
@@ -652,15 +652,17 @@ export function OrderPanel({
             <Button variant="secondary" icon={Printer} onClick={paid.onPrintInvoice} disabled={busy}>
               {order.invoicePrintedAt ? "Reprint invoice" : "Print invoice"}
             </Button>
-            <Button
-              variant="secondary"
-              icon={Printer}
-              onClick={paid.onPrintBoth}
-              disabled={busy}
-              title="The KOT and the invoice print as two separate slips"
-            >
-              KOT + invoice
-            </Button>
+            {paid.onPrintBoth && (
+              <Button
+                variant="secondary"
+                icon={Printer}
+                onClick={paid.onPrintBoth}
+                disabled={busy}
+                title="The KOT and the invoice print as two separate slips"
+              >
+                KOT + invoice
+              </Button>
+            )}
             <div className="col-span-2">
               <WhatsAppBillButton
                 key={order._id}
@@ -824,27 +826,16 @@ export function OrderPanel({
             ) : (
               order?.status !== "closed" && (
                 <>
-                  {/* Payment and KOT + invoice are two different buttons on one row. */}
+                  {/* Pay after: Settle and the invoice. KOT + invoice is only for pay-first service. */}
                   {onSettle && !payFirst && (
                     <Button
-                      className="!bg-green-600 hover:!bg-green-700"
+                      className="col-span-2 !bg-green-600 hover:!bg-green-700"
                       onClick={onSettle}
                       disabled={busy || nothing || !!settleBlock}
                       title={settleBlock ? "Serve every dish first" : "Take the payment (F10)"}
                       data-testid="settle-button"
                     >
                       Settle <kbd className="text-[10px] opacity-70">F10</kbd>
-                    </Button>
-                  )}
-                  {onBillBoth && (
-                    <Button
-                      variant="secondary"
-                      icon={Printer}
-                      onClick={onBillBoth}
-                      disabled={busy || nothing}
-                      title="Send the KOT, make the bill, and print the KOT and the invoice as two separate slips"
-                    >
-                      KOT + invoice
                     </Button>
                   )}
                   <Button

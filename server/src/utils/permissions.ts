@@ -36,6 +36,7 @@ export const MODULES = {
   kiosks: "Kiosks & Pickup Board",
   refunds: "Refunds",
   displays: "Display Slideshows",
+  staff: "Staff & Payroll",
 } as const;
 
 /**

@@ -53,6 +53,7 @@ const Kiosk = lazy(() => import("../features/kiosk/pages/Kiosk"));
 const PickupBoard = lazy(() => import("../features/kiosk/pages/PickupBoard"));
 const KioskAdmin = lazy(() => import("../features/kiosk/pages/KioskAdmin"));
 const Displays = lazy(() => import("../features/displays/pages/Displays"));
+const Staff = lazy(() => import("../features/staff/pages/Staff"));
 const DisplayScreen = lazy(() => import("../features/displays/pages/DisplayScreen"));
 const RestaurantSettings = lazy(
   () => import("../pages/admin/RestaurantSettings"),
@@ -299,6 +300,14 @@ export default function App() {
                   element={
                     <RequireModule module="kiosks">
                       <KioskAdmin />
+                    </RequireModule>
+                  }
+                />
+                <Route
+                  path="staff"
+                  element={
+                    <RequireModule module="staff">
+                      <Staff />
                     </RequireModule>
                   }
                 />

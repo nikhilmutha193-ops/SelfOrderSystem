@@ -485,7 +485,7 @@ export default function CustomerInvoice() {
                   {(item.modifiers?.length || item.note) && (
                     <span className="mt-0.5 block text-xs text-slate-400">
                       {[
-                        ...(item.modifiers?.map((m) => m.label) ?? []),
+                        ...(item.modifiers?.map((m) => (m.priceDelta ? `${m.label} (+₹${m.priceDelta})` : m.label)) ?? []),
                         item.note,
                       ]
                         .filter(Boolean)

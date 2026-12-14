@@ -1,4 +1,4 @@
-import { mergeBillLines } from "./billLines";
+import { baseUnitPrice, mergeBillLines, priceBreakup } from "./billLines";
 import { freeLabel } from "./complimentaryLimits";
 import dns from "dns/promises";
 import fs from "fs/promises";
@@ -434,7 +434,7 @@ export async function streamInvoicePdf(
           ? [
               { text: name, width: cols[0].width },
               { text: String(item.quantity), width: cols[1].width, align: "right" },
-              { text: item.unitPrice.toFixed(2), width: cols[2].width, align: "right" },
+              { text: baseUnitPrice(item).toFixed(2), width: cols[2].width, align: "right" },
               { text: item.total.toFixed(2), width: cols[3].width, align: "right" },
             ]
           : [
@@ -444,6 +444,30 @@ export async function streamInvoicePdf(
             ];
         y = drawRow(doc, x0, doc.y, rowCols);
         doc.y = y + 3;
+        // Customization options that change the price: the base price and each option's extra, per plate.
+        doc.fillColor("#475569").fontSize(fz("items", 10) - 1);
+        for (const part of priceBreakup(item)) {
+          const text = `   ${part.amount === null ? "" : "+ "}${part.label}`;
+          y = drawRow(
+            doc,
+            x0,
+            doc.y,
+            showUnitPrice
+              ? [
+                  { text, width: cols[0].width },
+                  { text: "", width: cols[1].width, align: "right" },
+                  { text: part.amount === null ? "" : part.amount.toFixed(2), width: cols[2].width, align: "right" },
+                  { text: "", width: cols[3].width, align: "right" },
+                ]
+              : [
+                  { text: part.amount === null ? text : `${text}  ${part.amount.toFixed(2)}`, width: cols[0].width },
+                  { text: "", width: cols[1].width, align: "right" },
+                  { text: "", width: cols[2].width, align: "right" },
+                ],
+          );
+          doc.y = y + 1;
+        }
+        doc.fillColor("#000").fontSize(fz("items", 10));
       }
 
       doc.moveDown(0.3);
@@ -757,7 +781,7 @@ export async function streamKotPdf(
         doc
           .font("Helvetica-Bold")
           .fontSize(fz("notes", 9))
-          .text(`  → ${extras}`, x0 + colWidths[0], doc.y, { width: usableWidth - colWidths[0] });
+          .text(`  + ${extras}`, x0 + colWidths[0], doc.y, { width: usableWidth - colWidths[0] });
         doc.font("Helvetica").fontSize(fz("items", 10));
         doc.y += 2;
       }

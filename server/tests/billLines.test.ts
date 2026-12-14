@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { mergeBillLines } from "../src/utils/billLines";
+import { baseUnitPrice, mergeBillLines, priceBreakup } from "../src/utils/billLines";
 import { api, bearer, createWorld, loginAdmin, loginChef, World } from "./fixtures";
 
 let world: World;
@@ -72,5 +72,26 @@ describe("one invoice line per dish", () => {
     // Two KOTs, two lines: 3 from the first and 2 from the second.
     expect(items.map((i) => i.quantity).sort()).toEqual([2, 3]);
     expect(items.every((i) => i.total === i.unitPrice * i.quantity)).toBe(true);
+  });
+});
+
+describe("priceBreakup", () => {
+  it("lists each option's extra (not the base price), and nothing for a plain dish", () => {
+    expect(
+      priceBreakup({ unitPrice: 135, modifiers: [{ label: "Large", priceDelta: 20 }, { label: "Cheese", priceDelta: 15 }, { label: "Mild", priceDelta: 0 }] }),
+    ).toEqual([
+      { label: "Large", amount: 20 },
+      { label: "Cheese", amount: 15 },
+      { label: "Mild", amount: null },
+    ]);
+    expect(priceBreakup({ unitPrice: 100, modifiers: [{ label: "Mild", priceDelta: 0 }] })).toEqual([]);
+    expect(priceBreakup({ unitPrice: 100 })).toEqual([]);
+  });
+});
+
+describe("baseUnitPrice", () => {
+  it("is the price without the priced options", () => {
+    expect(baseUnitPrice({ unitPrice: 255, modifiers: [{ priceDelta: 45 }] })).toBe(210);
+    expect(baseUnitPrice({ unitPrice: 100 })).toBe(100);
   });
 });

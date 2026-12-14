@@ -470,31 +470,6 @@ export default function Pos() {
     });
   }
 
-  /** Send what is unsent to the kitchen, make the bill, then print the KOT and the invoice as two separate slips. */
-  function billAndPrintBoth() {
-    if (offlineFlow) return offlineFinish([]);
-    // Without a printer the two slips open as PDF tabs, which a browser only allows straight from the click.
-    const toPrinter = !!printing?.printersConfigured;
-    const tabs: [Window | null, Window | null] = toPrinter
-      ? [null, null]
-      : [window.open("", "_blank"), window.open("", "_blank")];
-    void run(async () => {
-      try {
-        const { id } = await save(!payFirst && !cafe);
-        if (!id) {
-          tabs.forEach((tab) => tab?.close());
-          return;
-        }
-        await cart.bill(id);
-        setMessage({ tone: "ok", text: await slips.printBoth(id, tabs) });
-        void queryClient.invalidateQueries({ queryKey: posKeys.today });
-      } catch (err) {
-        tabs.forEach((tab) => tab?.close());
-        throw err;
-      }
-    });
-  }
-
   // Set by the "KOT + invoice" payment button: once the payment is taken, print the KOT and the invoice as two slips.
   const printBothAfterPay = useRef(false);
 
@@ -579,9 +554,11 @@ export default function Pos() {
     }
   }
 
-  const actions = useRef({ saveAndKot, bill, settle, hold, both: billAndPrintBoth, go: reset, cash: cashAccess, tables: !tablesOff });
+  // KOT + invoice is for pay-first service (cafe, or guests paying before the kitchen); pay after does not have it.
+  const bothSlips = cafe || payFirst;
+  const actions = useRef({ saveAndKot, bill, settle, hold, both: bothSlips && justPaid ? () => printSlip("both", justPaid.id) : null, go: reset, cash: cashAccess, tables: !tablesOff });
   useEffect(() => {
-    actions.current = { saveAndKot, bill, settle, hold, both: billAndPrintBoth, go: reset, cash: cashAccess, tables: !tablesOff };
+    actions.current = { saveAndKot, bill, settle, hold, both: bothSlips && justPaid ? () => printSlip("both", justPaid.id) : null, go: reset, cash: cashAccess, tables: !tablesOff };
   });
 
   useEffect(() => {
@@ -598,7 +575,7 @@ export default function Pos() {
           Digit3: () => a.go("cashier"),
           KeyC: a.cash ? () => setDrawerOpen(true) : null,
           KeyH: () => a.hold(),
-          KeyK: () => a.both(),
+          KeyK: a.both,
         };
         const action = keys[e.code];
         if (action) {
@@ -964,14 +941,13 @@ export default function Pos() {
                 setDishFor(line.item);
               }}
             onCancelItem={(item, parts) => void removeSaved(item, parts)}
-            onBillBoth={billAndPrintBoth}
             onSettleBoth={() => settle(true)}
             onPrintInvoice={() => orderId && printSlip("invoice", orderId)}
             paid={
               justPaid && orderId === justPaid.id
                 ? {
                     onPrintInvoice: () => printSlip("invoice", justPaid.id),
-                    onPrintBoth: () => printSlip("both", justPaid.id),
+                    onPrintBoth: bothSlips ? () => printSlip("both", justPaid.id) : undefined,
                     onNext: () => {
                       setJustPaid(null);
                       reset(mode);

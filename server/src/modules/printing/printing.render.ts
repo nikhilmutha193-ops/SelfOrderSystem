@@ -1,4 +1,4 @@
-import { mergeBillLines } from "../../utils/billLines";
+import { baseUnitPrice, mergeBillLines, priceBreakup } from "../../utils/billLines";
 import { freeLabel } from "../../utils/complimentaryLimits";
 import { IOrder, IPayment } from "../../models/Order";
 import { IOrderItem } from "../../models/OrderItem";
@@ -206,7 +206,8 @@ export function renderBill(ticket: BillTicket): Buffer {
   p.bold(false).divider("-", itemCols);
   for (const item of mergeBillLines(ticket.items.filter((i) => i.status !== "cancelled"))) {
     const tag = show.tags && item.isJain ? " (Jain)" : "";
-    const unit = item.unitPrice ?? (item.quantity ? item.total / item.quantity : item.total);
+    const unit =
+      item.unitPrice !== undefined ? baseUnitPrice({ ...item, unitPrice: item.unitPrice }) : item.quantity ? item.total / item.quantity : item.total;
     p.table(
       `${item.foodName}${tag}${freeLabel(item)}`,
       String(item.quantity),
@@ -214,6 +215,11 @@ export function renderBill(ticket: BillTicket): Buffer {
       money(item.total),
       itemCols
     );
+    // Options that change the price: the base price and each option's extra, per plate.
+    for (const part of priceBreakup(item)) {
+      if (withPrice) p.table(`  ${part.amount !== null ? "+ " : ""}${part.label}`, "", part.amount === null ? "" : money(part.amount), "", itemCols);
+      else p.table(`  ${part.label}${part.amount === null ? "" : ` ${money(part.amount)}`}`, "", null, "", itemCols);
+    }
     // The mark is on the dish's own line on the invoice; the kitchen ticket never shows it.
   }
   p.textSize("normal").divider();

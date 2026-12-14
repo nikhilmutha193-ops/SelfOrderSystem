@@ -183,7 +183,7 @@ describe("printing the KOT and the invoice as two slips", () => {
     expect(found.invoicePrintedAt).toBeTruthy();
   });
 
-  it("does not print the KOT twice when it was sent to the kitchen a moment ago", async () => {
+  it("does not print a KOT twice, only one that never printed or failed", async () => {
     const id = await paidTakeaway("Esha");
     // The KOT came out when the order was sent; KOT + invoice right after must only add the invoice.
     const first = await PrintJob.countDocuments({ orderId: id, kind: "kot" });
@@ -193,9 +193,13 @@ describe("printing the KOT and the invoice as two slips", () => {
     expect(res.body).toMatchObject({ kots: 1, rounds: 1 });
     expect(await PrintJob.countDocuments({ orderId: id, kind: "kot" })).toBe(1);
 
-    // A reprint later (after a minute) prints the KOT again.
-    const aged = await PrintJob.collection.updateMany({ orderId: new Types.ObjectId(id), kind: "kot" }, { $set: { createdAt: new Date(Date.now() - 5 * 60_000) } });
-    expect(aged.modifiedCount).toBe(1);
+    // Still no second copy later on: a round that already printed is never printed again by KOT + invoice.
+    await PrintJob.collection.updateMany({ orderId: new Types.ObjectId(id), kind: "kot" }, { $set: { createdAt: new Date(Date.now() - 5 * 60_000) } });
+    await api().post(`/api/pos/orders/${id}/print-both`).set(bearer(owner));
+    expect(await PrintJob.countDocuments({ orderId: id, kind: "kot" })).toBe(1);
+
+    // A round whose job failed is printed again.
+    await PrintJob.updateMany({ orderId: id, kind: "kot" }, { $set: { status: "failed" } });
     await api().post(`/api/pos/orders/${id}/print-both`).set(bearer(owner));
     expect(await PrintJob.countDocuments({ orderId: id, kind: "kot" })).toBe(2);
   });

@@ -281,7 +281,7 @@ export async function enqueueKot(
         printerId: printer._id,
         agentId: printer.agentId,
         kind: "kot",
-        title: `KOT ${groupItems[0].tokenNumber != null ? `T${groupItems[0].tokenNumber} ` : ""}· ${[station, category].filter(Boolean).join(" / ") || label}`,
+        title: `KOT ${groupItems[0].tokenNumber != null ? `T${groupItems[0].tokenNumber} ` : ""}· ${[station, category].filter(Boolean).join(" / ") || label}${options.reprint ? " (reprint)" : ""}`,
         data: data.toString("base64"),
         orderId: order._id,
         round,

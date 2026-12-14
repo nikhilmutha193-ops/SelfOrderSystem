@@ -147,6 +147,28 @@ export default function FoodItems() {
       ),
     );
   }
+  const [pickGroup, setPickGroup] = useState<number | null>(null);
+  const [pickSearch, setPickSearch] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
+  /** Adds the chosen menu dishes to a group as options, named and priced like the dish. */
+  function addPickedDishes() {
+    if (pickGroup === null) return;
+    const dishes = foodItems.filter((f) => picked.includes(f._id));
+    setModifierGroups((g) =>
+      g.map((grp, idx) => {
+        if (idx !== pickGroup) return grp;
+        const kept = grp.options.filter((o) => o.label.trim());
+        const have = new Set(kept.map((o) => o.label.trim().toLowerCase()));
+        const added = dishes
+          .filter((f) => !have.has(f.name.trim().toLowerCase()))
+          .map((f) => ({ label: f.name, priceDelta: f.price }));
+        return { ...grp, options: [...kept, ...added] };
+      }),
+    );
+    setPickGroup(null);
+    setPicked([]);
+    setPickSearch("");
+  }
   function removeOption(gi: number, oi: number) {
     setModifierGroups((g) =>
       g.map((grp, idx) => (idx === gi ? { ...grp, options: grp.options.filter((_, j) => j !== oi) } : grp)),
@@ -1245,9 +1267,60 @@ export default function FoodItems() {
                   >
                     Add option
                   </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    icon={UtensilsCrossed}
+                    className="self-start"
+                    onClick={() => setPickGroup(gi)}
+                  >
+                    Pick from menu items
+                  </Button>
                 </div>
               </div>
             ))}
+            {pickGroup !== null && (
+              <Dialog
+                open
+                onClose={() => { setPickGroup(null); setPicked([]); setPickSearch(""); }}
+                title="Pick menu items"
+                description="Each chosen dish becomes an option, named and priced like the dish. You can change the price after."
+                footer={
+                  <>
+                    <Button type="button" variant="secondary" onClick={() => { setPickGroup(null); setPicked([]); setPickSearch(""); }}>
+                      Cancel
+                    </Button>
+                    <Button type="button" disabled={picked.length === 0} onClick={addPickedDishes}>
+                      Add {picked.length || ""} option{picked.length === 1 ? "" : "s"}
+                    </Button>
+                  </>
+                }
+              >
+                <div className="flex flex-col gap-3">
+                  <SearchInput placeholder="Search dishes" value={pickSearch} onChange={(e) => setPickSearch(e.target.value)} />
+                  <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+                    {foodItems
+                      .filter((f) => f._id !== editing?._id && f.name.toLowerCase().includes(pickSearch.trim().toLowerCase()))
+                      .map((f) => (
+                        <li key={f._id}>
+                          <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5 text-sm">
+                            <input
+                              type="checkbox"
+                              checked={picked.includes(f._id)}
+                              onChange={(e) =>
+                                setPicked((p) => (e.target.checked ? [...p, f._id] : p.filter((x) => x !== f._id)))
+                              }
+                            />
+                            <span className="flex-1 text-slate-900">{f.name}</span>
+                            <span className="text-slate-500">₹{f.price}</span>
+                          </label>
+                        </li>
+                      ))}
+                  </ul>
+                </div>
+              </Dialog>
+            )}
           </section>
 
           <section className="flex flex-col gap-3">

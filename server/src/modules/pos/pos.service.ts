@@ -340,9 +340,9 @@ export async function printBoth(ctx: RequestContext, orderId: string) {
   }
   const repo = new PosRepository(ctx.restaurantId);
   const rounds = await repo.kotRounds(order._id);
-  // Saving the order just before sent its new items to the kitchen and printed that KOT already: printing it again
-  // would give two copies, so a round queued in the last minute is left as it is.
-  const justPrinted = new Set(await repo.recentlyPrintedRounds(order._id, new Date(Date.now() - 60_000)));
+  // A round whose KOT was already queued or printed (and did not fail) is left alone: printing it again gave the
+  // kitchen the same token twice. Only rounds that never printed (no printer then, or a failed job) go out now.
+  const justPrinted = new Set(await repo.recentlyPrintedRounds(order._id));
   let kots = 0;
   for (const round of rounds) {
     if (justPrinted.has(round)) kots++;

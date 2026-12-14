@@ -1525,6 +1525,8 @@ export interface PublicBill {
     complimentary: boolean;
     freeQty?: number;
     isJain: boolean;
+    /** Base price and each priced customization option, per plate; empty for a plain dish. */
+    breakup?: { label: string; amount: number | null }[];
   }[];
   totals: InvoiceTotals;
 }

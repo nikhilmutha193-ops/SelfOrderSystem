@@ -1,4 +1,4 @@
-import { mergeBillLines } from "../../utils/billLines";
+import { baseUnitPrice, mergeBillLines, priceBreakup } from "../../utils/billLines";
 import { freeQtyOf } from "../../utils/complimentaryLimits";
 import jwt from "jsonwebtoken";
 import { FilterQuery, Types } from "mongoose";
@@ -629,11 +629,12 @@ export async function publicBill(restaurantId: string, token: string) {
       .map((i) => ({
         foodName: i.foodName,
         quantity: i.quantity,
-        unitPrice: i.unitPrice,
+        unitPrice: baseUnitPrice(i),
         total: i.total,
         complimentary: !!i.complimentary,
         freeQty: freeQtyOf(i),
         isJain: !!i.isJain,
+        breakup: priceBreakup(i),
       })),
     totals,
   };

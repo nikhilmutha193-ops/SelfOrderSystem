@@ -110,7 +110,8 @@ export default function PublicBill() {
         </div>
         <ul className="mb-3 flex flex-col gap-1.5 text-sm">
           {items.map((item, i) => (
-            <li key={i} className="flex justify-between gap-2">
+            <li key={i} className="flex flex-col">
+              <div className="flex justify-between gap-2">
               <span>
                 {item.quantity} × {item.foodName}
                 {display.showJainTag && item.isJain && " (Jain)"}
@@ -121,6 +122,16 @@ export default function PublicBill() {
                 )}
               </span>
               <span className="tabular-nums">{rupees(item.total)}</span>
+              </div>
+              {(item.breakup ?? []).map((part, j) => (
+                <div key={j} className="flex justify-between gap-2 pl-5 text-xs text-slate-500">
+                  <span>
+                    {part.amount !== null ? "+ " : ""}
+                    {part.label}
+                  </span>
+                  <span className="tabular-nums">{part.amount === null ? "" : rupees(part.amount)}</span>
+                </div>
+              ))}
             </li>
           ))}
         </ul>
