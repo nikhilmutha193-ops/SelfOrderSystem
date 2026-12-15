@@ -41,6 +41,11 @@ export const releaseTable = asyncHandler(async (req: Request, res: Response) => 
   res.json(await pos.releaseTable(getContext(req), tableId));
 });
 
+export const getAlerts = asyncHandler(async (req: Request, res: Response) => {
+  res.set("Cache-Control", "no-store");
+  res.json(await pos.getAlerts(getContext(req)));
+});
+
 export const getToday = asyncHandler(async (req: Request, res: Response) => {
   res.json(await pos.getToday(getContext(req)));
 });

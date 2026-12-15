@@ -3,19 +3,41 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import MenuEngineering from "../../features/analytics/components/MenuEngineering";
+import {
+  formatDay,
+  formatPeriod,
+  periodPresets,
+  periodProblem,
+} from "../../features/analytics/period";
+import { todayIst } from "../../lib/istDate";
 import { api, extractErrorMessage } from "../../shared/api/client";
+import { MONEY, sheet } from "../../shared/export/excel";
+import { ExcelButton } from "../../shared/ui/ExcelButton";
 import { usePageTour, type TourStep } from "../../shared/ui/PageTour";
-import { Card, ErrorText, Page, PageHeader, Skeleton, StatCard, TableWrap, Tabs } from "../../shared/ui/ui";
+import {
+  Card,
+  ErrorText,
+  Input,
+  Page,
+  PageHeader,
+  Skeleton,
+  StatCard,
+  TableWrap,
+  Tabs,
+} from "../../shared/ui/ui";
 
 interface SalesData {
   days: number;
+  /** The business dates the figures cover, "YYYY-MM-DD". */
+  from?: string;
+  to?: string;
   /** Net of refunds. */
   totalRevenue: number;
   grossRevenue?: number;
   totalRefunds?: number;
   refundCount?: number;
   totalOrders: number;
-  byDay: { date: string; revenue: number; orders: number; refunds?: number }[];
+  byDay: { date: string; revenue: number; orders: number; refunds?: number; gross?: number }[];
   byHour: { hour: number; revenue: number; orders: number }[];
   byType: { type: string; revenue: number; orders: number }[];
   topDishes: { name: string; qty: number; revenue: number }[];
@@ -26,6 +48,72 @@ interface PrepData {
 }
 
 const rupee = (n: number) => `₹${n.toFixed(2)}`;
+const rupeeIn = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+interface DayRow {
+  date: string;
+  orders: number;
+  gross: number;
+  refunds: number;
+  net: number;
+}
+
+const dayRowOf = (d: SalesData["byDay"][number]): DayRow => ({
+  date: d.date,
+  orders: d.orders,
+  gross: d.gross ?? d.revenue + (d.refunds ?? 0),
+  refunds: d.refunds ?? 0,
+  net: d.revenue,
+});
+
+/** The Excel file: every day of the period with a total row, then the order types and top dishes. */
+function analyticsSheets(sales: SalesData) {
+  const days = sales.byDay.map(dayRowOf);
+  const total: DayRow = days.reduce(
+    (t, d) => ({
+      date: "Total",
+      orders: t.orders + d.orders,
+      gross: t.gross + d.gross,
+      refunds: t.refunds + d.refunds,
+      net: t.net + d.net,
+    }),
+    { date: "Total", orders: 0, gross: 0, refunds: 0, net: 0 },
+  );
+  const avg = (r: DayRow) => (r.orders ? r.net / r.orders : 0);
+  return [
+    sheet({
+      name: "Day wise",
+      columns: [
+        { header: "Date", value: (r: DayRow) => r.date, width: 14 },
+        { header: "Day", value: (r: DayRow) => (r.date === "Total" ? "" : formatDay(r.date).split(",")[0]), width: 8 },
+        { header: "Orders", value: (r: DayRow) => r.orders },
+        { header: "Sales", value: (r: DayRow) => r.gross, format: MONEY, width: 14 },
+        { header: "Refunds", value: (r: DayRow) => r.refunds, format: MONEY, width: 14 },
+        { header: "Net revenue", value: (r: DayRow) => r.net, format: MONEY, width: 14 },
+        { header: "Avg order value", value: avg, format: MONEY, width: 16 },
+      ],
+      rows: [...days, total],
+    }),
+    sheet({
+      name: "Order types",
+      columns: [
+        { header: "Type", value: (r: SalesData["byType"][number]) => typeLabel(r.type), width: 14 },
+        { header: "Orders", value: (r: SalesData["byType"][number]) => r.orders },
+        { header: "Revenue", value: (r: SalesData["byType"][number]) => r.revenue, format: MONEY, width: 14 },
+      ],
+      rows: sales.byType,
+    }),
+    sheet({
+      name: "Top dishes",
+      columns: [
+        { header: "Dish", value: (r: SalesData["topDishes"][number]) => r.name, width: 28 },
+        { header: "Qty", value: (r: SalesData["topDishes"][number]) => r.qty },
+        { header: "Revenue", value: (r: SalesData["topDishes"][number]) => r.revenue, format: MONEY, width: 14 },
+      ],
+      rows: sales.topDishes,
+    }),
+  ];
+}
 const typeLabel = (t: string) =>
   t === "dine-in" ? "Dine-in" : t === "takeaway" ? "Take away" : t === "delivery" ? "Delivery" : t;
 
@@ -72,7 +160,11 @@ function BarChart({
 }
 
 export default function Analytics() {
-  const [days, setDays] = useState(14);
+  const quick = useMemo(() => periodPresets(), []);
+  // The last 14 days to begin with; the dates are business dates, both days counted.
+  const [from, setFrom] = useState(() => quick[3].from);
+  const [to, setTo] = useState(() => quick[3].to);
+  const problem = periodProblem(from, to);
   const [params, setParams] = useSearchParams();
   const view = params.get("view") === "menu" ? "menu" : "sales";
   const [sales, setSales] = useState<SalesData | null>(null);
@@ -80,17 +172,28 @@ export default function Analytics() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setError(null);
-    Promise.all([
-      api.get<SalesData>("/analytics/sales", { params: { days } }),
-      api.get<PrepData>("/analytics/prep-times"),
-    ])
-      .then(([s, p]) => {
-        setSales(s.data);
-        setPrep(p.data);
-      })
+    api
+      .get<PrepData>("/analytics/prep-times")
+      .then((r) => setPrep(r.data))
       .catch((err) => setError(extractErrorMessage(err)));
-  }, [days]);
+  }, []);
+
+  useEffect(() => {
+    if (problem) return;
+    let current = true;
+    setError(null);
+    api
+      .get<SalesData>("/analytics/sales", { params: { from, to } })
+      .then((r) => current && setSales(r.data))
+      .catch((err) => current && setError(extractErrorMessage(err)));
+    return () => {
+      current = false;
+    };
+  }, [from, to, problem]);
+
+  const periodText = formatPeriod(sales?.from ?? from, sales?.to ?? to);
+  // The newest day first, so today is at the top of the table.
+  const dayRows = useMemo(() => (sales ? [...sales.byDay].reverse() : []), [sales]);
 
   const tourSteps: TourStep[] = useMemo(
     () => [
@@ -102,7 +205,8 @@ export default function Analytics() {
       {
         target: "analytics-period",
         title: "Pick a period",
-        description: "Every chart and figure on this page covers this many days back.",
+        description:
+          "Pick a quick period such as Today, Last 7 days or This month, or choose your own From and To dates (up to a year). Every figure on this page covers it.",
       },
       ...(view === "sales" && sales
         ? [
@@ -115,6 +219,11 @@ export default function Analytics() {
               target: "analytics-by-day",
               title: "Revenue by day",
               description: "Spot slow or busy days at a glance.",
+            },
+            {
+              target: "analytics-day-wise",
+              title: "Day wise",
+              description: "Every day of the period with its orders, sales, refunds and average order, and the totals. Download it as Excel.",
             },
             {
               target: "analytics-by-hour",
@@ -148,22 +257,68 @@ export default function Analytics() {
     <Page>
       <PageHeader
         title="Analytics"
-        description="Sales, peak hours and kitchen speed for the period you pick."
+        description="Sales, peak hours and kitchen speed for the days you pick."
         actions={
-          <div data-tour="analytics-period">
-            <Tabs
-              value={String(days)}
-              onChange={(v) => setDays(Number(v))}
-              items={[
-                { value: "7", label: "7 days" },
-                { value: "14", label: "14 days" },
-                { value: "30", label: "30 days" },
-                { value: "90", label: "90 days" },
-              ]}
+          view === "sales" ? (
+            <ExcelButton
+              fileName={`analytics-${sales?.from ?? from}-to-${sales?.to ?? to}`}
+              disabled={!sales || Boolean(problem)}
+              sheets={() => (sales ? analyticsSheets(sales) : [])}
             />
-          </div>
+          ) : undefined
         }
       />
+
+      <Card data-tour="analytics-period">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="text-sm font-medium text-slate-700">
+            From
+            <Input
+              className="mt-1"
+              type="date"
+              value={from}
+              max={to || todayIst()}
+              onChange={(e) => setFrom(e.target.value)}
+            />
+          </label>
+          <label className="text-sm font-medium text-slate-700">
+            To
+            <Input
+              className="mt-1"
+              type="date"
+              value={to}
+              min={from || undefined}
+              onChange={(e) => setTo(e.target.value)}
+            />
+          </label>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {quick.map((p) => {
+            const active = p.from === from && p.to === to;
+            return (
+              <button
+                key={p.label}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  setFrom(p.from);
+                  setTo(p.to);
+                }}
+                className={`rounded-full border px-3 py-1 text-xs font-medium ${
+                  active
+                    ? "border-orange-600 bg-orange-600 text-white"
+                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {p.label}
+              </button>
+            );
+          })}
+        </div>
+        <p className={`mt-2 text-xs ${problem ? "text-red-600" : "text-slate-500"}`}>
+          {problem ?? `Showing ${periodText}. Days end at your restaurant's day end time.`}
+        </p>
+      </Card>
 
       <div data-tour="analytics-view">
         <Tabs
@@ -177,7 +332,7 @@ export default function Analytics() {
       </div>
 
       {view === "menu" ? (
-        <MenuEngineering days={days} />
+        problem ? null : <MenuEngineering from={from} to={to} />
       ) : (
         <>
           <ErrorText>{error}</ErrorText>
@@ -194,21 +349,22 @@ export default function Analytics() {
             <>
               <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3" data-tour="analytics-stats">
                 <StatCard
-                  label={`Revenue (${sales.days}d)`}
+                  label="Revenue"
+                  hint={periodText}
                   value={rupee(sales.totalRevenue)}
                   icon={IndianRupee}
                   tone="green"
                 />
                 {(sales.totalRefunds ?? 0) > 0 && (
                   <StatCard
-                    label={`Refunds (${sales.days}d)`}
+                    label="Refunds"
                     value={rupee(sales.totalRefunds ?? 0)}
                     icon={Undo2}
                     tone="red"
                   />
                 )}
                 <StatCard
-                  label={`Orders (${sales.days}d)`}
+                  label="Orders"
                   value={sales.totalOrders}
                   icon={ClipboardList}
                   tone="orange"
@@ -221,12 +377,73 @@ export default function Analytics() {
                 />
               </div>
 
-              <Card data-tour="analytics-by-day">
-                <h2 className="mb-4 text-base font-semibold text-slate-900">Revenue by day</h2>
-                <BarChart
-                  data={sales.byDay.map((d) => ({ label: d.date.slice(5), value: d.revenue }))}
-                  valueFormat={rupee}
-                />
+              {sales.byDay.length > 1 && (
+                <Card data-tour="analytics-by-day">
+                  <h2 className="mb-4 text-base font-semibold text-slate-900">Revenue by day</h2>
+                  <BarChart
+                    data={sales.byDay.map((d) => ({ label: d.date.slice(5), value: d.revenue }))}
+                    valueFormat={rupee}
+                  />
+                </Card>
+              )}
+
+              <Card data-tour="analytics-day-wise">
+                <h2 className="mb-1 text-base font-semibold text-slate-900">Day wise</h2>
+                <p className="mb-3 text-xs text-slate-500">
+                  Each day of the period, newest first. Revenue is after refunds.
+                </p>
+                <TableWrap>
+                  <div className={dayRows.length > 31 ? "max-h-[28rem] overflow-y-auto" : undefined}>
+                    <table className="w-full min-w-[30rem] text-sm">
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th className="text-right">Orders</th>
+                          <th className="text-right">Sales</th>
+                          <th className="text-right">Refunds</th>
+                          <th className="text-right">Revenue</th>
+                          <th className="text-right">Avg order</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {dayRows.map((d) => {
+                          const r = dayRowOf(d);
+                          return (
+                            <tr
+                              key={r.date}
+                              className={`border-t border-slate-100 ${r.orders === 0 ? "text-slate-400" : ""}`}
+                            >
+                              <td className="whitespace-nowrap">{formatDay(r.date)}</td>
+                              <td className="text-right tabular-nums">{r.orders}</td>
+                              <td className="text-right tabular-nums">{rupeeIn(r.gross)}</td>
+                              <td className="text-right tabular-nums">{r.refunds ? rupeeIn(r.refunds) : "-"}</td>
+                              <td className="text-right font-medium tabular-nums">{rupeeIn(r.net)}</td>
+                              <td className="text-right tabular-nums">
+                                {r.orders ? rupeeIn(r.net / r.orders) : "-"}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t-2 border-slate-200 font-semibold text-slate-900">
+                          <td>Total</td>
+                          <td className="text-right tabular-nums">{sales.totalOrders}</td>
+                          <td className="text-right tabular-nums">
+                            {rupeeIn(sales.grossRevenue ?? sales.totalRevenue)}
+                          </td>
+                          <td className="text-right tabular-nums">
+                            {(sales.totalRefunds ?? 0) ? rupeeIn(sales.totalRefunds ?? 0) : "-"}
+                          </td>
+                          <td className="text-right tabular-nums">{rupeeIn(sales.totalRevenue)}</td>
+                          <td className="text-right tabular-nums">
+                            {sales.totalOrders ? rupeeIn(sales.totalRevenue / sales.totalOrders) : "-"}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                </TableWrap>
               </Card>
 
               <Card data-tour="analytics-by-hour">

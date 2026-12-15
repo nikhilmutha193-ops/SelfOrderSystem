@@ -197,7 +197,7 @@ export function CustomerPanel({
           />
           <Input
             aria-label="Guest name"
-            placeholder="Name (optional)"
+            placeholder="Name (needed for a new guest)"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />

@@ -1,8 +1,9 @@
+import { createPortal } from "react-dom";
 import { Flame, Leaf, Utensils } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { tr, type Lang } from "../lib/i18n";
-import type { MenuFoodItem, SelectedModifier } from "../lib/types";
+import { SERVE_WHEN_LABEL, type MenuFoodItem, type SelectedModifier, type ServeWhen } from "../lib/types";
 import { BestsellerTag, FoodTypeIcon, RatingChip } from "./FoodBadges";
 
 export interface DishAddPayload {
@@ -11,6 +12,8 @@ export interface DishAddPayload {
   note: string;
   modifiers: SelectedModifier[];
   isJain: boolean;
+  /** Beverages, desserts...: serve before or after the meal (only asked when the dish's category has it on). */
+  serveWhen?: ServeWhen | null;
   /** Staff only: pack this dish (parcel), which adds its packaging charge. */
   isPacked?: boolean;
 }
@@ -46,6 +49,7 @@ export default function DishDialog({
   const [note, setNote] = useState("");
   const [jain, setJain] = useState(false);
   const [packed, setPacked] = useState(false);
+  const [serveWhen, setServeWhen] = useState<ServeWhen>("after");
   const [spice, setSpice] = useState<Spice | null>(null);
   // For single groups the value is one label; for multi it's a set of labels.
   const [single, setSingle] = useState<Record<string, string>>({});
@@ -70,6 +74,7 @@ export default function DishDialog({
     );
     setJain(initial?.isJain ?? false);
     setPacked(initial?.isPacked ?? false);
+    setServeWhen(initial?.serveWhen ?? "after");
     setSpice(spiceFromNote ?? null);
     const s: Record<string, string> = {};
     const m: Record<string, Set<string>> = {};
@@ -135,6 +140,7 @@ export default function DishDialog({
       note: comment,
       modifiers: selected,
       isJain: jainAllowed && jain,
+      ...(food.askServeTiming && { serveWhen }),
       ...(allowPack && packed && { isPacked: true }),
     });
     onClose();
@@ -147,23 +153,25 @@ export default function DishDialog({
   // Spice choices are hidden for dishes where they make no sense (desserts, drinks...).
   const spiceAllowed = food.spiceAdjustable !== false;
 
-  return (
+  // Drawn on the page body: inside the captain's sliding sheet (a transformed box) "fixed" is measured from that
+  // sheet, which cut the pop-up off and pushed it sideways on phones.
+  return createPortal(
     <div
-      className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 sm:items-center"
-      onClick={onClose}
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={name}
     >
       <div
-        className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-white sm:rounded-2xl"
+        className="flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl bg-white sm:max-h-[90dvh] sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="relative">
           {food.imageUrl ? (
-            <img src={food.imageUrl} alt={name} className="h-52 w-full rounded-t-2xl object-cover" />
+            <img src={food.imageUrl} alt={name} className="h-36 w-full rounded-t-2xl object-cover sm:h-52" />
           ) : (
-            <div className="flex h-36 w-full items-center justify-center rounded-t-2xl bg-gradient-to-br from-orange-100 to-amber-50 text-5xl font-bold text-orange-300">
+            <div className="flex h-28 w-full items-center justify-center rounded-t-2xl bg-gradient-to-br sm:h-36 from-orange-100 to-amber-50 text-5xl font-bold text-orange-300">
               {name.charAt(0).toUpperCase()}
             </div>
           )}
@@ -290,6 +298,28 @@ export default function DishDialog({
                       : "This dish can't be made Jain (it needs onion or garlic)."}
                   </p>
                 </div>
+                {food.askServeTiming && (
+                  <div>
+                    <p className="mb-1.5 text-sm font-semibold text-slate-800">When should we serve this?</p>
+                    <div className="grid grid-cols-3 gap-2" role="group" aria-label="Serve before, with or after the meal">
+                      {(["before", "with", "after"] as const).map((when) => (
+                        <button
+                          key={when}
+                          type="button"
+                          aria-pressed={serveWhen === when}
+                          onClick={() => setServeWhen(when)}
+                          className={`min-h-[44px] rounded-xl border px-2 text-sm font-semibold ${
+                            serveWhen === when
+                              ? "border-orange-500 bg-orange-50 text-orange-800"
+                              : "border-slate-200 text-slate-600"
+                          }`}
+                        >
+                          {SERVE_WHEN_LABEL[when]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {allowPack && (
                   <div>
                     <p className="mb-1.5 text-sm font-semibold text-slate-800">Serving</p>
@@ -367,7 +397,14 @@ export default function DishDialog({
                 />
               </label>
 
-              <div className="mt-5 flex items-center gap-3">
+            </>
+          )}
+        </div>
+        </div>
+
+        {canOrder && (
+          <div className="shrink-0 border-t border-slate-200 bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <div className="flex items-center gap-3">
                 <div className="flex h-12 items-center justify-between rounded-xl border border-slate-300 px-1">
                   <button
                     onClick={() => setQty((q) => Math.max(1, q - 1))}
@@ -392,14 +429,14 @@ export default function DishDialog({
                 >
                   {submitLabel} · ₹{(unitPrice * qty).toFixed(2)}
                 </button>
-              </div>
+            </div>
               {missingRequired && (
-                <p className="mt-2 text-xs text-red-500">Please choose the required options above.</p>
+                <p className="mt-1.5 text-xs text-red-500">Please choose the required options above.</p>
               )}
-            </>
-          )}
-        </div>
+          </div>
+        )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

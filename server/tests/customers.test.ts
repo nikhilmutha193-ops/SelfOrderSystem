@@ -174,6 +174,79 @@ describe("recognising guests", () => {
   });
 });
 
+describe("only real customer details become a customer", () => {
+  async function guestOrder(table: number, body: object) {
+    const login = await api()
+      .post("/api/auth/table/login")
+      .send({ code: `tbl${table}`, password: `pass${table}`, startNewOrder: true });
+    const order = await api().post("/api/orders/dine-in").set(bearer(login.body.token)).send({ members: 1, ...body });
+    expect(order.status).toBe(201);
+    return { id: order.body.order._id as string, token: order.body.token as string };
+  }
+  const linked = async (id: string) => !!(await Order.findById(id))!.customerId;
+
+  it("does not add a guest who skipped their name, even when a phone was typed", async () => {
+    const before = await Customer.countDocuments();
+    for (const [i, name] of ["Guest K7M2", "Guest", "Walk-in"].entries()) {
+      const { id } = await guestOrder(1, { customerName: name, customerPhone: `+91 9${i}111 22233` });
+      expect(await linked(id)).toBe(false);
+    }
+    expect(await Customer.countDocuments()).toBe(before);
+  });
+
+  it("adds them once the name is given, and keeps the phone that was typed", async () => {
+    const { id, token } = await guestOrder(1, { customerName: "Guest K7M2", customerPhone: "+91 97222 33444" });
+    expect(await Customer.findOne({ phone: "919722233444" })).toBeNull();
+    const updated = await api()
+      .patch(`/api/orders/${id}/customer`)
+      .set(bearer(token))
+      .send({ customerName: "Kavya" });
+    expect(updated.status).toBe(200);
+    expect(await Customer.findOne({ phone: "919722233444" })).toMatchObject({ name: "Kavya" });
+    expect(await linked(id)).toBe(true);
+  });
+
+  it("does not add a made-up phone number", async () => {
+    const before = await Customer.countDocuments();
+    for (const phone of ["9999999999", "00000000", "+91 88888 88888"]) {
+      const { id } = await guestOrder(1, { customerName: "Real Name", customerPhone: phone });
+      expect(await linked(id)).toBe(false);
+    }
+    expect(await Customer.countDocuments()).toBe(before);
+  });
+
+  it("still recognises someone already known by their number, whatever the order is named", async () => {
+    await guestOrder(1, { customerName: "Meena", customerPhone: "+91 96333 44555" });
+    const { id } = await guestOrder(1, { customerName: "Guest Q8XN", customerPhone: "+91 96333 44555" });
+    expect(await linked(id)).toBe(true);
+    expect(await Customer.countDocuments({ phone: "919633344555" })).toBe(1);
+  });
+
+  it("asks staff for a name before adding a new customer by phone, but not for one already known", async () => {
+    const order = await api().post("/api/orders/takeaway").set(bearer(owner)).send({ customerName: "Walk-in" });
+    const attach = (phone: string, name?: string) =>
+      api()
+        .post(`/api/customers/orders/${order.body._id}/attach`)
+        .set(bearer(owner))
+        .send({ phone, ...(name && { name }) });
+    const noName = await attach("+91 95444 55666");
+    expect(noName.status).toBe(400);
+    expect(noName.body.message).toBe("Enter the customer's name to add a new customer");
+    expect(await Customer.findOne({ phone: "919544455666" })).toBeNull();
+    expect((await attach("9999999999", "Fake")).status).toBe(400);
+
+    expect((await attach("+91 95444 55666", "Latha")).status).toBe(200);
+    // Known now: the next order needs only the phone.
+    const second = await api().post("/api/orders/takeaway").set(bearer(owner)).send({ customerName: "Walk-in" });
+    const again = await api()
+      .post(`/api/customers/orders/${second.body._id}/attach`)
+      .set(bearer(owner))
+      .send({ phone: "+91 95444 55666" });
+    expect(again.status).toBe(200);
+    expect(again.body.customer).toMatchObject({ name: "Latha" });
+  });
+});
+
 describe("guest self-service", () => {
   it("looks up a guest's own saved name/birthday by phone, without exposing visit history", async () => {
     const login = await api()

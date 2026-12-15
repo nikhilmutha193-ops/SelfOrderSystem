@@ -8,6 +8,8 @@ export interface ICategory {
   translations?: Record<string, { name?: string; description?: string }>;
   isActive: boolean;
   defaultStationId?: Types.ObjectId | null;
+  /** Dishes of this category ask "Before meal or after meal?" when they are ordered (beverages, desserts...). */
+  askServeTiming?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -20,6 +22,7 @@ const categorySchema = new Schema<ICategory>(
     translations: { type: Schema.Types.Mixed, default: {} },
     isActive: { type: Boolean, default: true },
     defaultStationId: { type: Schema.Types.ObjectId, ref: "Station", default: null },
+    askServeTiming: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

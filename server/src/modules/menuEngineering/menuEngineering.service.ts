@@ -1,3 +1,4 @@
+import { resolvePeriod, withinPeriod } from "../../utils/dateRange";
 import { chargedQtyOf } from "../../utils/complimentaryLimits";
 import { RequestContext } from "../../core/context";
 import { MenuEngineeringRepository } from "./menuEngineering.repository";
@@ -57,11 +58,16 @@ export function classify(dishes: Omit<DishInsight, "mixPercent" | "popular" | "p
   };
 }
 
-export async function menuEngineering(ctx: RequestContext, days: number) {
+export async function menuEngineering(
+  ctx: RequestContext,
+  query: { days: number; from?: string; to?: string }
+) {
   const repo = new MenuEngineeringRepository(ctx.restaurantId);
-  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  const period = resolvePeriod(query, await repo.restaurantDay());
+  const days = period.dates.length;
+  const since = period.start;
   const [orders, foods, categories, recipes, stock] = await Promise.all([
-    repo.paidOrderIdsSince(since),
+    repo.paidOrderIdsIn(withinPeriod(period)),
     repo.foods(),
     repo.categories(),
     repo.recipes(),
@@ -136,6 +142,8 @@ export async function menuEngineering(ctx: RequestContext, days: number) {
 
   return {
     days,
+    from: period.from,
+    to: period.to,
     since: since.toISOString(),
     totals: {
       quantity: totalQty,

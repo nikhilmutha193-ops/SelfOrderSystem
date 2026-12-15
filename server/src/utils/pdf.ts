@@ -11,7 +11,7 @@ import QRCode from "qrcode";
 import { IOrder } from "../models/Order";
 import { IOrderItem } from "../models/OrderItem";
 import { IRestaurant, PrintPaperSize } from "../models/Restaurant";
-import { mergeKotLines } from "./kotLines";
+import { mergeKotLines, serveWhenTag } from "./kotLines";
 import { InvoiceTotals } from "./invoice";
 import { kotTicketKey, kotTicketLabel } from "./kotGroups";
 import { DEFAULT_SAC } from "./invoiceNumber";
@@ -759,7 +759,10 @@ export async function streamKotPdf(
     // A paid and a complimentary plate of the same dish are cooked together: one line (unless prices are shown).
     mergeKotLines(items, { keepComplimentary: showPrices }).forEach((item, idx) => {
       const name =
-        item.foodName + (showTags && item.isJain ? " (Jain)" : "") + (showTags && item.isPacked ? " (PACK)" : "");
+        item.foodName +
+        (showTags && item.isJain ? " (Jain)" : "") +
+        (showTags && item.isPacked ? " (PACK)" : "") +
+        serveWhenTag(item.serveWhen);
       const rowCols: Column[] = showPrices
         ? [
             { text: String(idx + 1), width: colWidths[0] },

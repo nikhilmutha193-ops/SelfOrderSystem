@@ -1,5 +1,5 @@
 import { newId } from "../../lib/id";
-import type { Order, OrderItem, PosFloor, PosMenu, PosMenuItem, PosToday, SelectedModifier } from "../../lib/types";
+import type { Order, OrderItem, PosFloor, PosMenu, PosMenuItem, PosToday, SelectedModifier, ServeWhen } from "../../lib/types";
 import { api } from "../../shared/api/client";
 import type { NewOrderLine } from "../orders/api";
 
@@ -10,6 +10,7 @@ export interface DraftLine {
   modifiers: SelectedModifier[];
   note: string;
   isJain?: boolean;
+  serveWhen?: ServeWhen | null;
   isPacked?: boolean;
   /** Plates of the line that are complimentary: the line keeps its quantity and only the rest is charged. */
   freeQty?: number;
@@ -22,6 +23,8 @@ export interface CreatePosOrderInput {
   tableId?: string;
   customerName?: string;
   customerPhone?: string;
+  /** "MM-DD" */
+  customerBirthday?: string;
   members?: number;
   sendToKitchen: boolean;
   items: NewOrderLine[];
@@ -39,6 +42,7 @@ export function toOrderLines(lines: DraftLine[]): NewOrderLine[] {
     quantity: line.quantity,
     note: line.note || undefined,
     isJain: line.isJain || undefined,
+    serveWhen: line.serveWhen || undefined,
     isPacked: line.isPacked || undefined,
     complimentary: line.freeQty ? true : undefined,
     complimentaryQty: line.freeQty ? Math.min(line.freeQty, line.quantity) : undefined,

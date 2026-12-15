@@ -183,12 +183,18 @@ export interface Restaurant {
   billingSettings?: BillingSettings;
 }
 
+export type ServeWhen = "before" | "with" | "after";
+
+export const SERVE_WHEN_LABEL: Record<ServeWhen, string> = { before: "Before meal", with: "With meal", after: "After meal" };
+
 export interface Category {
   _id: string;
   name: string;
   description?: string;
   isActive: boolean;
   defaultStationId?: string | null;
+  /** Dishes of this category ask "Before meal or after meal?" (beverages, desserts...). */
+  askServeTiming?: boolean;
 }
 
 export interface Subcategory {
@@ -261,6 +267,8 @@ export interface MenuFoodItem {
   isTodaySpecial?: boolean;
   /** False when the dish can't be made without onion and garlic. */
   jainAvailable?: boolean;
+  /** Its category asks "When should we serve this?" (before or after the meal). */
+  askServeTiming?: boolean;
   spiceAdjustable?: boolean;
   foodType?: FoodType;
   rating?: number;
@@ -528,6 +536,8 @@ export interface OrderItem {
   quantity: number;
   total: number;
   isJain: boolean;
+  /** Served before or after the meal (beverages, desserts...); empty when it was not asked. */
+  serveWhen?: ServeWhen | null;
   /** Staff marked the line to be packed (parcel), even on a dine-in order. */
   isPacked?: boolean;
   status: OrderItemStatus;
@@ -664,6 +674,7 @@ export interface CartLine {
   modifiers?: SelectedModifier[];
   note?: string;
   isJain?: boolean;
+  serveWhen?: ServeWhen | null;
   isPacked?: boolean;
 }
 
@@ -1080,6 +1091,7 @@ export interface PosMenuItem {
   shortCode: string | null;
   isBestseller?: boolean;
   jainAvailable?: boolean;
+  askServeTiming?: boolean;
   spiceAdjustable?: boolean;
   modifierGroups: ModifierGroup[];
   stationId: string | null;
@@ -1126,6 +1138,24 @@ export interface PosOrderSummary {
   /** The guest left to pay at the counter: settled here, but no longer holding its table. */
   payAtCounter?: boolean;
   tableCode?: string | null;
+}
+
+/** Something the counter or the floor should know about (`GET /pos/alerts`): dishes ready to serve, a cancellation, a table asking. */
+export interface StaffAlert {
+  /** Changes when something new happens for the same order, so a device can tell what it has already shown. */
+  key: string;
+  kind: "ready" | "cancelled" | "request";
+  at: string;
+  orderId: string;
+  tableId: string | null;
+  tableCode: string | null;
+  /** "Table 5", "Takeaway · Ravi", "Pickup #12". */
+  title: string;
+  detail: string;
+  /** Plates for ready and cancelled dishes, unread messages for a request. */
+  count: number;
+  /** The order is still running, so it can be opened. */
+  open: boolean;
 }
 
 /** An order of the business day (running, billed, paid or cancelled), for the cashier's list to check and reprint. */
@@ -1707,6 +1737,9 @@ export interface DishInsight {
 
 export interface MenuEngineeringReport {
   days: number;
+  /** The business dates the report covers, "YYYY-MM-DD". */
+  from?: string;
+  to?: string;
   since: string;
   totals: { quantity: number; revenue: number; margin: number; dishesWithoutRecipe: number };
   thresholds: { popularityMixPercent: number; avgMargin: number | null };

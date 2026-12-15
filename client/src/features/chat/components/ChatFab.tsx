@@ -104,7 +104,6 @@ export default function ChatFab() {
       {open && (
         <div
           className="fixed inset-0 z-30 flex items-end justify-center bg-black/40 p-4 sm:items-center"
-          onClick={() => setOpen(false)}
         >
           <div
             className="flex w-full max-w-md flex-col rounded-lg bg-white p-4 shadow-xl"

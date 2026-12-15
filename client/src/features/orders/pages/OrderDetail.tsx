@@ -26,7 +26,7 @@ import { RefundDialog } from "../../refunds/components/RefundDialog";
 import { useAdmin } from "../../../lib/adminAuth";
 import { renderPrepMessage } from "../../../lib/prepTime";
 import { newId } from "../../../lib/id";
-import { TENDER_LABELS, type MenuCategory, type MenuFoodItem, type SelectedModifier } from "../../../lib/types";
+import { SERVE_WHEN_LABEL, TENDER_LABELS, type MenuCategory, type MenuFoodItem, type SelectedModifier } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { confirmDialog } from "../../../shared/ui/confirm";
 import ReasonDialog from "../../../shared/ui/ReasonDialog";
@@ -447,6 +447,7 @@ export default function OrderDetail({
                     {item.foodName}
                     {item.isJain && <span className="text-xs font-semibold text-emerald-700">Jain</span>}
                     {item.isPacked && <Badge tone="blue">Pack</Badge>}
+                    {item.serveWhen && <Badge tone="amber">{SERVE_WHEN_LABEL[item.serveWhen]}</Badge>}
                     {item.complimentary && <Badge tone="green">On the house</Badge>}
                     {!item.complimentary && !!item.freeQty && <Badge tone="green">{item.freeQty} on the house</Badge>}
                   </p>

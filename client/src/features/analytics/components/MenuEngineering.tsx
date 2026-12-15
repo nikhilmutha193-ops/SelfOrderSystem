@@ -16,6 +16,7 @@ import {
   TableWrap,
   type BadgeTone,
 } from "../../../shared/ui/ui";
+import { formatPeriod } from "../period";
 import { useMenuEngineering } from "../queries";
 
 const CLASS_INFO: Record<DishClass, { label: string; icon: LucideIcon; tone: BadgeTone; advice: string }> = {
@@ -272,8 +273,8 @@ function QuadrantChart({ report }: { report: MenuEngineeringReport }) {
   );
 }
 
-export default function MenuEngineering({ days }: { days: number }) {
-  const query = useMenuEngineering(days);
+export default function MenuEngineering({ from, to }: { from: string; to: string }) {
+  const query = useMenuEngineering(from, to);
   const report = query.data;
 
   if (query.error) return <ErrorText>{extractErrorMessage(query.error)}</ErrorText>;
@@ -336,7 +337,7 @@ export default function MenuEngineering({ days }: { days: number }) {
         <CardHeader
           icon={Lightbulb}
           title="Popularity vs profit"
-          description={`Each dot is a dish, from paid bills in the last ${report.days} days. Profit per plate is the average selling price minus recipe cost.`}
+          description={`Each dot is a dish, from paid bills of the ${report.days === 1 ? "day" : `${report.days} days`} you picked (${formatPeriod(report.from ?? from, report.to ?? to)}). Profit per plate is the average selling price minus recipe cost.`}
         />
         <QuadrantChart report={report} />
       </Card>
@@ -348,7 +349,7 @@ export default function MenuEngineering({ days }: { days: number }) {
           className="mb-3"
           actions={
             <ExcelButton
-              fileName={`menu-engineering-${report.days}-days`}
+              fileName={`menu-engineering-${report.from ?? from}-to-${report.to ?? to}`}
               disabled={report.dishes.length === 0}
               sheets={() => [
                 sheet({

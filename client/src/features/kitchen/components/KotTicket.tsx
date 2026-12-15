@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 
-import type { KotQueueGroup, OrderItem, OrderPriority } from "../../../lib/types";
+import { SERVE_WHEN_LABEL, type KotQueueGroup, type OrderItem, type OrderPriority } from "../../../lib/types";
 import { Button, IconButton } from "../../../shared/ui/ui";
 import {
   ALL_STEPS,
@@ -415,6 +415,11 @@ export function KotTicket({
                     {item.isJain && (
                       <span className="ml-1.5 rounded bg-emerald-100 px-1.5 py-0.5 align-middle text-[10px] font-bold text-emerald-800">
                         JAIN
+                      </span>
+                    )}
+                    {item.serveWhen && (
+                      <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 align-middle text-[10px] font-bold uppercase text-amber-800">
+                        {SERVE_WHEN_LABEL[item.serveWhen]}
                       </span>
                     )}
                     {item.isPacked && (

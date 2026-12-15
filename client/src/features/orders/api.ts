@@ -2,6 +2,7 @@ import { compressImage } from "../../lib/imageCompress";
 import { newId } from "../../lib/id";
 import type {
   MyOrder,
+  ServeWhen,
   DeliveryProvider,
   InvoiceRegisterRow,
   ItemCancelReason,
@@ -39,6 +40,7 @@ export interface NewOrderLine {
   quantity: number;
   note?: string;
   isJain?: boolean;
+  serveWhen?: ServeWhen | null;
   isPacked?: boolean;
   /** Staff only: the dish is on the house. */
   complimentary?: boolean;

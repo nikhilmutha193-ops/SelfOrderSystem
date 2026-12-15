@@ -3,6 +3,7 @@ import { Router } from "express";
 import { requireAuth, requireModule } from "../../middleware/auth";
 import {
   createOrder,
+  getAlerts,
   getFloor,
   getMenu,
   getToday,
@@ -18,6 +19,7 @@ router.use(requireAuth("admin"), requireModule("orders"));
 router.get("/menu", getMenu);
 router.get("/floor", getFloor);
 router.get("/today", getToday);
+router.get("/alerts", getAlerts);
 router.post("/orders/:orderId/print-both", printBoth);
 router.post("/orders/:orderId/invoice-printed", markInvoicePrinted);
 router.post("/orders", createOrder);

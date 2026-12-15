@@ -8,6 +8,8 @@ import OrderItem, { IOrderItem } from "../models/OrderItem";
 import Refund from "../models/Refund";
 import Restaurant from "../models/Restaurant";
 import { HttpError } from "../utils/httpError";
+import { businessDateLabel } from "../utils/businessDay";
+import { resolvePeriod, withinPeriod } from "../utils/dateRange";
 import { computeInvoiceTotals } from "../utils/invoice";
 
 const DEFAULT_TZ = "Asia/Kolkata";
@@ -26,16 +28,18 @@ function localParts(at: Date, timeZone: string): { date: string; hour: number } 
 }
 
 export const getSalesAnalytics = asyncHandler(async (req: Request, res: Response) => {
-  const days = Math.min(90, Math.max(1, Number((req.query as { days?: string }).days) || 14));
-  const restaurant = await Restaurant.findById(req.restaurantId).select("taxRates timezone");
+  const q = req.query as { days?: string; from?: string; to?: string };
+  const restaurant = await Restaurant.findById(req.restaurantId).select("taxRates timezone dayEndTime");
   const tz = restaurant?.timezone || DEFAULT_TZ;
   const taxRates = restaurant?.taxRates || [];
+  // Either a date range (from and to, both days counted, up to a year) or the last `days` days.
+  const period = resolvePeriod({ days: q.days ? Number(q.days) : undefined, from: q.from, to: q.to }, restaurant);
+  const days = period.dates.length;
 
-  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
   const orders = await Order.find({
     restaurantId: req.restaurantId,
     status: "closed",
-    checkoutTime: { $gte: since },
+    checkoutTime: withinPeriod(period),
   })
     .select("orderType checkoutTime discountAmount bill")
     .lean();
@@ -62,7 +66,9 @@ export const getSalesAnalytics = asyncHandler(async (req: Request, res: Response
       computeInvoiceTotals(itemsByOrder.get(o._id.toString()) ?? [], taxRates, o.discountAmount).grandTotal;
     totalRevenue += grand;
     const when = o.checkoutTime ? new Date(o.checkoutTime) : new Date();
-    const { date, hour } = localParts(when, tz);
+    const { hour } = localParts(when, tz);
+    // Days are business days (they end at the restaurant's day end time), like the rest of the reports.
+    const date = businessDateLabel(when, restaurant?.dayEndTime, tz);
     const d = byDay.get(date) ?? { revenue: 0, orders: 0 };
     d.revenue += grand;
     d.orders += 1;
@@ -76,7 +82,7 @@ export const getSalesAnalytics = asyncHandler(async (req: Request, res: Response
   }
 
   // Refunds are taken off on the day they were given, by the type of the order they belong to.
-  const refunds = await Refund.find({ restaurantId: req.restaurantId, createdAt: { $gte: since } })
+  const refunds = await Refund.find({ restaurantId: req.restaurantId, createdAt: withinPeriod(period) })
     .select("orderId amount createdAt")
     .lean();
   const refundOrderTypes = new Map(orders.map((o) => [o._id.toString(), o.orderType]));
@@ -89,7 +95,8 @@ export const getSalesAnalytics = asyncHandler(async (req: Request, res: Response
   let totalRefunds = 0;
   for (const r of refunds) {
     totalRefunds += r.amount;
-    const { date, hour } = localParts(new Date(r.createdAt), tz);
+    const { hour } = localParts(new Date(r.createdAt), tz);
+    const date = businessDateLabel(new Date(r.createdAt), restaurant?.dayEndTime, tz);
     refundsByDay.set(date, (refundsByDay.get(date) ?? 0) + r.amount);
     byHour[hour].revenue -= r.amount;
     const type = refundOrderTypes.get(r.orderId.toString());
@@ -114,16 +121,23 @@ export const getSalesAnalytics = asyncHandler(async (req: Request, res: Response
   }
 
   // A continuous day series so the chart has no gaps.
-  const dayjs: { date: string; revenue: number; orders: number; refunds: number }[] = [];
-  for (let i = days - 1; i >= 0; i--) {
-    const { date } = localParts(new Date(Date.now() - i * 24 * 60 * 60 * 1000), tz);
+  const dayjs: { date: string; revenue: number; orders: number; refunds: number; gross: number }[] = [];
+  for (const date of period.dates) {
     const d = byDay.get(date) ?? { revenue: 0, orders: 0 };
     const refunded = refundsByDay.get(date) ?? 0;
-    dayjs.push({ date, revenue: round2(d.revenue - refunded), orders: d.orders, refunds: round2(refunded) });
+    dayjs.push({
+      date,
+      revenue: round2(d.revenue - refunded),
+      orders: d.orders,
+      refunds: round2(refunded),
+      gross: round2(d.revenue),
+    });
   }
 
   res.json({
     days,
+    from: period.from,
+    to: period.to,
     // Net of refunds; `grossRevenue` is before them.
     totalRevenue: round2(totalRevenue - totalRefunds),
     grossRevenue: round2(totalRevenue),

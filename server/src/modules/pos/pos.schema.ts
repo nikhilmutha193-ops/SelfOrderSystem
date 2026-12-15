@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { blankToUndefined, objectId } from "../../core/validate";
-import { addItemsSchema, paymentLine } from "../orders/orders.schema";
+import { addItemsSchema, customerBirthday, paymentLine } from "../orders/orders.schema";
 
 export const createPosOrderSchema = z
   .object({
@@ -15,6 +15,7 @@ export const createPosOrderSchema = z
       .string()
       .nullish()
       .transform((value) => (value ?? "").trim().slice(0, 20)),
+    customerBirthday,
     members: z
       .number({ error: "members must be a number" })
       .int()

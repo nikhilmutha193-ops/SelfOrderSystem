@@ -16,7 +16,7 @@ import { DETAIL_FIELDS, HEADER_FIELDS, invoiceDisplayName, invoiceSubtext, order
 import { orderTokenText } from "../../utils/orderToken";
 import { invoiceTitle, orderTypeText, PAYMENT_LABELS } from "../../utils/pdf";
 import { sendBirthdayGreetingsForRestaurant } from "../../utils/birthdaySmsScheduler";
-import { billPhone, normalizePhone } from "../../utils/phone";
+import { billPhone, customerPhone, normalizePhone } from "../../utils/phone";
 import { sendSms } from "../../utils/sms";
 import { pricingFor, totalsForOrder } from "../orders/orders.billing";
 import { creditBalance } from "../credit/credit.service";
@@ -32,7 +32,10 @@ import { loyaltyBalance } from "./loyalty";
 
 const CAMPAIGN_CONCURRENCY = 10;
 
-const GENERIC_NAMES = new Set(["", "walk-in", "guest", "counter"]);
+// Names the system or a skipped form puts on an order when nobody gave one: not a customer's name.
+const GENERIC_NAMES = new Set(["", "walk-in", "walk in", "walkin", "guest", "counter", "customer", "takeaway", "dine-in", "dine in"]);
+// "Guest K7M2" (the short name a guest who skipped their details gets) and "Kiosk #12" (a kiosk order).
+const PLACEHOLDER_NAME = /^(guest [A-Z0-9]{4}|kiosk #?\d+)$/i;
 const DEFAULT_LOYALTY: ILoyaltySettings = {
   enabled: false,
   pointsPer100: 5,
@@ -49,7 +52,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 function cleanName(name: string | undefined) {
   const trimmed = (name ?? "").trim();
-  return GENERIC_NAMES.has(trimmed.toLowerCase()) ? "" : trimmed;
+  return GENERIC_NAMES.has(trimmed.toLowerCase()) || PLACEHOLDER_NAME.test(trimmed) ? "" : trimmed;
 }
 
 async function loyaltySettings(repo: CustomersRepository): Promise<ILoyaltySettings> {
@@ -82,13 +85,20 @@ function summary(
   };
 }
 
+/**
+ * Makes the order's guest a customer, but only for real details: a usable phone number and a real name. A guest who
+ * skipped their details ("Guest", "Guest K7M2", "Walk-in", a kiosk number) or typed a made-up number is not added;
+ * the order keeps what was typed and is linked later if the details are completed.
+ */
 export async function linkOrder(restaurantId: string, orderId: string, birthday?: string) {
   const repo = new CustomersRepository(restaurantId);
   const order = await repo.findOrder(orderId);
   if (!order || order.customerId) return;
-  const phone = normalizePhone(order.customerPhone);
+  const phone = customerPhone(order.customerPhone);
   if (!phone) return;
   const name = cleanName(order.customerName);
+  // Someone we already know by this number is linked even when this order carries no name.
+  if (!name && !(await repo.findByPhone(phone))) return;
   const customer = await repo.upsertByPhone(phone, name);
   let dirty = false;
   if (!customer.name && name) {
@@ -326,7 +336,7 @@ export async function orderCustomer(ctx: RequestContext, orderId: string) {
 }
 
 export async function attachToOrder(ctx: RequestContext, orderId: string, rawPhone: string, name: string) {
-  const phone = normalizePhone(rawPhone);
+  const phone = customerPhone(rawPhone);
   if (!phone) throw new HttpError(400, "Enter a valid phone number");
   const repo = new CustomersRepository(ctx.restaurantId);
   const order = await repo.findOrder(orderId);
@@ -335,7 +345,12 @@ export async function attachToOrder(ctx: RequestContext, orderId: string, rawPho
   if (order.loyaltyRedeem && order.customerId) {
     throw new HttpError(409, "Remove the points used on this order before changing the guest");
   }
-  const customer = await repo.upsertByPhone(phone, cleanName(name) || cleanName(order.customerName));
+  // A new customer needs a real name too; someone already known by this number does not.
+  const newName = cleanName(name) || cleanName(order.customerName);
+  if (!newName && !(await repo.findByPhone(phone))) {
+    throw new HttpError(400, "Enter the customer's name to add a new customer");
+  }
+  const customer = await repo.upsertByPhone(phone, newName);
   if (!customer.name && cleanName(name)) {
     customer.name = cleanName(name);
     await customer.save();

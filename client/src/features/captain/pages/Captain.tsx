@@ -21,6 +21,7 @@ import type {
   PosMenuItem,
   PosOrderSummary,
   PosTable,
+  StaffAlert,
 } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { POLL } from "../../../shared/api/queryClient";
@@ -28,6 +29,7 @@ import { useStaffTheme } from "../../../shared/theme";
 import { StaffSignOut } from "../../../components/StaffSignOut";
 import { confirmDialog } from "../../../shared/ui/confirm";
 import { ThemeToggleButton } from "../../../shared/ui/ThemeToggle";
+import { AlertBell } from "../../alerts/components/AlertBell";
 import { useConversations } from "../../chat/queries";
 import { useKotQueue } from "../../kitchen/queries";
 import SettleDialog from "../../orders/components/SettleDialog";
@@ -45,8 +47,8 @@ import {
   pricedMenu,
   usePosCart,
 } from "../../pos/usePosCart";
+import { useRequiredDetails } from "../../../lib/requiredDetails";
 import { usePrintingStatus } from "../../printing/queries";
-import { MessageToasts } from "../components/MessageToasts";
 import { ReadyList } from "../components/ReadyList";
 import { RequestFeed } from "../components/RequestFeed";
 import { tableCode } from "../tableCode";
@@ -168,6 +170,8 @@ function CaptainApp() {
   // An order without a table is told apart by its own id, which is also its customer name on the order.
   const [walkRef, setWalkRef] = useState(newWalkInRef);
   const [askGuests, setAskGuests] = useState<PosTable | null>(null);
+  // The Tables page decides whether the number of members is asked at all.
+  const askMembers = useRequiredDetails().members;
   const [sheetOpen, setSheetOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
@@ -264,11 +268,49 @@ function CaptainApp() {
         cart.open(null);
         return;
       }
+      // Number of members switched off: an available table opens straight on the menu.
+      if (!askMembers && t.status === "available") {
+        setGuests(1);
+        setTableId(t._id);
+        cart.open(null);
+        return;
+      }
       setAskGuests(t);
       return;
     }
     setTableId(t._id);
     cart.open(t.orders[0]._id);
+  }
+
+  // The bell: a captain with assigned tables hears about those (and about orders without a table), not every table.
+  const myTableIds = new Set(myTables.map((t) => t._id));
+  const acceptAlert = (a: StaffAlert) => !a.tableId || !hasAssigned || !mineOnly || myTableIds.has(a.tableId);
+  // What is already on screen counts as read and makes no sound.
+  const alertSeen = (a: StaffAlert) =>
+    !tableId && ((a.kind === "request" && tab === "requests") || (a.kind === "ready" && tab === "ready"));
+
+  function openAlert(a: StaffAlert) {
+    setMessage(null);
+    if (a.kind === "request" && canMessages) {
+      setTableId(null);
+      setSheetOpen(false);
+      setTab("requests");
+      return;
+    }
+    if (a.kind === "ready" && canKitchen) {
+      setTableId(null);
+      setSheetOpen(false);
+      setTab("ready");
+      return;
+    }
+    if (!a.open) return;
+    const t = tables.find((x) => x._id === a.tableId);
+    if (t) openTable(t);
+    else {
+      setTableId(null);
+      setSheetOpen(false);
+      setTab("orders");
+    }
   }
 
   async function releaseCurrentTable() {
@@ -414,18 +456,6 @@ function CaptainApp() {
 
   return (
     <div className="flex h-dvh flex-col bg-slate-100">
-      {canMessages && (
-        <MessageToasts
-          conversations={conversations}
-          ready={conversationsQuery.isSuccess}
-          suppress={tab === "requests" && !tableId}
-          onOpen={() => {
-            setTableId(null);
-            setSheetOpen(false);
-            setTab("requests");
-          }}
-        />
-      )}
       <header className="flex shrink-0 items-center gap-3 bg-slate-900 px-3 py-2.5 text-white">
         {tableId ? (
           <button
@@ -450,7 +480,7 @@ function CaptainApp() {
           {isWalkIn
             ? `No-table order · ${walkRef}`
             : table
-              ? `Table ${table.code}${cart.orderId || table.isGuest ? "" : ` · ${guests} guests`}`
+              ? `Table ${table.code}${cart.orderId || table.isGuest || !askMembers ? "" : ` · ${guests} guests`}`
               : profile?.username}
         </span>
         {cafe && table && table.status !== "available" && (
@@ -472,6 +502,7 @@ function CaptainApp() {
             {mineOnly ? "My tables" : "All tables"}
           </button>
         )}
+        <AlertBell accept={acceptAlert} suppress={alertSeen} onOpen={openAlert} />
         <ThemeToggleButton />
         <StaffSignOut to="/captain/login" />
       </header>
@@ -644,7 +675,6 @@ function CaptainApp() {
       {askGuests && (
         <div
           className="fixed inset-0 z-40 flex items-end bg-black/40"
-          onClick={() => setAskGuests(null)}
         >
           <div
             role="dialog"
@@ -653,20 +683,30 @@ function CaptainApp() {
             onClick={(e) => e.stopPropagation()}
           >
             <p className="mb-4 text-base font-semibold text-slate-900">
-              Table {askGuests.code}: how many guests?
+              {askMembers ? `Table ${askGuests.code}: how many guests?` : `Table ${askGuests.code} is marked as seated`}
             </p>
-            <div className="grid grid-cols-4 gap-2">
-              {GUEST_COUNTS.map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => startTable(n)}
-                  className="h-14 rounded-xl bg-slate-100 text-xl font-bold text-slate-800 active:bg-orange-100"
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
+            {askMembers ? (
+              <div className="grid grid-cols-4 gap-2">
+                {GUEST_COUNTS.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => startTable(n)}
+                    className="h-14 rounded-xl bg-slate-100 text-xl font-bold text-slate-800 active:bg-orange-100"
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => startTable(1)}
+                className="h-14 w-full rounded-xl bg-slate-100 text-base font-bold text-slate-800 active:bg-orange-100"
+              >
+                Open the table anyway
+              </button>
+            )}
             {askGuests.status !== "available" &&
               askGuests.orders.length === 0 && (
                 <button
@@ -678,6 +718,13 @@ function CaptainApp() {
                   No order here: release table
                 </button>
               )}
+            <button
+              type="button"
+              onClick={() => setAskGuests(null)}
+              className="mt-3 h-12 w-full rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 active:bg-slate-100"
+            >
+              Cancel
+            </button>
           </div>
         </div>
       )}
@@ -752,6 +799,7 @@ function CaptainApp() {
                 note: editLine.note,
                 modifiers: editLine.modifiers,
                 isJain: !!editLine.isJain,
+                serveWhen: editLine.serveWhen ?? null,
                 isPacked: editLine.isPacked,
               }
             : undefined
@@ -771,6 +819,7 @@ function CaptainApp() {
               payload.note.trim(),
               payload.isJain,
               payload.isPacked,
+              payload.serveWhen ?? null
             );
             setEditLine(null);
           } else if (item) {
@@ -781,6 +830,7 @@ function CaptainApp() {
               payload.note.trim(),
               payload.isJain,
               payload.isPacked,
+              payload.serveWhen ?? null
             );
           }
           setDishFor(null);

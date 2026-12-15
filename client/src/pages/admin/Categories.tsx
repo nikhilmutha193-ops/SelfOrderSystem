@@ -19,6 +19,7 @@ import {
   Input,
   Page,
   PageHeader,
+  Switch,
   TableWrap,
 } from "../../shared/ui/ui";
 
@@ -27,6 +28,7 @@ export default function Categories() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [stationId, setStationId] = useState("");
+  const [askServeTiming, setAskServeTiming] = useState(false);
   const stations = useStationList();
   const stationName = new Map(stations.map((s) => [s._id, s.name]));
   const [editing, setEditing] = useState<Category | null>(null);
@@ -53,13 +55,19 @@ export default function Categories() {
     setError(null);
     try {
       if (editing) {
-        await api.put(`/categories/${editing._id}`, { name, description, defaultStationId: stationId || null });
+        await api.put(`/categories/${editing._id}`, {
+          name,
+          description,
+          defaultStationId: stationId || null,
+          askServeTiming,
+        });
       } else {
-        await api.post("/categories", { name, description, defaultStationId: stationId || null });
+        await api.post("/categories", { name, description, defaultStationId: stationId || null, askServeTiming });
       }
       setName("");
       setDescription("");
       setStationId("");
+      setAskServeTiming(false);
       setEditing(null);
       load();
     } catch (err) {
@@ -72,6 +80,7 @@ export default function Categories() {
     setName(category.name);
     setDescription(category.description || "");
     setStationId(category.defaultStationId ?? "");
+    setAskServeTiming(!!category.askServeTiming);
   }
 
   // Allowed only when no dish under it is on; its subcategories and switched-off dishes go with it.
@@ -144,6 +153,15 @@ export default function Categories() {
             onChange={setStationId}
             emptyLabel="No station"
           />
+          <div className="sm:col-span-2 lg:col-span-4">
+            <Switch
+              id="category-serve-timing"
+              checked={askServeTiming}
+              onChange={setAskServeTiming}
+              label="Ask when to serve (before or after the meal)"
+              description="For beverages, desserts and the like: ordering a dish of this category asks “When should we serve this?”, and the kitchen ticket shows the answer."
+            />
+          </div>
           <div className="flex gap-2 sm:col-span-2 lg:col-span-1">
             <Button type="submit" icon={editing ? Check : Plus} className="flex-1 lg:flex-none">
               {editing ? "Save" : "Add"}
@@ -157,6 +175,7 @@ export default function Categories() {
                   setName("");
                   setDescription("");
                   setStationId("");
+                  setAskServeTiming(false);
                 }}
               >
                 Cancel
@@ -188,7 +207,14 @@ export default function Categories() {
               <tbody>
                 {categories.map((category) => (
                   <tr key={category._id}>
-                    <td className="font-medium text-slate-900">{category.name}</td>
+                    <td className="font-medium text-slate-900">
+                      {category.name}
+                      {category.askServeTiming && (
+                        <span className="ml-2">
+                          <Badge tone="amber">Asks when to serve</Badge>
+                        </span>
+                      )}
+                    </td>
                     <td className="text-slate-600">{category.description || "—"}</td>
                     {stations.length > 0 && (
                       <td className="text-slate-600">

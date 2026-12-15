@@ -1,11 +1,11 @@
 import { useState } from "react";
 
 import { newId } from "../../lib/id";
-import type { PosMenu, PosMenuItem, SelectedModifier } from "../../lib/types";
+import type { PosMenu, PosMenuItem, SelectedModifier, ServeWhen } from "../../lib/types";
 import { usePrintKot } from "../kitchen/queries";
 import { ordersApi } from "../orders/api";
 import { confirmDialog } from "../../shared/ui/confirm";
-import { askGuestName } from "../../shared/ui/GuestNameHost";
+import { askGuestDetails } from "../../shared/ui/GuestDetailsHost";
 import { useAddOrderItems, useGenerateBill, useOrder, useReopenBill } from "../orders/queries";
 import { toOrderLines, type CreatePosOrderInput, type DraftLine } from "./api";
 import { useCreatePosOrder } from "./queries";
@@ -77,7 +77,8 @@ export function filterMenu(menu: PosMenu, search: string, category: string): Pos
 }
 
 export function hasOptions(item: PosMenuItem) {
-  return item.modifierGroups.some((g) => g.options.length > 0);
+  // A dish whose category asks "before or after the meal" opens its dialog too, so staff are asked.
+  return item.modifierGroups.some((g) => g.options.length > 0) || !!item.askServeTiming;
 }
 
 export function usePosCart() {
@@ -103,7 +104,8 @@ export function usePosCart() {
     modifiers: SelectedModifier[] = [],
     note = "",
     isJain = false,
-    isPacked = false
+    isPacked = false,
+    serveWhen: ServeWhen | null = null
   ) {
     setDraft((lines) => {
       const same = lines.find(
@@ -112,10 +114,11 @@ export function usePosCart() {
           l.note === note &&
           !!l.isJain === isJain &&
           !!l.isPacked === isPacked &&
+          (l.serveWhen ?? null) === serveWhen &&
           sameModifiers(l.modifiers, modifiers)
       );
       if (same) return lines.map((l) => (l === same ? { ...l, quantity: l.quantity + quantity } : l));
-      return [...lines, { key: newId(), item, quantity, modifiers, note, isJain, isPacked }];
+      return [...lines, { key: newId(), item, quantity, modifiers, note, isJain, isPacked, serveWhen }];
     });
   }
 
@@ -138,7 +141,8 @@ export function usePosCart() {
     modifiers: SelectedModifier[],
     note: string,
     isJain = false,
-    isPacked = false
+    isPacked = false,
+    serveWhen: ServeWhen | null = null
   ) {
     setDraft((lines) =>
       lines.map((l) =>
@@ -151,6 +155,7 @@ export function usePosCart() {
               note,
               isJain,
               isPacked,
+              serveWhen,
             }
           : l
       )
@@ -207,10 +212,13 @@ export function usePosCart() {
     if (draft.length > 0) {
       const items = toOrderLines(draft);
       if (!id) {
-        // A new order for a table asks who the guest is; staff can skip it (the order is then just "Guest").
+        // A new order for a table asks for the details the admin turned on (Tables page: name, members, phone, date of
+        // birth); staff can skip it (the order is then just "Guest"). What the screen already has is not asked again.
         if (target.tableId && !target.customerName?.trim()) {
-          const name = await askGuestName();
-          if (name) target = { ...target, customerName: name };
+          const details = await askGuestDetails({
+            known: { members: target.members !== undefined, phone: !!target.customerPhone },
+          });
+          target = { ...target, ...details };
         }
         const created = await createOrder.mutateAsync({
           ...target,

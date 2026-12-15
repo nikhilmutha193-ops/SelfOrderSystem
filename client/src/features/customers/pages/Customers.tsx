@@ -612,8 +612,8 @@ export default function Customers() {
         title="Customers"
         description={
           <>
-            Guests are added by phone number from the table form, the POS and the captain app, and updated when they
-            pay.
+            A guest is added when they give a name and a real phone number (the table form, the POS or the captain
+            app), and updated when they pay. A guest who skips their details is not added.
           </>
         }
         actions={

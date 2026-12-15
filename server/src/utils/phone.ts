@@ -7,6 +7,17 @@ export function normalizePhone(raw: string | null | undefined): string | null {
   return null;
 }
 
+/**
+ * A phone number that can belong to a customer: it normalizes, and it is not the same digit over and over
+ * ("9999999999", "00000000") that people type to get past a form.
+ */
+export function customerPhone(raw: string | null | undefined): string | null {
+  const phone = normalizePhone(raw);
+  if (!phone) return null;
+  const local = phone.length === 12 && phone.startsWith("91") ? phone.slice(2) : phone;
+  return /^(\d)\1+$/.test(local) ? null : phone;
+}
+
 /** Hides the middle of a mobile number for bills, for example 98XXXXXX10 (the first two and last two digits stay). */
 export function maskPhone(raw: string | null | undefined): string {
   const digits = (raw ?? "").replace(/\D/g, "");

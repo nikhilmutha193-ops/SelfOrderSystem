@@ -5,6 +5,7 @@ interface KotLine {
   modifiers?: { label: string }[];
   note?: string;
   isJain?: boolean;
+  serveWhen?: "before" | "with" | "after" | null;
   isPacked?: boolean;
   complimentary?: boolean;
   total?: number;
@@ -23,6 +24,7 @@ export function mergeKotLines<T extends KotLine>(items: T[], { keepComplimentary
       (item.modifiers ?? []).map((m) => m.label).join("+"),
       (item.note ?? "").trim().toLowerCase(),
       item.isJain ? "jain" : "",
+      item.serveWhen ?? "",
       item.isPacked ? "pack" : "",
       keepComplimentary && item.complimentary ? "free" : "",
     ].join("|");
@@ -36,4 +38,15 @@ export function mergeKotLines<T extends KotLine>(items: T[], { keepComplimentary
     }
   }
   return [...merged.values()];
+}
+
+/** What the kitchen reads for a dish that is served before or after the meal ("" for the rest). */
+export function serveWhenTag(serveWhen: "before" | "with" | "after" | null | undefined): string {
+  return serveWhen === "before"
+    ? " (BEFORE MEAL)"
+    : serveWhen === "with"
+      ? " (WITH MEAL)"
+      : serveWhen === "after"
+        ? " (AFTER MEAL)"
+        : "";
 }

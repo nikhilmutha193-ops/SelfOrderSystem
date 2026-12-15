@@ -132,11 +132,12 @@ export const listCategories = asyncHandler(async (req: Request, res: Response) =
 });
 
 export const createCategory = asyncHandler(async (req: Request, res: Response) => {
-  const { name, description, translations, defaultStationId } = req.body as {
+  const { name, description, translations, defaultStationId, askServeTiming } = req.body as {
     name?: string;
     description?: string;
     translations?: unknown;
     defaultStationId?: unknown;
+    askServeTiming?: boolean;
   };
   if (!name) throw new HttpError(400, "name is required");
   const station = await resolveStationId(defaultStationId, req.restaurantId!);
@@ -146,6 +147,7 @@ export const createCategory = asyncHandler(async (req: Request, res: Response) =
     description,
     translations: sanitizeTranslations(translations),
     isActive: true,
+    askServeTiming: askServeTiming === true,
     ...(station !== undefined && { defaultStationId: station }),
   });
   res.status(201).json(category);
@@ -153,11 +155,12 @@ export const createCategory = asyncHandler(async (req: Request, res: Response) =
 
 export const updateCategory = asyncHandler(async (req: Request, res: Response) => {
   validId(req.params.id);
-  const { name, description, translations, defaultStationId } = req.body as {
+  const { name, description, translations, defaultStationId, askServeTiming } = req.body as {
     name?: string;
     description?: string;
     translations?: unknown;
     defaultStationId?: unknown;
+    askServeTiming?: boolean;
   };
   const station = await resolveStationId(defaultStationId, req.restaurantId!);
   const category = await Category.findOneAndUpdate(
@@ -166,6 +169,7 @@ export const updateCategory = asyncHandler(async (req: Request, res: Response) =
       $set: {
         ...(station !== undefined && { defaultStationId: station }),
         ...(name !== undefined && { name }),
+        ...(askServeTiming !== undefined && { askServeTiming: askServeTiming === true }),
         ...(description !== undefined && { description }),
         ...(translations !== undefined && { translations: sanitizeTranslations(translations) }),
       },
@@ -610,6 +614,7 @@ export const getPublicMenu = asyncHandler(async (req: Request, res: Response) =>
             bestsellerEmoji: f.bestsellerEmoji,
             isTodaySpecial: f.isTodaySpecial,
             jainAvailable: f.jainAvailable !== false,
+            askServeTiming: category.askServeTiming === true,
             spiceAdjustable: f.spiceAdjustable !== false,
             foodType: f.foodType,
             rating: f.rating,

@@ -27,7 +27,7 @@ export class PosRepository {
 
   activeCategories() {
     return Category.find(this.scoped<ICategory>({ isActive: true }))
-      .select("name defaultStationId")
+      .select("name defaultStationId askServeTiming")
       .sort({ name: 1 })
       .lean();
   }
@@ -173,9 +173,71 @@ export class PosRepository {
   itemLines(orderIds: Types.ObjectId[]) {
     return OrderItem.find({ restaurantId: this.restaurantId, orderId: { $in: orderIds } })
       .select(
-        "orderId foodName quantity isJain isPacked modifiers note status kotRound tokenNumber complimentary freeQty components"
+        "orderId foodName quantity isJain serveWhen isPacked modifiers note status kotRound tokenNumber complimentary freeQty components"
       )
       .sort({ createdAt: 1 })
+      .lean();
+  }
+
+  /** Dishes the kitchen marked ready (not served yet) since `since`, newest first. */
+  readyItems(since: Date) {
+    return OrderItem.find({ restaurantId: this.restaurantId, status: "ready", readyAt: { $gte: since } })
+      .select("orderId foodName quantity readyAt")
+      .sort({ readyAt: -1 })
+      .limit(200)
+      .lean();
+  }
+
+  /** Dishes the kitchen already had that were cancelled since `since` (a refund is not a cancellation). */
+  cancelledItems(since: Date) {
+    return OrderItem.find({
+      restaurantId: this.restaurantId,
+      status: "cancelled",
+      kotRound: { $ne: null },
+      cancelledAt: { $gte: since },
+      cancelReason: { $ne: "refunded" },
+    })
+      .select("orderId foodName quantity cancelReason cancelledAt")
+      .sort({ cancelledAt: -1 })
+      .limit(200)
+      .lean();
+  }
+
+  /** Orders and bills cancelled or voided since `since`. */
+  cancelledOrders(since: Date) {
+    return Order.find(
+      this.scoped<IOrder>({
+        status: "cancelled",
+        cancelledAt: { $gte: since },
+        orderType: { $in: ["dine-in", "takeaway"] },
+      })
+    )
+      .select("orderType tableId customerName source pickupNumber cancelReason cancelledAt voidedAt invoiceNumber")
+      .sort({ cancelledAt: -1 })
+      .limit(50)
+      .lean();
+  }
+
+  /** Just enough of some orders to name them in a notification. */
+  ordersForAlerts(ids: Types.ObjectId[]) {
+    return Order.find(this.scoped<IOrder>({ _id: { $in: ids }, archivedAt: null }))
+      .select("orderType tableId customerName source pickupNumber status")
+      .lean();
+  }
+
+  /** Which of these orders had a dish sent to the kitchen. */
+  async orderIdsSentToKitchen(orderIds: Types.ObjectId[]): Promise<Set<string>> {
+    const ids = (await OrderItem.distinct("orderId", {
+      restaurantId: this.restaurantId,
+      orderId: { $in: orderIds },
+      kotRound: { $ne: null },
+    })) as Types.ObjectId[];
+    return new Set(ids.map((id) => id.toString()));
+  }
+
+  tableCodes(ids: Types.ObjectId[]) {
+    return TableModel.find(this.scoped<ITable>({ _id: { $in: ids } }))
+      .select("code")
       .lean();
   }
 

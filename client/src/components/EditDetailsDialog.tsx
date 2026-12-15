@@ -120,7 +120,6 @@ export function EditDetailsDialog({
   return (
     <div
       className="fixed inset-0 z-30 flex items-end justify-center bg-black/40 p-4 sm:items-center"
-      onClick={close}
       role="dialog"
       aria-modal="true"
       aria-label="Your details"

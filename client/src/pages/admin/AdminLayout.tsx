@@ -474,7 +474,7 @@ function Shell() {
         <div className="flex h-16 shrink-0 items-center px-4">
           <Brand compact={collapsed ? "always" : "responsive"} />
         </div>
-        <div className="ui-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-3">
+        <div className="ui-scrollbar relative min-h-0 flex-1 overflow-y-auto px-3 py-3">
           <NavList
             groups={groups}
             pinned={pinned}
@@ -517,7 +517,7 @@ function Shell() {
               <Brand compact="never" />
               <IconButton icon={X} label="Close menu" onClick={() => setDrawerOpen(false)} />
             </div>
-            <div className="ui-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-3">
+            <div className="ui-scrollbar relative min-h-0 flex-1 overflow-y-auto px-3 py-3">
               <NavList
                 groups={groups}
                 pinned={pinned}

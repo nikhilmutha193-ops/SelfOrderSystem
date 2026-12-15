@@ -18,6 +18,8 @@ export interface IOrderItem {
   quantity: number;
   total: number;
   isJain: boolean;
+  /** Beverages, desserts...: serve this before or after the meal (asked for categories that have it switched on). */
+  serveWhen?: "before" | "with" | "after" | null;
   /** Staff marked this line to be packed (parcel), even on a dine-in order: it carries the dish's packaging charge. */
   isPacked?: boolean;
   modifiers: { groupName: string; label: string; priceDelta: number }[];
@@ -55,6 +57,7 @@ const orderItemSchema = new Schema<IOrderItem>(
     quantity: { type: Number, required: true, min: 1 },
     total: { type: Number, required: true, min: 0 },
     isJain: { type: Boolean, default: false },
+    serveWhen: { type: String, enum: ["before", "with", "after"], default: null },
     isPacked: { type: Boolean, default: false },
     refundedQty: { type: Number, default: 0, min: 0 },
     modifiers: {

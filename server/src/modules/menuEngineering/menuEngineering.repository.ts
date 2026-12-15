@@ -5,6 +5,7 @@ import FoodItem, { IFoodItem } from "../../models/FoodItem";
 import Order, { IOrder } from "../../models/Order";
 import OrderItem, { IOrderItem } from "../../models/OrderItem";
 import Recipe, { IRecipe } from "../../models/Recipe";
+import Restaurant from "../../models/Restaurant";
 import StockItem, { IStockItem } from "../../models/StockItem";
 
 export class MenuEngineeringRepository {
@@ -14,8 +15,12 @@ export class MenuEngineeringRepository {
     return { ...filter, restaurantId: this.restaurantId } as FilterQuery<T>;
   }
 
-  paidOrderIdsSince(since: Date) {
-    return Order.find(this.scoped<IOrder>({ status: "closed", checkoutTime: { $gte: since } }))
+  restaurantDay() {
+    return Restaurant.findById(this.restaurantId).select("dayEndTime timezone").lean();
+  }
+
+  paidOrderIdsIn(checkoutTime: { $gte: Date; $lt?: Date }) {
+    return Order.find(this.scoped<IOrder>({ status: "closed", checkoutTime }))
       .select("_id")
       .lean();
   }

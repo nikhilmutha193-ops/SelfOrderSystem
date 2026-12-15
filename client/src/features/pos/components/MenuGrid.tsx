@@ -103,7 +103,8 @@ export function MenuGrid({
   }
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex gap-2 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2">
+      {/* relative: the hidden (sr-only) labels inside are absolutely placed and would otherwise escape the scrolling strip and widen the whole page on a phone */}
+      <div className="relative flex gap-2 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2">
         {[{ _id: "all", name: "All" }, ...categories].map((c) => (
           <button
             key={c._id}

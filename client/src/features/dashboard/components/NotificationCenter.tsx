@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 
 import type { DashboardSummary } from "../../../lib/types";
 import { POLL } from "../../../shared/api/queryClient";
+import { NOTIFICATION_TONES, playTone } from "../../../shared/sound";
 import { useMarkAllChatsRead } from "../../chat/queries";
 import { useDashboardSummary } from "../queries";
 
@@ -12,11 +13,8 @@ interface Toast {
   text: string;
 }
 
-type Note = { freq: number; at: number; dur: number; type?: OscillatorType };
 
 let toastId = 0;
-
-let audioCtx: AudioContext | null = null;
 
 function showDesktopNotification(text: string) {
   try {
@@ -27,53 +25,6 @@ function showDesktopNotification(text: string) {
     // Notifications unavailable/blocked - the toast + sound still fire.
   }
 }
-
-// Each admin picks the tone their own device plays; these are the choices.
-export const NOTIFICATION_TONES: { id: string; label: string; notes: Note[] }[] = [
-  {
-    id: "bell",
-    label: "Bell",
-    notes: [
-      { freq: 988, at: 0, dur: 0.9 },
-      { freq: 1480, at: 0, dur: 0.9 },
-    ],
-  },
-  {
-    id: "chime",
-    label: "Chime (3 notes)",
-    notes: [
-      { freq: 784, at: 0, dur: 0.4 },
-      { freq: 988, at: 0.16, dur: 0.4 },
-      { freq: 1319, at: 0.32, dur: 0.7 },
-    ],
-  },
-  { id: "ding", label: "Ding", notes: [{ freq: 1047, at: 0, dur: 0.6 }] },
-  {
-    id: "doorbell",
-    label: "Doorbell (ding-dong)",
-    notes: [
-      { freq: 660, at: 0, dur: 0.5 },
-      { freq: 523, at: 0.35, dur: 0.7 },
-    ],
-  },
-  {
-    id: "marimba",
-    label: "Marimba (soft)",
-    notes: [
-      { freq: 523, at: 0, dur: 0.35, type: "triangle" },
-      { freq: 659, at: 0.12, dur: 0.35, type: "triangle" },
-      { freq: 784, at: 0.24, dur: 0.5, type: "triangle" },
-    ],
-  },
-  {
-    id: "beep",
-    label: "Beep",
-    notes: [
-      { freq: 880, at: 0, dur: 0.12, type: "square" },
-      { freq: 880, at: 0.2, dur: 0.12, type: "square" },
-    ],
-  },
-];
 
 const TONE_KEY = "admin_notif_tone";
 
@@ -131,35 +82,6 @@ function readVolume(): number {
     return Number.isFinite(v) && v >= 0 && v <= 1 ? v : DEFAULT_VOLUME;
   } catch {
     return DEFAULT_VOLUME;
-  }
-}
-
-export function playTone(toneId: string, volume: number) {
-  if (volume <= 0) return; // muted
-  const tone = NOTIFICATION_TONES.find((t) => t.id === toneId) ?? NOTIFICATION_TONES[0];
-  try {
-    if (!audioCtx) audioCtx = new AudioContext();
-    if (audioCtx.state === "suspended") audioCtx.resume();
-    const now = audioCtx.currentTime;
-
-    tone.notes.forEach((note) => {
-      const start = now + note.at;
-      const end = start + note.dur;
-      const gain = audioCtx!.createGain();
-      gain.gain.setValueAtTime(0, start);
-      gain.gain.linearRampToValueAtTime(volume, start + 0.01);
-      gain.gain.exponentialRampToValueAtTime(0.0001, end);
-      gain.connect(audioCtx!.destination);
-
-      const osc = audioCtx!.createOscillator();
-      osc.type = note.type ?? "sine";
-      osc.frequency.value = note.freq;
-      osc.connect(gain);
-      osc.start(start);
-      osc.stop(end);
-    });
-  } catch {
-    // Web Audio unavailable/blocked - the toast still shows visually either way.
   }
 }
 

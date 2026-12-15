@@ -1,7 +1,7 @@
 import { Printer } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import type { OrderDetailResponse, OrderItem } from "../../../lib/types";
+import { SERVE_WHEN_LABEL, type OrderDetailResponse, type OrderItem } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { useSetExtraCharge, useSetPackagingWaived, useSetServiceCharge } from "../../orders/queries";
 import { refundState } from "../../orders/status";
@@ -45,6 +45,7 @@ function groupSavedItems(items: OrderItem[]): { item: OrderItem; parts: OrderIte
       i.unitPrice,
       i.isJain ? "jain" : "",
       i.isPacked ? "pack" : "",
+      i.serveWhen ?? "",
       i.kotRound ?? "unsent",
       i.tokenNumber ?? "",
       (i.note ?? "").trim(),
@@ -430,6 +431,7 @@ export function OrderPanel({
                 <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
                   {kitchenBadges(parts, payFirst, cafe)}
                   {item.isPacked && <Badge tone="blue">Pack</Badge>}
+                  {item.serveWhen && <Badge tone="amber">{SERVE_WHEN_LABEL[item.serveWhen]}</Badge>}
                   {freeQtyOf(item) > 0 && item.status !== "cancelled" && (
                     <Badge tone="green">
                       {freeQtyOf(item) >= item.quantity ? "Complimentary" : `${freeQtyOf(item)} complimentary`}
@@ -522,11 +524,13 @@ export function OrderPanel({
                   line.note ||
                   line.isJain ||
                   line.isPacked ||
+                  line.serveWhen ||
                   !!line.freeQty) && (
                   <span className="block truncate text-xs text-slate-500">
                     {[
                       line.isJain ? "Jain" : "",
                       line.isPacked ? "Pack" : "",
+                      line.serveWhen ? SERVE_WHEN_LABEL[line.serveWhen] : "",
                       line.freeQty
                         ? `${line.freeQty >= line.quantity ? "Complimentary" : `${line.freeQty} complimentary`}: ${line.complimentaryReason ?? ""}`
                         : "",

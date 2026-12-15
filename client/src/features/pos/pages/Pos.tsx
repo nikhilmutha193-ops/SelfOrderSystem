@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import DishDialog from "../../../components/DishDialog";
-import type { InvoiceTotals, OrderItem, PosMenu, PosMenuItem, PosOrderSummary, PosTable } from "../../../lib/types";
+import type { InvoiceTotals, OrderItem, PosMenu, PosMenuItem, PosOrderSummary, PosTable, StaffAlert } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { confirmDialog } from "../../../shared/ui/confirm";
 import { ITEM_CANCEL_REASON_LABELS, type ItemCancelReason } from "../../../lib/types";
@@ -17,6 +17,7 @@ import { ShortcutsDialog } from "../components/ShortcutsDialog";
 import ReasonDialog from "../../../shared/ui/ReasonDialog";
 import { CancelQuantity } from "../../orders/components/CancelQuantity";
 import { ThemeToggleButton } from "../../../shared/ui/ThemeToggle";
+import { AlertBell } from "../../alerts/components/AlertBell";
 import { CustomerPanel } from "../../customers/components/CustomerPanel";
 import { kitchenApi, openPdfInTab } from "../../kitchen/api";
 import { ordersApi } from "../../orders/api";
@@ -255,6 +256,19 @@ export default function Pos() {
 
   function cashierTakeaway(o: PosOrderSummary) {
     cashierOrder(o._id);
+  }
+
+  /** A notification was tapped: show that table's order (or the takeaway) so it can be served or checked. */
+  function openAlert(a: StaffAlert) {
+    if (!a.open) return;
+    const t = a.tableId ? tables.find((x) => x._id === a.tableId) : undefined;
+    if (t && !tablesOff) {
+      if (mode === "cashier") cashierTable(t);
+      else chooseTable(t);
+      return;
+    }
+    setMode("cashier");
+    cashierOrder(a.orderId);
   }
 
   function addDishesToSelected() {
@@ -754,6 +768,7 @@ export default function Pos() {
         >
           <CloudOff size={18} aria-hidden="true" />
         </button>
+        <AlertBell onOpen={openAlert} />
         {cashAccess && (
           <button
             type="button"
@@ -1017,6 +1032,7 @@ export default function Pos() {
                 note: editLine.note,
                 modifiers: editLine.modifiers,
                 isJain: !!editLine.isJain,
+                serveWhen: editLine.serveWhen ?? null,
                 isPacked: editLine.isPacked,
               }
             : undefined
@@ -1035,7 +1051,8 @@ export default function Pos() {
               payload.modifiers,
               payload.note.trim(),
               payload.isJain,
-              payload.isPacked
+              payload.isPacked,
+              payload.serveWhen ?? null
             );
             setEditLine(null);
           } else if (item) cart.addLine(
@@ -1045,6 +1062,7 @@ export default function Pos() {
               payload.note.trim(),
               payload.isJain,
               payload.isPacked,
+              payload.serveWhen ?? null
             );
           setDishFor(null);
         }}

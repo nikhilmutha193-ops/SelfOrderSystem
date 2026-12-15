@@ -22,7 +22,7 @@ const members = z
 const customer = { customerName, customerPhone, members };
 
 // "MM-DD" - day and month only, no year, matching Customer.birthday (loyalty birthday offers).
-const customerBirthday = blankToUndefined(
+export const customerBirthday = blankToUndefined(
   z
     .string()
     .trim()
@@ -82,6 +82,7 @@ const orderLineSchema = z.object({
     .int({ error: "quantity must be a whole number" })
     .min(1, { error: "quantity must be at least 1" }),
   isJain: z.boolean().nullish(),
+  serveWhen: z.enum(["before", "with", "after"]).nullish(),
   isPacked: z.boolean().nullish(),
   /** Staff only: the dish is on the house. It is priced at zero and its value is kept for the reports. */
   complimentary: z.boolean().nullish(),

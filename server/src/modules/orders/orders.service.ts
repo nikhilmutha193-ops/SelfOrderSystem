@@ -248,6 +248,7 @@ export async function addOrderItems(ctx: RequestContext, orderId: string, input:
   const categories = await repo.findCategoryStations(foods.map((food) => food.categoryId));
   const categoryStation = new Map(categories.map((c) => [c._id.toString(), c.defaultStationId ?? null]));
   const categoryName = new Map(categories.map((c) => [c._id.toString(), c.name]));
+  const asksServeTiming = new Set(categories.filter((c) => c.askServeTiming).map((c) => c._id.toString()));
   const table = order.orderType === "dine-in" && order.tableId ? await repo.findTable(order.tableId.toString()) : null;
   const priceContext = { orderType: order.orderType, areaId: table?.areaId?.toString() ?? null };
   const componentIds = foods.flatMap((food) => (food.comboItems ?? []).map((c) => c.foodItemId));
@@ -312,6 +313,8 @@ export async function addOrderItems(ctx: RequestContext, orderId: string, input:
       freeQty,
       complimentaryReason: line.complimentary ? line.complimentaryReason : undefined,
       isJain: !!line.isJain,
+      // Only dishes of a category that asks carry the choice (after the meal unless said otherwise); others ignore it.
+      serveWhen: asksServeTiming.has(food.categoryId.toString()) ? (line.serveWhen ?? "after") : null,
       isPacked: packed,
       modifiers: chosen,
       note: line.note,

@@ -1,4 +1,4 @@
-import { Select } from "./ui";
+import { PickerSelect, type PickerOption } from "./PickerSelect";
 
 export const MONTHS = [
   { value: "01", label: "January" },
@@ -15,8 +15,15 @@ export const MONTHS = [
   { value: "12", label: "December" },
 ];
 
-/** Day/Month selects for a "MM-DD" birthday (no year - see Customer.birthday). Shared by every
- *  place that asks for a guest's birthday so the markup and options stay in sync. */
+const MONTH_OPTIONS: PickerOption[] = MONTHS.map((m) => ({ ...m, short: m.label.slice(0, 3) }));
+const DAY_OPTIONS: PickerOption[] = Array.from({ length: 31 }, (_, i) => ({
+  value: String(i + 1).padStart(2, "0"),
+  label: String(i + 1),
+}));
+
+/** Day and month pickers for a "MM-DD" birthday (no year - see Customer.birthday). Shared by every place that asks
+ *  for a guest's birthday so the markup and options stay in sync. They open as small grids (`PickerSelect`) because
+ *  the browser's own list of 31 days or 12 months runs the height of the screen. */
 export function BirthdayFields({
   day,
   month,
@@ -30,22 +37,15 @@ export function BirthdayFields({
 }) {
   return (
     <div className="flex gap-2">
-      <Select aria-label="Day" value={day} onChange={(e) => onDayChange(e.target.value)}>
-        <option value="">Day</option>
-        {Array.from({ length: 31 }, (_, i) => String(i + 1).padStart(2, "0")).map((d) => (
-          <option key={d} value={d}>
-            {Number(d)}
-          </option>
-        ))}
-      </Select>
-      <Select aria-label="Month" value={month} onChange={(e) => onMonthChange(e.target.value)}>
-        <option value="">Month</option>
-        {MONTHS.map((m) => (
-          <option key={m.value} value={m.value}>
-            {m.label}
-          </option>
-        ))}
-      </Select>
+      <PickerSelect label="Day" placeholder="Day" value={day} onChange={onDayChange} options={DAY_OPTIONS} columns={7} />
+      <PickerSelect
+        label="Month"
+        placeholder="Month"
+        value={month}
+        onChange={onMonthChange}
+        options={MONTH_OPTIONS}
+        columns={3}
+      />
     </div>
   );
 }

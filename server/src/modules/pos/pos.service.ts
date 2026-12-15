@@ -1,3 +1,5 @@
+import { Types } from "mongoose";
+
 import { freeQtyOf } from "../../utils/complimentaryLimits";
 import { complimentaryLimits } from "../../utils/complimentaryLimits";
 import { RequestContext } from "../../core/context";
@@ -8,6 +10,7 @@ import { HttpError } from "../../utils/httpError";
 import { cancelUnsentOrdersForTables } from "../../utils/tableRelease";
 import { syncTableState } from "../../utils/tableState";
 import { getBusinessDayStart } from "../../utils/businessDay";
+import { listActiveChats } from "../chat/chat.service";
 import { sendOrderToKitchen } from "../kitchen/kitchen.service";
 import { generateBill, settleOrder } from "../orders/orders.billing";
 import { addOrderItems, getOwnedOrder, startCounterOrder, startTakeawayOrder } from "../orders/orders.service";
@@ -32,6 +35,7 @@ export async function getMenu(ctx: RequestContext) {
     repo.billingInfo(),
   ]);
   const categoryStation = new Map(categories.map((c) => [c._id.toString(), c.defaultStationId ?? null]));
+  const asksServeTiming = new Set(categories.filter((c) => c.askServeTiming).map((c) => c._id.toString()));
   const liveSubcategories = new Set(
     subcategories.filter((s) => categoryStation.has(s.categoryId.toString())).map((s) => s._id.toString())
   );
@@ -63,6 +67,7 @@ export async function getMenu(ctx: RequestContext) {
         shortCode: f.shortCode ?? null,
         isBestseller: f.isBestseller,
         jainAvailable: f.jainAvailable !== false,
+        askServeTiming: asksServeTiming.has(f.categoryId.toString()),
         spiceAdjustable: f.spiceAdjustable !== false,
         modifierGroups: f.modifierGroups ?? [],
         stationId: f.stationId ?? categoryStation.get(f.categoryId.toString()) ?? null,
@@ -165,6 +170,7 @@ export async function syncOfflineOrder(ctx: RequestContext, input: OfflineOrderI
   const customer = {
     customerName: input.customerName || (input.orderType === "takeaway" ? "Walk-in" : "Guest"),
     customerPhone: input.customerPhone,
+    customerBirthday: input.customerBirthday,
     members: input.members,
   };
   const order =
@@ -225,6 +231,7 @@ export async function createOrder(ctx: RequestContext, input: CreatePosOrderInpu
   const customer = {
     customerName: input.customerName || (input.orderType === "takeaway" ? "Walk-in" : "Guest"),
     customerPhone: input.customerPhone,
+    customerBirthday: input.customerBirthday,
     members: input.members,
   };
   const order =
@@ -291,6 +298,7 @@ export async function getToday(ctx: RequestContext) {
         sent: d.kotRound != null,
         token: d.tokenNumber ?? null,
         jain: !!d.isJain,
+        serve: d.serveWhen ?? null,
         pack: !!d.isPacked,
         free: !!d.complimentary,
         freeQty: freeQtyOf(d),
@@ -359,4 +367,171 @@ export async function markInvoicePrinted(ctx: RequestContext, orderId: string) {
   if (!order.invoiceNumber) throw new HttpError(409, "This order has no invoice yet");
   await new PosRepository(ctx.restaurantId).markInvoicePrinted(order._id);
   return { message: "Noted" };
+}
+
+
+export interface StaffAlert {
+  /** Changes when something new happens for the same order, so a device can tell what it has already shown. */
+  key: string;
+  kind: "ready" | "cancelled" | "request";
+  at: Date;
+  orderId: string;
+  tableId: string | null;
+  tableCode: string | null;
+  /** "Table 5", "Takeaway · Ravi", "Pickup #12". */
+  title: string;
+  detail: string;
+  /** Plates for ready and cancelled dishes, unread messages for a request. */
+  count: number;
+  /** The order is still running, so it can be opened. */
+  open: boolean;
+}
+
+/** "2× Masala Dosa, Idli, 1 more" - the first three, with a count for the rest. */
+function dishList(lines: { name: string; quantity: number }[]): string {
+  const shown = lines.slice(0, 3).map((l) => (l.quantity > 1 ? `${l.quantity}× ${l.name}` : l.name));
+  return lines.length > 3 ? `${shown.join(", ")} +${lines.length - 3} more` : shown.join(", ");
+}
+
+/** "wrong_item" -> "Wrong item". Order cancel reasons are typed text and pass through. */
+function reasonText(reason: string | undefined | null): string {
+  const text = (reason ?? "").trim().replace(/_/g, " ");
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * What the counter and the floor should know about right now, for the notification bell in the POS and the captain
+ * app: dishes the kitchen marked ready (until they are served), orders and dishes that were cancelled after the
+ * kitchen had them (the last 8 hours of the business day), and tables asking for something (unread messages). Every
+ * entry is named by its table, so the screen can show it and open it. Read only: what a device has seen is kept on
+ * the device.
+ */
+export async function getAlerts(ctx: RequestContext): Promise<{ alerts: StaffAlert[] }> {
+  const repo = new PosRepository(ctx.restaurantId);
+  const restaurant = await repo.restaurantDay();
+  const dayStart = getBusinessDayStart(new Date(), restaurant?.dayEndTime, restaurant?.timezone);
+  const recent = new Date(Math.max(dayStart.getTime(), Date.now() - 8 * HOUR_MS));
+
+  const [readyItems, cancelledItems, cancelledOrders, chats] = await Promise.all([
+    repo.readyItems(dayStart),
+    repo.cancelledItems(recent),
+    repo.cancelledOrders(recent),
+    listActiveChats(ctx),
+  ]);
+
+  // Name every order mentioned by one lookup.
+  const orderIds = [
+    ...new Set([
+      ...readyItems.map((i) => i.orderId.toString()),
+      ...cancelledItems.map((i) => i.orderId.toString()),
+      ...chats.filter((c) => c.unreadCount > 0).map((c) => c.orderId.toString()),
+    ]),
+  ].map((id) => new Types.ObjectId(id));
+  const [orders, sentIds] = await Promise.all([repo.ordersForAlerts(orderIds), repo.orderIdsSentToKitchen(cancelledOrders.map((o) => o._id))]);
+  const orderOf = new Map(orders.map((o) => [o._id.toString(), o]));
+  const tableIds = [
+    ...new Set([...orders, ...cancelledOrders].map((o) => o.tableId?.toString()).filter((id): id is string => !!id)),
+  ].map((id) => new Types.ObjectId(id));
+  const codeOf = new Map((await repo.tableCodes(tableIds)).map((t) => [t._id.toString(), t.code]));
+
+  type Named = { orderType: string; tableId?: Types.ObjectId | null; customerName?: string; source?: string; pickupNumber?: number | null };
+  const nameOf = (o: Named) => {
+    const code = o.tableId ? codeOf.get(o.tableId.toString()) : undefined;
+    if (code) return `Table ${code}`;
+    if (o.source === "kiosk" && typeof o.pickupNumber === "number") return `Pickup #${o.pickupNumber}`;
+    const who = (o.customerName ?? "").trim();
+    return o.orderType === "takeaway" ? `Takeaway${who ? ` · ${who}` : ""}` : `Order${who ? ` · ${who}` : ""}`;
+  };
+  const base = (o: Named & { _id: Types.ObjectId }) => ({
+    orderId: o._id.toString(),
+    tableId: o.tableId ? o.tableId.toString() : null,
+    tableCode: o.tableId ? (codeOf.get(o.tableId.toString()) ?? null) : null,
+    title: nameOf(o),
+  });
+  const alerts: StaffAlert[] = [];
+
+  // Ready dishes, one entry per order.
+  const readyByOrder = new Map<string, typeof readyItems>();
+  for (const item of readyItems) {
+    const id = item.orderId.toString();
+    readyByOrder.set(id, [...(readyByOrder.get(id) ?? []), item]);
+  }
+  for (const [id, items] of readyByOrder) {
+    const order = orderOf.get(id);
+    if (!order || order.status === "cancelled") continue;
+    const at = items.reduce((latest, i) => (i.readyAt && i.readyAt > latest ? i.readyAt : latest), new Date(0));
+    const names = new Map<string, number>();
+    for (const i of items) names.set(i.foodName, (names.get(i.foodName) ?? 0) + i.quantity);
+    alerts.push({
+      ...base(order),
+      key: `ready:${id}:${at.getTime()}`,
+      kind: "ready",
+      at,
+      detail: dishList([...names].map(([name, quantity]) => ({ name, quantity }))),
+      count: items.reduce((sum, i) => sum + i.quantity, 0),
+      open: true,
+    });
+  }
+
+  // Whole orders and bills cancelled. An order that never reached the kitchen (a guest who left, an auto-released
+  // table) is not news.
+  const cancelledOrderIds = new Set(cancelledOrders.map((o) => o._id.toString()));
+  for (const o of cancelledOrders) {
+    if (!sentIds.has(o._id.toString()) && !o.invoiceNumber) continue;
+    const why = reasonText(o.cancelReason);
+    alerts.push({
+      ...base(o),
+      key: `cancelled:${o._id.toString()}`,
+      kind: "cancelled",
+      at: o.cancelledAt ?? new Date(),
+      detail: `${o.voidedAt ? "Bill voided" : "Whole order"}${why ? ` · ${why}` : ""}`,
+      count: 1,
+      open: false,
+    });
+  }
+
+  // Single dishes cancelled on an order that carries on, one entry per order.
+  const cancelledByOrder = new Map<string, typeof cancelledItems>();
+  for (const item of cancelledItems) {
+    const id = item.orderId.toString();
+    if (cancelledOrderIds.has(id)) continue;
+    cancelledByOrder.set(id, [...(cancelledByOrder.get(id) ?? []), item]);
+  }
+  for (const [id, items] of cancelledByOrder) {
+    const order = orderOf.get(id);
+    if (!order || order.status === "cancelled") continue;
+    const at = items.reduce((latest, i) => (i.cancelledAt && i.cancelledAt > latest ? i.cancelledAt : latest), new Date(0));
+    const why = [...new Set(items.map((i) => reasonText(i.cancelReason)).filter(Boolean))].join(", ");
+    alerts.push({
+      ...base(order),
+      key: `cancelled-items:${id}:${at.getTime()}`,
+      kind: "cancelled",
+      at,
+      detail: `${dishList(items.map((i) => ({ name: i.foodName, quantity: i.quantity })))}${why ? ` · ${why}` : ""}`,
+      count: items.reduce((sum, i) => sum + i.quantity, 0),
+      open: order.status === "open" || order.status === "billed",
+    });
+  }
+
+  // Tables asking for something: unread messages from the guest.
+  for (const chat of chats) {
+    if (chat.unreadCount <= 0) continue;
+    const order = orderOf.get(chat.orderId.toString());
+    if (!order || order.status === "cancelled") continue;
+    const at = new Date(chat.lastAt);
+    alerts.push({
+      ...base(order),
+      key: `request:${chat.orderId.toString()}:${at.getTime()}`,
+      kind: "request",
+      at,
+      detail: chat.lastMessage,
+      count: chat.unreadCount,
+      open: true,
+    });
+  }
+
+  alerts.sort((a, b) => b.at.getTime() - a.at.getTime());
+  return { alerts };
 }

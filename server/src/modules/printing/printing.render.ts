@@ -7,7 +7,7 @@ import { charsPerLine, EscPos } from "../../utils/escpos";
 import { qrBitmap, type Bitmap } from "../../utils/escposImage";
 import { InvoiceTotals } from "../../utils/invoice";
 import { DETAIL_FIELDS, HEADER_FIELDS, invoiceDisplayName, invoiceSubtext, orderFields } from "../../utils/invoiceFields";
-import { mergeKotLines } from "../../utils/kotLines";
+import { mergeKotLines, serveWhenTag } from "../../utils/kotLines";
 import { billPhone } from "../../utils/phone";
 import { paperKeyFor, resolveInvoiceLayout, resolveKotLayout, TextSize } from "../../utils/printLayout";
 
@@ -69,7 +69,7 @@ export interface KotTicket {
   round: number;
   stationName?: string;
   categoryName?: string;
-  items: Pick<IOrderItem, "foodName" | "quantity" | "modifiers" | "note" | "isJain" | "isPacked" | "components">[];
+  items: Pick<IOrderItem, "foodName" | "quantity" | "modifiers" | "note" | "isJain" | "serveWhen" | "isPacked" | "components">[];
   printedAt: Date;
   paperWidth: 58 | 80;
   reprint?: boolean;
@@ -97,7 +97,7 @@ export function renderKot(ticket: KotTicket): Buffer {
   for (const item of mergeKotLines(ticket.items)) {
     const jain = show.tags && item.isJain ? " (JAIN)" : "";
     const pack = show.tags && item.isPacked ? " (PACK)" : "";
-    put(p, `${item.quantity} x ${item.foodName}${jain}${pack}`, fonts.items, true);
+    put(p, `${item.quantity} x ${item.foodName}${jain}${pack}${serveWhenTag(item.serveWhen)}`, fonts.items, true);
     const extras = [...(item.modifiers ?? []).map((m) => m.label), item.note].filter(Boolean);
     if (show.notes && extras.length) put(p, `   > ${extras.join(", ")}`, fonts.notes);
     if (show.comboParts) {

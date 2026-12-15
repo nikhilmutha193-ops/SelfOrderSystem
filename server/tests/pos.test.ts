@@ -87,6 +87,28 @@ describe("creating an order in one call", () => {
     ]);
   });
 
+  it("keeps the guest details staff asked for: name, members, phone and date of birth", async () => {
+    const res = await createPos({
+      orderType: "takeaway",
+      customerName: "Meera",
+      customerPhone: "+91 9845012345",
+      customerBirthday: "07-21",
+      members: 3,
+      sendToKitchen: false,
+      items: [{ foodItemId: world.food.dosa, quantity: 1 }],
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.order).toMatchObject({ customerName: "Meera", customerBirthday: "07-21", members: 3 });
+
+    const bad = await createPos({
+      orderType: "takeaway",
+      customerBirthday: "13-40",
+      sendToKitchen: false,
+      items: [{ foodItemId: world.food.dosa, quantity: 1 }],
+    });
+    expect(bad.status).toBe(400);
+  });
+
   it("can hold the items without sending them to the kitchen", async () => {
     const res = await createPos({
       orderType: "takeaway",

@@ -124,7 +124,6 @@ export function Dialog({
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4" role="presentation">
       <div
         className="absolute inset-0 bg-slate-900/50 backdrop-blur-[2px] animate-fade-in"
-        onClick={dismissible ? onClose : undefined}
         aria-hidden="true"
       />
       {onSubmit ? (
