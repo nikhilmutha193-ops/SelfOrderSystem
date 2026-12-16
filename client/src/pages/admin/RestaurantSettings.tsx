@@ -1225,6 +1225,52 @@ export default function RestaurantSettings() {
 
               <Card>
                 <CardHeader
+                  icon={Clock}
+                  title="Preparation time report"
+                  description='How Analytics works out "Preparation time: actual vs estimated" for each dish: when its clock starts and when it stops.'
+                />
+                <p className="mb-2 text-sm font-medium text-slate-700">Start the clock when</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <ChoiceCard
+                    name="prep-measured-from"
+                    checked={kotSettings.prepMeasuredFrom !== "cooking"}
+                    onChange={() => setKotSettings((prev) => ({ ...prev, prepMeasuredFrom: "kot" }))}
+                    title="The KOT is generated"
+                    description="When the order is sent to the kitchen, so the wait before cooking counts too."
+                  />
+                  <ChoiceCard
+                    name="prep-measured-from"
+                    checked={kotSettings.prepMeasuredFrom === "cooking"}
+                    onChange={() => setKotSettings((prev) => ({ ...prev, prepMeasuredFrom: "cooking" }))}
+                    title="Cooking is started"
+                    description="When the kitchen presses Start. With the Cooking step off, the KOT time is used."
+                  />
+                </div>
+                <p className="mt-4 mb-2 text-sm font-medium text-slate-700">Stop the clock when</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <ChoiceCard
+                    name="prep-measured-to"
+                    checked={kotSettings.prepMeasuredTo !== "served"}
+                    onChange={() => setKotSettings((prev) => ({ ...prev, prepMeasuredTo: "ready" }))}
+                    title="The dish is Ready"
+                    description="When the kitchen marks the dish ready. With no Ready step, the kitchen's Serve is used instead."
+                  />
+                  <ChoiceCard
+                    name="prep-measured-to"
+                    checked={kotSettings.prepMeasuredTo === "served"}
+                    onChange={() => setKotSettings((prev) => ({ ...prev, prepMeasuredTo: "served" }))}
+                    title="The dish is Served"
+                    description="When the dish is marked served, so the time to reach the table counts too."
+                  />
+                </div>
+                <p className="mt-3 text-xs text-slate-500">
+                  Cooking start and served time are recorded from now on, so only dishes handled after this update are
+                  measured with them. Press Save settings to apply.
+                </p>
+              </Card>
+
+              <Card>
+                <CardHeader
                   icon={CookingPot}
                   title="Kitchen Order Ticket"
                   description="What's printed on tickets sent to the kitchen."

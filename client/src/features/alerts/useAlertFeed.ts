@@ -132,6 +132,10 @@ export function useAlertFeed(
     (a) => (accept ? accept(a) : true) && !cleared.has(a.key) && now - new Date(a.at).getTime() < limit,
   );
   const unread = visible.filter((a) => !read.has(a.key)).length;
+  // Alerts this screen would show but that auto-clear has already taken out (the panel tells the person).
+  const expired = (alerts ?? []).filter(
+    (a) => (accept ? accept(a) : true) && !cleared.has(a.key) && now - new Date(a.at).getTime() >= limit,
+  ).length;
 
   const markRead = useCallback((keys: string[]) => {
     setRead((current) => {
@@ -155,5 +159,5 @@ export function useAlertFeed(
 
   const dismissToast = useCallback((id: number) => setToasts((current) => current.filter((t) => t.id !== id)), []);
 
-  return { visible, read, unread, toasts, markRead, clear, dismissToast };
+  return { visible, read, unread, expired, toasts, markRead, clear, dismissToast };
 }

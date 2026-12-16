@@ -73,6 +73,10 @@ export interface KotSettings {
   layouts?: PrintLayouts;
   /** Which kitchen steps are used; a step that is off is skipped. */
   steps?: KotSteps;
+  /** Where "Preparation time, actual vs estimated" stops the clock; it always starts when the KOT is generated. */
+  prepMeasuredTo?: "ready" | "served";
+  /** Where that clock starts: when the KOT is generated (default) or when the kitchen starts cooking. */
+  prepMeasuredFrom?: "kot" | "cooking";
 }
 
 /** Cooking, Ready and Served: switching one off skips it. Ready and Served cannot both be off. */
@@ -1154,6 +1158,8 @@ export interface StaffAlert {
   detail: string;
   /** Plates for ready and cancelled dishes, unread messages for a request. */
   count: number;
+  /** A "ready" entry whose dishes the kitchen already marked served (its last step has no Ready), so no Ready list holds them. */
+  served?: boolean;
   /** The order is still running, so it can be opened. */
   open: boolean;
 }

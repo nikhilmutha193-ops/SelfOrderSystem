@@ -8,6 +8,7 @@ import OrderItem, { IOrderItem } from "../models/OrderItem";
 import Refund from "../models/Refund";
 import Restaurant from "../models/Restaurant";
 import { HttpError } from "../utils/httpError";
+import { kotStepsOf } from "../utils/kotSteps";
 import { businessDateLabel } from "../utils/businessDay";
 import { resolvePeriod, withinPeriod } from "../utils/dateRange";
 import { computeInvoiceTotals } from "../utils/invoice";
@@ -155,18 +156,34 @@ export const getSalesAnalytics = asyncHandler(async (req: Request, res: Response
 });
 
 export const getPrepAnalytics = asyncHandler(async (req: Request, res: Response) => {
+  // The clock starts when the KOT is generated (default) or when the kitchen starts cooking, and stops at Ready
+  // (default) or Served, as chosen under Settings -> Kitchen tickets. Ready falls back to the kitchen's own serve when
+  // a dish never had a Ready step (`servedAt`; paying and offline syncs do not set it, so they never count as cooking
+  // time). With no Cooking step there is no start to find, so the KOT time is used.
+  const restaurant = await Restaurant.findById(req.restaurantId)
+    .select("kotSettings.prepMeasuredTo kotSettings.prepMeasuredFrom kotSettings.steps")
+    .lean();
+  const measuredTo = restaurant?.kotSettings?.prepMeasuredTo === "served" ? "served" : "ready";
+  const cookingStepOff = !kotStepsOf(restaurant?.kotSettings).preparing;
+  const wantsCooking = restaurant?.kotSettings?.prepMeasuredFrom === "cooking";
+  const measuredFrom = wantsCooking && !cookingStepOff ? "cooking" : "kot";
   const items = await OrderItem.find({
     restaurantId: req.restaurantId,
     kotPrintedAt: { $ne: null },
-    readyAt: { $ne: null },
+    ...(measuredFrom === "cooking" ? { preparingAt: { $ne: null } } : {}),
+    ...(measuredTo === "served"
+      ? { servedAt: { $ne: null } }
+      : { $or: [{ readyAt: { $ne: null } }, { servedAt: { $ne: null } }] }),
   })
-    .select("foodItemId foodName kotPrintedAt readyAt")
+    .select("foodItemId foodName kotPrintedAt preparingAt readyAt servedAt")
     .lean();
 
   const agg = new Map<string, { name: string; totalMin: number; count: number }>();
   for (const it of items) {
-    if (!it.kotPrintedAt || !it.readyAt) continue;
-    const mins = (new Date(it.readyAt).getTime() - new Date(it.kotPrintedAt).getTime()) / 60000;
+    const doneAt = measuredTo === "served" ? it.servedAt : (it.readyAt ?? it.servedAt);
+    const startedAt = measuredFrom === "cooking" ? it.preparingAt : it.kotPrintedAt;
+    if (!startedAt || !doneAt) continue;
+    const mins = (new Date(doneAt).getTime() - new Date(startedAt).getTime()) / 60000;
     if (mins < 0 || mins > 600) continue; // ignore corrupt/absurd spans
     // Aggregator lines have no local menu item, so group those by name instead.
     const key = it.foodItemId ? it.foodItemId.toString() : `name:${it.foodName}`;
@@ -193,7 +210,7 @@ export const getPrepAnalytics = asyncHandler(async (req: Request, res: Response)
     };
   }).sort((a, b) => b.samples - a.samples);
 
-  res.json({ rows });
+  res.json({ rows, measuredTo, measuredFrom, ...(wantsCooking && cookingStepOff ? { cookingStepOff: true } : {}) });
 });
 
 export const getAuditLog = asyncHandler(async (req: Request, res: Response) => {

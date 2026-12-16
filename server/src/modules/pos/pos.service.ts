@@ -10,6 +10,7 @@ import { HttpError } from "../../utils/httpError";
 import { cancelUnsentOrdersForTables } from "../../utils/tableRelease";
 import { syncTableState } from "../../utils/tableState";
 import { getBusinessDayStart } from "../../utils/businessDay";
+import { kotStepsOf } from "../../utils/kotSteps";
 import { listActiveChats } from "../chat/chat.service";
 import { sendOrderToKitchen } from "../kitchen/kitchen.service";
 import { generateBill, settleOrder } from "../orders/orders.billing";
@@ -383,6 +384,8 @@ export interface StaffAlert {
   detail: string;
   /** Plates for ready and cancelled dishes, unread messages for a request. */
   count: number;
+  /** A "ready" entry whose dishes the kitchen already marked served (the kitchen's last step has no Ready), so there is no Ready list to open. */
+  served?: boolean;
   /** The order is still running, so it can be opened. */
   open: boolean;
 }
@@ -413,9 +416,16 @@ export async function getAlerts(ctx: RequestContext): Promise<{ alerts: StaffAle
   const restaurant = await repo.restaurantDay();
   const dayStart = getBusinessDayStart(new Date(), restaurant?.dayEndTime, restaurant?.timezone);
   const recent = new Date(Math.max(dayStart.getTime(), Date.now() - 8 * HOUR_MS));
+  // When the kitchen's last step is Served (the Ready step is off, or Served is the step that ends it), a dish is done
+  // the moment it is served, so that is what tells the floor to take it out. It is listed for a while, like a
+  // cancellation, since it is no longer waiting in a Ready list.
+  const steps = kotStepsOf(restaurant?.kotSettings);
+  const servedIsLast = !steps.ready || !steps.served;
+  const servedSince = new Date(Math.max(dayStart.getTime(), Date.now() - 2 * HOUR_MS));
 
-  const [readyItems, cancelledItems, cancelledOrders, chats] = await Promise.all([
+  const [readyItems, servedItems, cancelledItems, cancelledOrders, chats] = await Promise.all([
     repo.readyItems(dayStart),
+    servedIsLast ? repo.servedItems(servedSince) : Promise.resolve([]),
     repo.cancelledItems(recent),
     repo.cancelledOrders(recent),
     listActiveChats(ctx),
@@ -425,6 +435,7 @@ export async function getAlerts(ctx: RequestContext): Promise<{ alerts: StaffAle
   const orderIds = [
     ...new Set([
       ...readyItems.map((i) => i.orderId.toString()),
+      ...servedItems.map((i) => i.orderId.toString()),
       ...cancelledItems.map((i) => i.orderId.toString()),
       ...chats.filter((c) => c.unreadCount > 0).map((c) => c.orderId.toString()),
     ]),
@@ -471,6 +482,30 @@ export async function getAlerts(ctx: RequestContext): Promise<{ alerts: StaffAle
       at,
       detail: dishList([...names].map(([name, quantity]) => ({ name, quantity }))),
       count: items.reduce((sum, i) => sum + i.quantity, 0),
+      open: true,
+    });
+  }
+
+  // Dishes the kitchen served as its last step, one entry per order.
+  const servedByOrder = new Map<string, typeof servedItems>();
+  for (const item of servedItems) {
+    const id = item.orderId.toString();
+    servedByOrder.set(id, [...(servedByOrder.get(id) ?? []), item]);
+  }
+  for (const [id, items] of servedByOrder) {
+    const order = orderOf.get(id);
+    if (!order || order.status === "cancelled") continue;
+    const at = items.reduce((latest, i) => (i.servedAt && i.servedAt > latest ? i.servedAt : latest), new Date(0));
+    const names = new Map<string, number>();
+    for (const i of items) names.set(i.foodName, (names.get(i.foodName) ?? 0) + i.quantity);
+    alerts.push({
+      ...base(order),
+      key: `served:${id}:${at.getTime()}`,
+      kind: "ready",
+      at,
+      detail: dishList([...names].map(([name, quantity]) => ({ name, quantity }))),
+      count: items.reduce((sum, i) => sum + i.quantity, 0),
+      served: true,
       open: true,
     });
   }

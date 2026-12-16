@@ -203,7 +203,7 @@ export async function startPreparingItem(ctx: RequestContext, itemId: string, qu
     repo,
     itemId,
     { status: "pending", kotRound: { $ne: null } },
-    { status: "preparing" },
+    { status: "preparing", preparingAt: new Date() },
     quantity
   );
   if (!item) throw new HttpError(404, "Item not found, already in progress, or not yet sent to the kitchen");
@@ -221,10 +221,9 @@ export async function markItemReady(ctx: RequestContext, itemId: string, quantit
     repo,
     itemId,
     from,
-    {
-      status: steps.served ? "ready" : "served",
-      readyAt: new Date(),
-    },
+    steps.served
+      ? { status: "ready", readyAt: new Date() }
+      : { status: "served", readyAt: new Date(), servedAt: new Date() },
     quantity
   );
   if (!item) throw new HttpError(404, steps.preparing ? "Item is not currently preparing" : "Item is not waiting in the kitchen");
@@ -237,7 +236,7 @@ export async function serveOrderItem(ctx: RequestContext, itemId: string, quanti
     new KitchenRepository(ctx.restaurantId),
     itemId,
     { status: { $in: ["pending", "preparing", "ready"] } },
-    { status: "served" },
+    { status: "served", servedAt: new Date() },
     quantity
   );
   if (!item) throw new HttpError(404, "Order item not found or already served/cancelled");

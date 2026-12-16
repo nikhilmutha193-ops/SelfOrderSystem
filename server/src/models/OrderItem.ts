@@ -28,7 +28,11 @@ export interface IOrderItem {
   kotRound: number | null;
   tokenNumber: number | null;
   kotPrintedAt: Date | null;
+  /** When the kitchen pressed Start (the Cooking step). Dishes that skipped Cooking have none. */
+  preparingAt: Date | null;
   readyAt: Date | null;
+  /** When the kitchen served the dish (or marked it ready with no Served step). Not set by paying or an offline sync. */
+  servedAt: Date | null;
   cancelReason?: string;
   cancelNote?: string;
   complimentary?: boolean;
@@ -74,7 +78,9 @@ const orderItemSchema = new Schema<IOrderItem>(
     kotRound: { type: Number, default: null },
     tokenNumber: { type: Number, default: null },
     kotPrintedAt: { type: Date, default: null },
+    preparingAt: { type: Date, default: null },
     readyAt: { type: Date, default: null },
+    servedAt: { type: Date, default: null },
     cancelReason: { type: String },
     complimentary: { type: Boolean, default: false },
     freeQty: { type: Number, default: 0, min: 0 },

@@ -1,4 +1,4 @@
-import { Ban, Bell, ConciergeBell, MessageCircle, Settings2, Trash2, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
+import { Ban, Bell, ConciergeBell, MessageCircle, Settings2, Trash2, TriangleAlert, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -52,6 +52,10 @@ export function AlertBell({
 }) {
   const query = useStaffAlerts();
   const feed = useAlertFeed(query.data, { accept, suppress });
+  // The list could not be loaded at all (an older server has no such route, or it cannot be reached): say so, so an
+  // error is not mistaken for "nothing to show".
+  const failed = query.isError && !query.data;
+  const failedStatus = (query.error as { response?: { status?: number } } | null)?.response?.status;
   const prefs = useAlertPrefs();
   const [open, setOpen] = useState(false);
   const [tuning, setTuning] = useState(false);
@@ -111,6 +115,12 @@ export function AlertBell({
         className="relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white"
       >
         <Bell size={18} aria-hidden="true" />
+        {failed && (
+          <span
+            className="absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full bg-amber-400 ring-2 ring-slate-900"
+            title="Notifications could not be loaded"
+          />
+        )}
         {feed.unread > 0 && (
           <span className="absolute -top-0.5 -right-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] leading-none font-bold text-white ring-2 ring-slate-900">
             {feed.unread > 99 ? "99+" : feed.unread}
@@ -253,8 +263,31 @@ export function AlertBell({
                 </div>
               )}
 
-              {feed.visible.length === 0 ? (
-                <p className="px-4 py-8 text-center text-sm text-slate-500">Nothing needs you right now.</p>
+              {failed ? (
+                <div className="flex items-start gap-3 px-4 py-6 text-sm text-slate-700">
+                  <TriangleAlert size={20} className="mt-0.5 shrink-0 text-amber-600" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-900">Notifications could not be loaded</p>
+                    <p className="mt-1 text-slate-600">
+                      {failedStatus === 404
+                        ? "This server does not have notifications yet. It needs to be updated to the latest version."
+                        : failedStatus === 403
+                          ? "This login does not have access to Orders, which notifications need."
+                          : "The server could not be reached. This retries by itself."}
+                    </p>
+                    {failedStatus ? <p className="mt-1 text-xs text-slate-400">Error {failedStatus}</p> : null}
+                  </div>
+                </div>
+              ) : feed.visible.length === 0 ? (
+                <div className="px-4 py-8 text-center text-sm text-slate-500">
+                  <p>Nothing needs you right now.</p>
+                  {feed.expired > 0 && (
+                    <p className="mt-2 text-xs text-slate-400">
+                      {feed.expired === 1 ? "1 older notification was" : `${feed.expired} older notifications were`} hidden
+                      because notifications clear themselves after {autoClearLabel(prefs.autoClear)}.
+                    </p>
+                  )}
+                </div>
               ) : (
                 <ul className="divide-y divide-slate-100">
                   {feed.visible.map((alert) => {

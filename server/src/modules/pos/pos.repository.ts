@@ -188,6 +188,15 @@ export class PosRepository {
       .lean();
   }
 
+  /** Dishes the kitchen served since `since`: the kitchen's last step when the Ready step is off (or the Served step is). */
+  servedItems(since: Date) {
+    return OrderItem.find({ restaurantId: this.restaurantId, status: "served", servedAt: { $gte: since } })
+      .select("orderId foodName quantity servedAt")
+      .sort({ servedAt: -1 })
+      .limit(200)
+      .lean();
+  }
+
   /** Dishes the kitchen already had that were cancelled since `since` (a refund is not a cancellation). */
   cancelledItems(since: Date) {
     return OrderItem.find({
@@ -242,7 +251,7 @@ export class PosRepository {
   }
 
   restaurantDay() {
-    return Restaurant.findById(this.restaurantId).select("dayEndTime timezone").lean();
+    return Restaurant.findById(this.restaurantId).select("dayEndTime timezone kotSettings.steps").lean();
   }
 
   /** The KOT rounds of an order whose ticket was queued for printing since `since` (it just came out of the printer). */

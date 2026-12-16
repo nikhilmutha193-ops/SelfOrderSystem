@@ -287,7 +287,7 @@ function CaptainApp() {
   const acceptAlert = (a: StaffAlert) => !a.tableId || !hasAssigned || !mineOnly || myTableIds.has(a.tableId);
   // What is already on screen counts as read and makes no sound.
   const alertSeen = (a: StaffAlert) =>
-    !tableId && ((a.kind === "request" && tab === "requests") || (a.kind === "ready" && tab === "ready"));
+    !tableId && ((a.kind === "request" && tab === "requests") || (a.kind === "ready" && !a.served && tab === "ready"));
 
   function openAlert(a: StaffAlert) {
     setMessage(null);
@@ -297,7 +297,8 @@ function CaptainApp() {
       setTab("requests");
       return;
     }
-    if (a.kind === "ready" && canKitchen) {
+    // Dishes the kitchen already served have no Ready list to open: they go to the table, like the other alerts.
+    if (a.kind === "ready" && !a.served && canKitchen) {
       setTableId(null);
       setSheetOpen(false);
       setTab("ready");

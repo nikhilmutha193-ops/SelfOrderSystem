@@ -2,6 +2,7 @@ import { ChartColumn, ClipboardList, IndianRupee, Lightbulb, ReceiptText, Undo2 
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { DetailBarChart, type ChartBar } from "../../features/analytics/components/DetailBarChart";
 import MenuEngineering from "../../features/analytics/components/MenuEngineering";
 import {
   formatDay,
@@ -9,6 +10,7 @@ import {
   periodPresets,
   periodProblem,
 } from "../../features/analytics/period";
+import { can, useAdmin } from "../../lib/adminAuth";
 import { todayIst } from "../../lib/istDate";
 import { api, extractErrorMessage } from "../../shared/api/client";
 import { MONEY, sheet } from "../../shared/export/excel";
@@ -44,6 +46,12 @@ interface SalesData {
 }
 
 interface PrepData {
+  /** Where the clock stops, chosen under Settings → Kitchen tickets. */
+  measuredTo?: "ready" | "served";
+  /** Where the clock starts: the KOT being generated, or the kitchen starting to cook. */
+  measuredFrom?: "kot" | "cooking";
+  /** Cooking start was chosen but the Cooking step is off, so the KOT time is used. */
+  cookingStepOff?: boolean;
   rows: { name: string; estimate: number; actualAvg: number; samples: number; diff: number }[];
 }
 
@@ -117,46 +125,69 @@ function analyticsSheets(sales: SalesData) {
 const typeLabel = (t: string) =>
   t === "dine-in" ? "Dine-in" : t === "takeaway" ? "Take away" : t === "delivery" ? "Delivery" : t;
 
-function BarChart({
-  data,
-  color = "var(--color-orange-500)",
-  valueFormat,
-}: {
-  data: { label: string; value: number }[];
-  color?: string;
-  valueFormat?: (n: number) => string;
-}) {
-  const max = Math.max(1, ...data.map((d) => d.value));
-  // The bars share the card's width, whatever the number of bars, so the chart never pushes the page sideways. A long
-  // series (24 hours, 30 or 90 days) gets thinner bars and a label only every few bars.
-  const dense = data.length > 31;
-  const labelEvery = data.length > 12 ? Math.ceil(data.length / 8) : 1;
-  const format = (n: number) => (valueFormat ? valueFormat(n) : String(n));
-  return (
-    <div className="min-w-0">
-      <div className={`flex items-end ${dense ? "gap-px" : "gap-1"}`} style={{ height: 130 }}>
-        {data.map((d, i) => (
-          <div key={i} className="flex h-full min-w-0 flex-1 items-end" title={`${d.label}: ${format(d.value)}`}>
-            <div
-              className="w-full rounded-t-sm transition-opacity hover:opacity-80"
-              style={{ height: `${(d.value / max) * 100}%`, minHeight: d.value > 0 ? 2 : 0, background: color }}
-            />
-          </div>
-        ))}
-      </div>
-      <div className={`mt-1 flex ${dense ? "gap-px" : "gap-1"}`}>
-        {data.map((d, i) => (
-          <div key={i} className="relative h-4 min-w-0 flex-1">
-            {i % labelEvery === 0 && (
-              <span className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] text-slate-400 tabular-nums">
-                {d.label}
-              </span>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
+const percent = (n: number) => `${n.toFixed(1)}%`;
+const signedPercent = (n: number) => `${n > 0 ? "+" : ""}${n.toFixed(1)}%`;
+const hourName = (h: number) => `${h % 12 || 12} ${h % 24 < 12 ? "AM" : "PM"}`;
+const hourRange = (h: number) => `${hourName(h)} – ${hourName((h + 1) % 24)}`;
+
+/** Each day's bar, with the figures behind it and how it compares with the rest of the period. */
+function dayBars(sales: SalesData, canOpenOrders: boolean): ChartBar[] {
+  const days = sales.byDay;
+  const total = days.reduce((sum, d) => sum + d.revenue, 0);
+  const average = days.length ? total / days.length : 0;
+  const ranked = [...days].sort((a, b) => b.revenue - a.revenue).map((d) => d.date);
+  return days.map((d) => {
+    const row = dayRowOf(d);
+    const rank = ranked.indexOf(d.date) + 1;
+    const versus = average > 0 ? ((d.revenue - average) / average) * 100 : null;
+    return {
+      label: d.date.slice(5),
+      value: d.revenue,
+      title: formatDay(d.date),
+      badge: rank === 1 && d.revenue > 0 && days.length > 1 ? "Best day" : undefined,
+      details: [
+        { label: "Revenue", value: rupeeIn(row.net) },
+        { label: "Orders", value: String(row.orders) },
+        { label: "Avg order value", value: row.orders ? rupeeIn(row.net / row.orders) : "—" },
+        ...(versus === null
+          ? []
+          : [{ label: "Vs daily average", value: signedPercent(versus), tone: versus >= 0 ? ("good" as const) : ("bad" as const) }]),
+        { label: "Sales before refunds", value: rupeeIn(row.gross) },
+        { label: "Refunds", value: rupeeIn(row.refunds), tone: row.refunds > 0 ? ("bad" as const) : undefined },
+        { label: "Share of the period", value: total > 0 ? percent((d.revenue / total) * 100) : "—" },
+        { label: "Rank", value: `#${rank} of ${days.length} days` },
+      ],
+      link:
+        canOpenOrders && d.orders > 0
+          ? { to: `/admin/orders?from=${d.date}&to=${d.date}`, label: "View this day's orders" }
+          : undefined,
+    };
+  });
+}
+
+/** Each hour's bar: orders and revenue of that hour over the whole period, and how busy it is against the others. */
+function hourBars(sales: SalesData): ChartBar[] {
+  const hours = sales.byHour;
+  const orders = hours.reduce((sum, h) => sum + h.orders, 0);
+  const revenue = hours.reduce((sum, h) => sum + h.revenue, 0);
+  const ranked = hours.filter((h) => h.orders > 0).sort((a, b) => b.orders - a.orders).map((h) => h.hour);
+  return hours.map((h) => {
+    const rank = ranked.indexOf(h.hour) + 1;
+    return {
+      label: String(h.hour),
+      value: h.orders,
+      title: hourRange(h.hour),
+      badge: rank === 1 ? "Peak hour" : undefined,
+      details: [
+        { label: "Orders", value: String(h.orders) },
+        { label: "Revenue", value: rupeeIn(h.revenue) },
+        { label: "Avg order value", value: h.orders ? rupeeIn(h.revenue / h.orders) : "—" },
+        { label: "Share of orders", value: orders > 0 ? percent((h.orders / orders) * 100) : "—" },
+        { label: "Share of revenue", value: revenue > 0 ? percent((h.revenue / revenue) * 100) : "—" },
+        { label: "Busiest hours", value: rank > 0 ? `#${rank} of ${ranked.length} hours` : "No orders" },
+      ],
+    };
+  });
 }
 
 export default function Analytics() {
@@ -194,6 +225,10 @@ export default function Analytics() {
   const periodText = formatPeriod(sales?.from ?? from, sales?.to ?? to);
   // The newest day first, so today is at the top of the table.
   const dayRows = useMemo(() => (sales ? [...sales.byDay].reverse() : []), [sales]);
+  const { profile } = useAdmin();
+  const canOpenOrders = can(profile, "orders");
+  const dayChart = useMemo(() => (sales ? dayBars(sales, canOpenOrders) : []), [sales, canOpenOrders]);
+  const hourChart = useMemo(() => (sales ? hourBars(sales) : []), [sales]);
 
   const tourSteps: TourStep[] = useMemo(
     () => [
@@ -244,7 +279,7 @@ export default function Analytics() {
               target: "analytics-prep",
               title: "Prep time: actual vs. estimated",
               description:
-                'Measured from KOT print to "ready". If a dish is consistently off, update its prep time estimate under Food Items.',
+                'Measured from the KOT being generated (or cooking starting) to "ready" (or "served"), as chosen in Settings → Kitchen tickets. If a dish is consistently off, update its prep time estimate under Food Items.',
             },
           ]
         : []),
@@ -380,9 +415,11 @@ export default function Analytics() {
               {sales.byDay.length > 1 && (
                 <Card data-tour="analytics-by-day">
                   <h2 className="mb-4 text-base font-semibold text-slate-900">Revenue by day</h2>
-                  <BarChart
-                    data={sales.byDay.map((d) => ({ label: d.date.slice(5), value: d.revenue }))}
+                  <DetailBarChart
+                    key={`${sales.from}-${sales.to}`}
+                    data={dayChart}
                     valueFormat={rupee}
+                    ariaLabel="Revenue by day"
                   />
                 </Card>
               )}
@@ -449,9 +486,11 @@ export default function Analytics() {
               <Card data-tour="analytics-by-hour">
                 <h2 className="mb-1 text-base font-semibold text-slate-900">Orders by hour (peak times)</h2>
                 <p className="mb-3 text-xs text-slate-500">When orders come in, across the period.</p>
-                <BarChart
-                  data={sales.byHour.map((h) => ({ label: String(h.hour), value: h.orders }))}
+                <DetailBarChart
+                  key={`${sales.from}-${sales.to}`}
+                  data={hourChart}
                   color="var(--color-sky-500)"
+                  ariaLabel="Orders by hour"
                 />
               </Card>
 
@@ -514,11 +553,21 @@ export default function Analytics() {
           <Card data-tour="analytics-prep">
             <h2 className="mb-1 text-base font-semibold text-slate-900">Preparation time — actual vs estimated</h2>
             <p className="mb-3 text-xs text-slate-500">
-              Actual is measured from KOT print to "ready". Use it to tune each dish's prep time under Food Items.
+              Actual is measured from when {prep?.measuredFrom === "cooking" ? "cooking is started" : "the KOT is generated"} to
+              when{" "}
+              {prep?.measuredTo === "served"
+                ? 'the dish is marked "served"'
+                : 'the kitchen marks the dish "ready", or serves it when there is no Ready step'}
+              . {prep?.cookingStepOff && "The Cooking step is off, so the KOT time is used as the start. "}
+              Change this under Settings → Kitchen tickets. Use it to tune each dish's prep time under Food Items.
             </p>
             {!prep || prep.rows.length === 0 ? (
               <p className="text-sm text-slate-400">
-                No measured prep times yet — they appear once items are marked ready in the kitchen.
+                No measured prep times yet — they appear once dishes are{" "}
+                {prep?.measuredFrom === "cooking" ? "started in the kitchen and then " : ""}
+                {prep?.measuredTo === "served"
+                  ? "marked served."
+                  : "marked ready by the kitchen (or served, when there is no Ready step)."}
               </p>
             ) : (
               <TableWrap>

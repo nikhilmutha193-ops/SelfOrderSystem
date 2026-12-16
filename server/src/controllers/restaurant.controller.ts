@@ -357,6 +357,12 @@ export const updateRestaurantSettings = asyncHandler(async (req: Request, res: R
         throw new HttpError(400, "Keep the Ready or the Served step on, or a dish would never finish");
       }
     }
+    if (kotSettings.prepMeasuredTo !== undefined && kotSettings.prepMeasuredTo !== "ready" && kotSettings.prepMeasuredTo !== "served") {
+      throw new HttpError(400, "Preparation time can be measured until Ready or until Served");
+    }
+    if (kotSettings.prepMeasuredFrom !== undefined && kotSettings.prepMeasuredFrom !== "kot" && kotSettings.prepMeasuredFrom !== "cooking") {
+      throw new HttpError(400, "Preparation time can start when the KOT is generated or when cooking starts");
+    }
     for (const [key, max, what] of [
       ["displayName", 80, "The ticket name"],
       ["subText", 120, "The text under the name"],

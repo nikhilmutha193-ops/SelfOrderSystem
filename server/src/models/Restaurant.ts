@@ -129,6 +129,10 @@ export interface IKotSettings {
   layouts?: Record<string, unknown>;
   /** Steps a dish goes through in the kitchen. Switching one off skips it (see utils/kotSteps.ts). */
   steps?: { preparing: boolean; ready: boolean; served: boolean };
+  /** Where Analytics stops the clock for "Preparation time, actual vs estimated" (it always starts when the KOT is generated). */
+  prepMeasuredTo?: "ready" | "served";
+  /** Where that clock starts: when the KOT is generated (default) or when the kitchen starts cooking. */
+  prepMeasuredFrom?: "kot" | "cooking";
 }
 
 export interface IInvoiceSettings {
@@ -430,6 +434,8 @@ const kotSettingsSchema = new Schema<IKotSettings>(
       ),
       default: () => ({}),
     },
+    prepMeasuredTo: { type: String, enum: ["ready", "served"], default: "ready" },
+    prepMeasuredFrom: { type: String, enum: ["kot", "cooking"], default: "kot" },
   },
   { _id: false }
 );

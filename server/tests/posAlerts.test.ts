@@ -142,4 +142,41 @@ describe("POS alerts", () => {
     const ready = (await alerts()).find((a) => a.kind === "ready")!;
     expect(ready).toMatchObject({ title: "Takeaway · Ravi", tableCode: null, detail: "Masala Dosa" });
   });
+  describe("when the kitchen's last step is Served", () => {
+    const setSteps = (steps: object) =>
+      api().put("/api/restaurant/settings").set(bearer(owner)).send({ kotSettings: { steps } });
+    const forOrder = async (title: string) => (await alerts()).filter((a) => a.title === title && a.kind === "ready");
+
+    it("tells when a dish is served with no Ready step, and opens like a ready one", async () => {
+      expect((await setSteps({ preparing: false, ready: false, served: true })).status).toBe(200);
+      const id = await counterOrder(owner, [{ foodItemId: world.food.dosa, quantity: 2 }], "Meena");
+      expect(await forOrder("Takeaway · Meena")).toEqual([]);
+
+      const dosa = (await itemsOf(id))[0];
+      expect((await api().patch(`/api/orders/items/${dosa._id}/serve`).set(bearer(owner))).status).toBe(200);
+      const [served] = (await forOrder("Takeaway · Meena")) as (Alert & { served?: boolean })[];
+      expect(served).toMatchObject({ kind: "ready", count: 2, detail: "2× Masala Dosa", open: true, served: true });
+      expect(served.key.startsWith("served:")).toBe(true);
+    });
+
+    it("also tells when Ready is the last step (no Served step), since marking ready serves the dish", async () => {
+      expect((await setSteps({ preparing: false, ready: true, served: false })).status).toBe(200);
+      const id = await counterOrder(owner, [{ foodItemId: world.food.vada, quantity: 1 }], "Latha");
+      const vada = (await itemsOf(id))[0];
+      expect((await api().patch(`/api/orders/items/${vada._id}/ready`).set(bearer(owner))).status).toBe(200);
+      const [served] = await forOrder("Takeaway · Latha");
+      expect(served).toMatchObject({ count: 1, detail: "Medu Vada" });
+    });
+
+    it("stays quiet about serving when the Ready step exists, since staff serve those themselves", async () => {
+      expect((await setSteps({ preparing: true, ready: true, served: true })).status).toBe(200);
+      const id = await counterOrder(owner, [{ foodItemId: world.food.dosa, quantity: 1 }], "Kiran");
+      const dosa = (await itemsOf(id))[0];
+      await api().patch(`/api/orders/items/${dosa._id}/preparing`).set(bearer(owner));
+      await api().patch(`/api/orders/items/${dosa._id}/ready`).set(bearer(owner));
+      expect((await forOrder("Takeaway · Kiran")).map((a) => a.detail)).toEqual(["Masala Dosa"]);
+      await api().patch(`/api/orders/items/${dosa._id}/serve`).set(bearer(owner));
+      expect(await forOrder("Takeaway · Kiran")).toEqual([]);
+    });
+  });
 });
