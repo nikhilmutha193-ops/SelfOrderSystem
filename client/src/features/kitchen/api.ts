@@ -11,11 +11,14 @@ export interface KotPrintResult {
 export const kitchenApi = {
   queue: (tableId?: string, stationId?: string) =>
     api.get<KotQueueGroup[]>("/orders/kot/queue", { params: { tableId, stationId } }).then((res) => res.data),
-  reprintKot: (orderId: string, round: number) =>
-    api.post<{ queued: number }>(`/orders/${orderId}/kot/${round}/reprint`).then((res) => res.data),
+  // With an item the reprint is that one dish on its own ticket (same token); left out, the whole round.
+  reprintKot: (orderId: string, round: number, itemId?: string) =>
+    api.post<{ queued: number }>(`/orders/${orderId}/kot/${round}/reprint`, { itemId }).then((res) => res.data),
   printKot: (orderId: string) => api.post<KotPrintResult>(`/orders/${orderId}/kot/print`).then((res) => res.data),
-  kotPdf: (orderId: string, round: number) =>
-    api.get<Blob>(`/orders/${orderId}/kot/${round}/pdf`, { responseType: "blob" }).then((res) => res.data),
+  kotPdf: (orderId: string, round: number, itemId?: string) =>
+    api
+      .get<Blob>(`/orders/${orderId}/kot/${round}/pdf`, { params: { itemId }, responseType: "blob" })
+      .then((res) => res.data),
   // `quantity` moves only that many plates of a line on (the rest stay where they are); left out, the whole line.
   startPreparing: (itemId: string, quantity?: number) =>
     api.patch<OrderItem>(`/orders/items/${itemId}/preparing`, { quantity }).then((res) => res.data),

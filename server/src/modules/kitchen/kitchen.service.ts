@@ -1,3 +1,5 @@
+import { Types } from "mongoose";
+
 import { RequestContext } from "../../core/context";
 import { emit } from "../../core/events";
 import { IOrder, OrderPriority } from "../../models/Order";
@@ -27,8 +29,20 @@ export async function getKotQueue(ctx: RequestContext, tableId?: string, station
     )
   ).filter((item) => !(item.kotRound == null && waitingForPayment.has(item.orderId.toString())));
 
-  const itemsByOrder = new Map<string, typeof items>();
-  for (const item of items) {
+  // Each dish carries its prep time (minutes, 0 = none set) so the kitchen screen can show it against the dish's clock.
+  const foodIds = [...new Set(items.flatMap((i) => (i.foodItemId ? [i.foodItemId.toString()] : [])))];
+  const prepOf = new Map(
+    (await repo.findPrepTimes(foodIds.map((id) => new Types.ObjectId(id)))).map((f) => [
+      f._id.toString(),
+      f.prepTimeMinutes ?? 0,
+    ])
+  );
+  const queueItems = items.map((item) =>
+    Object.assign(item.toObject(), { prepMinutes: item.foodItemId ? (prepOf.get(item.foodItemId.toString()) ?? 0) : 0 })
+  );
+
+  const itemsByOrder = new Map<string, typeof queueItems>();
+  for (const item of queueItems) {
     const key = item.orderId.toString();
     if (!itemsByOrder.has(key)) itemsByOrder.set(key, []);
     itemsByOrder.get(key)!.push(item);
@@ -117,9 +131,20 @@ export async function printKot(ctx: RequestContext, orderId: string) {
   return sendOrderToKitchen(ctx.restaurantId, order);
 }
 
-export async function reprintKot(ctx: RequestContext, orderId: string, round: number) {
+/** The dishes of a KOT round, or only `itemId` when one dish is reprinted on its own. */
+async function roundItemsFor(repo: KitchenRepository, order: { _id: Types.ObjectId }, round: number, itemId?: string) {
+  const items = await repo.findRoundItems(order._id, round);
+  if (!itemId) return items;
+  const item = items.find((i) => i._id.toString() === itemId);
+  if (!item) throw new HttpError(404, "That dish is not on this KOT");
+  return [item];
+}
+
+/** Prints the KOT of a round again with its own token; with `itemId`, only that dish. */
+export async function reprintKot(ctx: RequestContext, orderId: string, round: number, itemId?: string) {
   const order = await getOwnedOrder(ctx, orderId);
-  const queued = await enqueueKot(ctx.restaurantId, order._id, round, { reprint: true });
+  if (itemId) await roundItemsFor(new KitchenRepository(ctx.restaurantId), order, round, itemId);
+  const queued = await enqueueKot(ctx.restaurantId, order._id, round, { reprint: true, itemId });
   if (queued === 0) throw new HttpError(409, "No printer is set up for this ticket");
   return { queued };
 }
@@ -149,10 +174,10 @@ export async function sendPaidOrderToKitchen(restaurantId: string, orderId: stri
   }
 }
 
-export async function getKotPdfData(ctx: RequestContext, orderId: string, round: number) {
+export async function getKotPdfData(ctx: RequestContext, orderId: string, round: number, itemId?: string) {
   const order = await getOwnedOrder(ctx, orderId);
   const repo = new KitchenRepository(ctx.restaurantId);
-  const items = await repo.findRoundItems(order._id, round);
+  const items = await roundItemsFor(repo, order, round, itemId);
   if (items.length === 0) throw new HttpError(404, "No KOT ticket found for that round");
   const restaurant = await repo.findRestaurant();
   if (!restaurant) throw new HttpError(404, "Restaurant not found");

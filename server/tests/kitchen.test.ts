@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { on } from "../src/core/events";
+import FoodItem from "../src/models/FoodItem";
 import { api, bearer, createWorld, loginAdmin, loginChef, seatTable, World } from "./fixtures";
 
 let world: World;
@@ -103,6 +104,29 @@ describe("item status", () => {
       filtered.body.every((g: { order: { tableId: { _id: string } } }) => g.order.tableId._id === world.tableIds[0])
     ).toBe(true);
     expect((await api().get("/api/orders/kot/queue").set(bearer(chef)).query({ tableId: "x" })).status).toBe(400);
+  });
+});
+
+describe("the queue's prep time per dish", () => {
+  it("gives each queue item its dish's prep time in minutes, 0 when none is set", async () => {
+    const seat = await orderWith(world.food.dosa);
+    await api()
+      .post(`/api/orders/${seat.orderId}/items`)
+      .set(bearer(seat.token))
+      .send({ items: [{ foodItemId: world.food.vada, quantity: 1 }] });
+    await FoodItem.updateOne({ _id: world.food.vada }, { $set: { prepTimeMinutes: 0 } });
+    await api().post(`/api/orders/${seat.orderId}/kot/print`).set(bearer(chef));
+
+    const queue = await api().get("/api/orders/kot/queue").set(bearer(chef));
+    const group = queue.body.find((g: { order: { _id: string } }) => g.order._id === seat.orderId);
+    const prepOf = (name: string) =>
+      group.items.find((i: { foodName: string }) => i.foodName === name)?.prepMinutes;
+    expect(prepOf("Masala Dosa")).toBe(12);
+    expect(prepOf("Medu Vada")).toBe(0);
+    // The item keeps its own fields (times, status) next to the prep time.
+    expect(group.items[0]).toMatchObject({ status: "pending", kotRound: 1 });
+    expect(group.items[0].kotPrintedAt).toBeTruthy();
+    await FoodItem.updateOne({ _id: world.food.vada }, { $set: { prepTimeMinutes: 5 } });
   });
 });
 

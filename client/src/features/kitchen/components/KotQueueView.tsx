@@ -154,15 +154,15 @@ export default function KotQueueView({ canCancel }: { canCancel: boolean }) {
     });
   }
 
-  function reprintKot(orderId: string, round: number) {
+  function reprintKot(orderId: string, round: number, itemId?: string) {
     if (usePrinters) {
       return run(async () => {
-        await kitchenApi.reprintKot(orderId, round);
-        setNotice("Reprint sent to the kitchen printers");
+        await kitchenApi.reprintKot(orderId, round, itemId);
+        setNotice(itemId ? "Dish reprint sent to the kitchen printers" : "Reprint sent to the kitchen printers");
       });
     }
     const pdfTab = window.open("", "_blank");
-    return run(() => openPdfInTab(pdfTab, () => kitchenApi.kotPdf(orderId, round)));
+    return run(() => openPdfInTab(pdfTab, () => kitchenApi.kotPdf(orderId, round, itemId)));
   }
 
   const actions: TicketActions = {
@@ -184,7 +184,7 @@ export default function KotQueueView({ canCancel }: { canCancel: boolean }) {
         for (const item of items) await mutate(item._id);
       }),
     send: (orderId) => printKot(orderId),
-    reprint: (orderId, round) => void reprintKot(orderId, round),
+    reprint: (orderId, round, itemId) => void reprintKot(orderId, round, itemId),
     setPriority: (orderId, priority, token) => run(() => setPriority.mutateAsync({ orderId, priority, token })),
   };
 
@@ -235,7 +235,7 @@ export default function KotQueueView({ canCancel }: { canCancel: boolean }) {
         target: "kot-grid",
         title: "Tickets",
         description:
-          "Each card is one order's kitchen ticket. Move an item from Start → Ready → Served as it cooks, reprint a round, or cancel an item. Collapse-all/expand-all is above, or click a ticket's header to toggle it on its own.",
+          "Each card is one order's kitchen ticket. Move an item from Start → Ready → Served as it cooks, reprint a whole KOT or just one dish of it, or cancel an item. Collapse-all/expand-all is above, or click a ticket's header to toggle it on its own.",
       },
     ],
     [stations.length]

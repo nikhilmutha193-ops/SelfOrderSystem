@@ -73,6 +73,8 @@ export interface KotTicket {
   printedAt: Date;
   paperWidth: 58 | 80;
   reprint?: boolean;
+  /** The ticket holds one dish of its round, not all of it. */
+  itemOnly?: boolean;
 }
 
 export function renderKot(ticket: KotTicket): Buffer {
@@ -83,7 +85,7 @@ export function renderKot(ticket: KotTicket): Buffer {
   if (show.restaurantName) put(p, settings?.displayName?.trim() || ticket.restaurant.name, fonts.name, true);
   if (show.restaurantName && settings?.subText?.trim()) put(p, settings.subText.trim(), fonts.subtext);
   if (show.header) put(p, settings?.headerText || "Kitchen Order Ticket", fonts.header, true);
-  if (ticket.reprint) p.line("*** REPRINT ***");
+  if (ticket.reprint) p.line(ticket.itemOnly ? "*** REPRINT: 1 ITEM ***" : "*** REPRINT ***");
   if (show.token && ticket.tokenNumber != null) put(p, `TOKEN ${ticket.tokenNumber}`, fonts.token, true);
   if (show.station && ticket.stationName) put(p, ticket.stationName.toUpperCase(), fonts.header, true);
   if (show.station && ticket.categoryName) put(p, ticket.categoryName.toUpperCase(), fonts.header, true);

@@ -18,6 +18,15 @@ export const setPriorityBody = z.object({
   token: z.number().int().min(0).nullable().optional(),
 });
 
+/** A reprint of one dish of the KOT round instead of the whole round. */
+export const reprintBody = z.object({
+  itemId: blankToUndefined(objectId("Invalid dish")),
+});
+
+export const kotPdfQuery = z.object({
+  itemId: blankToUndefined(objectId("Invalid dish")),
+});
+
 export const kotPdfParams = z.object({
   orderId: objectId(),
   round: z.coerce

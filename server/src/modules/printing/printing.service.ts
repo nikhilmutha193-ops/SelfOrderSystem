@@ -228,14 +228,16 @@ export async function enqueueKot(
   restaurantId: string,
   orderId: string | Types.ObjectId,
   round: number,
-  options: { reprint?: boolean } = {}
+  options: { reprint?: boolean; itemId?: string } = {}
 ): Promise<number> {
   const repo = new PrintingRepository(restaurantId);
   const printers = await repo.activePrinters();
   if (printers.length === 0) return 0;
   const order = await repo.findOrder(orderId);
   if (!order) return 0;
-  const items = await repo.findRoundItems(order._id, round);
+  const roundItems = await repo.findRoundItems(order._id, round);
+  // One dish on its own ticket (same token), for a reprint of a single item.
+  const items = options.itemId ? roundItems.filter((i) => i._id.toString() === options.itemId) : roundItems;
   if (items.length === 0) return 0;
 
   const [restaurant, stations, label] = await Promise.all([
@@ -276,12 +278,13 @@ export async function enqueueKot(
         printedAt: groupItems[0].kotPrintedAt ?? new Date(),
         paperWidth: slipWidth(restaurant.kotSettings?.paperSize, printer),
         reprint: options.reprint,
+        itemOnly: !!options.itemId,
       });
       jobs.push({
         printerId: printer._id,
         agentId: printer.agentId,
         kind: "kot",
-        title: `KOT ${groupItems[0].tokenNumber != null ? `T${groupItems[0].tokenNumber} ` : ""}· ${[station, category].filter(Boolean).join(" / ") || label}${options.reprint ? " (reprint)" : ""}`,
+        title: `KOT ${groupItems[0].tokenNumber != null ? `T${groupItems[0].tokenNumber} ` : ""}· ${[station, category].filter(Boolean).join(" / ") || label}${options.itemId ? ` · ${groupItems[0].foodName}` : ""}${options.reprint ? " (reprint)" : ""}`,
         data: data.toString("base64"),
         orderId: order._id,
         round,

@@ -185,6 +185,77 @@ describe("routing KOTs by station", () => {
     expect(kitchenPrinter.received[1].toString("latin1")).toContain("*** REPRINT ***");
   });
 
+  it("reprints one dish of a round on its own ticket with the round's token", async () => {
+    const order = await Order.findOne({ restaurantId: world.restaurantId }).sort({ createdAt: -1 });
+    const items = await OrderItem.find({ orderId: order!._id }).lean();
+    const dosa = items.find((i) => i.foodItemId?.toString() === world.food.dosa)!;
+    const vada = items.find((i) => i.foodItemId?.toString() === world.food.vada)!;
+    const sent = kitchenPrinter.received.length;
+
+    const res = await api()
+      .post(`/api/orders/${order!._id}/kot/1/reprint`)
+      .set(bearer(owner))
+      .send({ itemId: dosa._id.toString() });
+    expect(res.status).toBe(200);
+    expect(res.body.queued).toBe(1);
+    await pollOnce(agent);
+    await waitForPrints(kitchenPrinter, sent + 1);
+
+    const slip = kitchenPrinter.received[sent].toString("latin1");
+    expect(slip).toContain("*** REPRINT: 1 ITEM ***");
+    expect(slip).toContain("2 x Masala Dosa");
+    expect(slip).not.toContain("Medu Vada");
+    expect(slip).toContain(`TOKEN ${dosa.tokenNumber}`);
+    const job = await PrintJob.findOne({ orderId: order!._id, title: /Masala Dosa \(reprint\)/ }).lean();
+    expect(job).toBeTruthy();
+
+    // Another dish goes to its own station's printer only; the kitchen printer gets nothing.
+    const other = await api()
+      .post(`/api/orders/${order!._id}/kot/1/reprint`)
+      .set(bearer(owner))
+      .send({ itemId: vada._id.toString() });
+    expect(other.body.queued).toBe(1);
+    await pollOnce(agent);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(kitchenPrinter.received).toHaveLength(sent + 1);
+    expect(printed(barPrinter)).toContain("3 x Medu Vada");
+  });
+
+  it("refuses a dish that is not on that KOT round", async () => {
+    const order = await Order.findOne({ restaurantId: world.restaurantId }).sort({ createdAt: -1 });
+    // A dish of the first order of this file (made before any printer existed) is not on the latest order's KOT.
+    const first = await Order.findOne({ restaurantId: world.restaurantId }).sort({ createdAt: 1 });
+    const stray = await OrderItem.findOne({ orderId: first!._id }).lean();
+    const wrongOrder = await api()
+      .post(`/api/orders/${order!._id}/kot/1/reprint`)
+      .set(bearer(owner))
+      .send({ itemId: stray!._id.toString() });
+    expect(wrongOrder.status).toBe(404);
+    expect(wrongOrder.body.message).toBe("That dish is not on this KOT");
+
+    const wrongRound = await api()
+      .post(`/api/orders/${order!._id}/kot/2/reprint`)
+      .set(bearer(owner))
+      .send({ itemId: (await OrderItem.findOne({ orderId: order!._id }).lean())!._id.toString() });
+    expect(wrongRound.status).toBe(404);
+
+    const garbage = await api().post(`/api/orders/${order!._id}/kot/1/reprint`).set(bearer(owner)).send({ itemId: "nope" });
+    expect(garbage.status).toBe(400);
+  });
+
+  it("serves the PDF ticket of a single dish when asked", async () => {
+    const order = await Order.findOne({ restaurantId: world.restaurantId }).sort({ createdAt: -1 });
+    const items = await OrderItem.find({ orderId: order!._id, kotRound: 1 }).lean();
+    const one = items[0];
+    const res = await api()
+      .get(`/api/orders/${order!._id}/kot/1/pdf?itemId=${one._id}`)
+      .set(bearer(owner));
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toContain("application/pdf");
+    const missing = await api().get(`/api/orders/${order!._id}/kot/1/pdf?itemId=000000000000000000000000`).set(bearer(owner));
+    expect(missing.status).toBe(404);
+  });
+
   it("filters the kitchen queue by station and remembers a chef's station", async () => {
     const all = await api().get("/api/orders/kot/queue").set(bearer(owner));
     const bar = await api().get(`/api/orders/kot/queue?stationId=${stations.Bar}`).set(bearer(owner));

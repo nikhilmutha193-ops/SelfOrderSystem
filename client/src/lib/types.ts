@@ -549,6 +549,8 @@ export interface OrderItem {
   tokenNumber: number | null;
   kotPrintedAt: string | null;
   readyAt?: string | null;
+  /** The dish's prep time in minutes, sent with the kitchen queue (0 or missing: none set). */
+  prepMinutes?: number | null;
   modifiers?: SelectedModifier[];
   note?: string;
   cancelReason?: ItemCancelReason;

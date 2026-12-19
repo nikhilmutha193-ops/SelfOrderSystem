@@ -26,7 +26,14 @@ import { RefundDialog } from "../../refunds/components/RefundDialog";
 import { useAdmin } from "../../../lib/adminAuth";
 import { renderPrepMessage } from "../../../lib/prepTime";
 import { newId } from "../../../lib/id";
-import { SERVE_WHEN_LABEL, TENDER_LABELS, type MenuCategory, type MenuFoodItem, type SelectedModifier } from "../../../lib/types";
+import {
+  SERVE_WHEN_LABEL,
+  TENDER_LABELS,
+  type MenuCategory,
+  type MenuFoodItem,
+  type OrderItem,
+  type SelectedModifier,
+} from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { confirmDialog } from "../../../shared/ui/confirm";
 import ReasonDialog from "../../../shared/ui/ReasonDialog";
@@ -238,14 +245,15 @@ export default function OrderDetail({
     }
   }
 
-  async function reprintKot(round: number) {
+  /** Prints a KOT round again with its token; with `itemId`, only that dish of it. */
+  async function reprintKot(round: number, itemId?: string) {
     if (!orderId) return;
     setActionError(null);
     setNotice(null);
     if (printing?.printersConfigured) {
       try {
-        await kitchenApi.reprintKot(orderId, round);
-        setNotice("Reprint sent to the kitchen printers");
+        await kitchenApi.reprintKot(orderId, round, itemId);
+        setNotice(itemId ? "Dish reprint sent to the kitchen printers" : "Reprint sent to the kitchen printers");
       } catch (err) {
         setActionError(extractErrorMessage(err));
       }
@@ -253,7 +261,7 @@ export default function OrderDetail({
     }
     const pdfTab = window.open("", "_blank");
     try {
-      await openPdfInTab(pdfTab, () => kitchenApi.kotPdf(orderId, round));
+      await openPdfInTab(pdfTab, () => kitchenApi.kotPdf(orderId, round, itemId));
     } catch (err) {
       setActionError(extractErrorMessage(err));
     }
@@ -393,11 +401,13 @@ export default function OrderDetail({
           round: r,
           token: i.tokenNumber,
           count: 0,
+          dishes: [] as OrderItem[],
         };
         entry.count += i.quantity;
+        if (i.status !== "cancelled") entry.dishes.push(i);
         map.set(r, entry);
         return map;
-      }, new Map<number, { round: number; token: number | null; count: number }>())
+      }, new Map<number, { round: number; token: number | null; count: number; dishes: OrderItem[] }>())
       .values(),
   ).sort((a, b) => b.round - a.round);
 
@@ -601,25 +611,48 @@ export default function OrderDetail({
       {printedRounds.length > 0 && (
         <div className="mt-3 flex flex-col gap-2">
           {printedRounds.map((r) => (
-            <div
-              key={r.round}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm"
-            >
-              <span className="flex items-center gap-2 text-slate-700">
-                {r.token != null && (
-                  <span className="rounded-md bg-orange-600 px-2 py-0.5 text-xs font-bold text-white">T{r.token}</span>
-                )}
-                Round {r.round}
-                <span className="text-slate-400">
-                  · {r.count} item{r.count === 1 ? "" : "s"}
+            <div key={r.round} className="rounded-xl border border-slate-200 px-3 py-2 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-2 text-slate-700">
+                  {r.token != null && (
+                    <span className="rounded-md bg-orange-600 px-2 py-0.5 text-xs font-bold text-white">
+                      T{r.token}
+                    </span>
+                  )}
+                  Round {r.round}
+                  <span className="text-slate-400">
+                    · {r.count} item{r.count === 1 ? "" : "s"}
+                  </span>
                 </span>
-              </span>
-              <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => reprintKot(r.round)}>
-                Reprint KOT
-              </Button>
+                <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => reprintKot(r.round)}>
+                  Reprint KOT
+                </Button>
+              </div>
+              {r.dishes.length > 0 && (
+                <ul className="mt-2 flex flex-col divide-y divide-slate-100 border-t border-slate-100">
+                  {r.dishes.map((dish) => (
+                    <li key={dish._id} className="flex items-center justify-between gap-2 py-1.5">
+                      <span className="min-w-0 text-slate-700">
+                        <span className="font-bold tabular-nums">{dish.quantity}×</span> {dish.foodName}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        icon={Printer}
+                        aria-label={`Print ${dish.quantity} × ${dish.foodName} only`}
+                        onClick={() => reprintKot(r.round, dish._id)}
+                      >
+                        Print this
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           ))}
-          <p className="text-xs text-slate-400">Reprinting keeps the same token number.</p>
+          <p className="text-xs text-slate-400">
+            Reprinting keeps the same token number. Print this puts just that dish on its own ticket.
+          </p>
         </div>
       )}
       </Collapsible>

@@ -100,6 +100,45 @@ export function ticketUrgency(group: KotQueueGroup, now: number): Urgency {
   return "ontime";
 }
 
+const ITEM_SOON_MS = 2 * 60_000;
+
+/** One dish's own clock against its prep time: running while it waits or cooks, frozen once it is ready. */
+export interface ItemClock {
+  /** `plain`: no prep time set, so there is nothing to be late for. `done`/`late`: ready within / after its prep time. */
+  state: "plain" | "ontime" | "soon" | "overdue" | "done" | "late";
+  /** From the KOT print to now, or to the moment it was marked ready. */
+  elapsedMs: number;
+  /** The dish's prep time; null when none is set. */
+  prepMs: number | null;
+  /** How far past its prep time it is (0 when it is not). */
+  overdueMs: number;
+}
+
+export function itemClock(item: OrderItem, now: number): ItemClock | null {
+  if (!isSent(item) || !item.kotPrintedAt) return null;
+  const start = new Date(item.kotPrintedAt).getTime();
+  if (!Number.isFinite(start)) return null;
+  const prepMs = item.prepMinutes && item.prepMinutes > 0 ? item.prepMinutes * 60_000 : null;
+  const readyAt = item.status === "ready" && item.readyAt ? new Date(item.readyAt).getTime() : NaN;
+  const done = Number.isFinite(readyAt);
+  const elapsedMs = Math.max(0, (done ? readyAt : now) - start);
+  const overdueMs = prepMs != null ? Math.max(0, elapsedMs - prepMs) : 0;
+  let state: ItemClock["state"];
+  if (prepMs == null) state = done ? "done" : "plain";
+  else if (done) state = overdueMs > 0 ? "late" : "done";
+  else if (overdueMs > 0) state = "overdue";
+  else state = prepMs - elapsedMs <= ITEM_SOON_MS ? "soon" : "ontime";
+  return { state, elapsedMs, prepMs, overdueMs };
+}
+
+/** "<1 min", "6 min", "1h 05m": whole minutes, for the small per-dish clocks. */
+export function formatMinutes(ms: number): string {
+  const minutes = Math.floor(Math.max(0, ms) / 60_000);
+  if (minutes < 1) return "<1 min";
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
+}
+
 export function formatElapsed(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   const hours = Math.floor(total / 3600);

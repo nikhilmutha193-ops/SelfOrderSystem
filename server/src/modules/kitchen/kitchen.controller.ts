@@ -5,7 +5,7 @@ import { parse } from "../../core/validate";
 import { asyncHandler } from "../../middleware/errorHandler";
 import { streamKotPdf } from "../../utils/pdf";
 import { itemIdParams, orderIdParams } from "../orders/orders.schema";
-import { kotPdfParams, kotQueueQuery, plateBody, setPriorityBody } from "./kitchen.schema";
+import { kotPdfParams, kotPdfQuery, kotQueueQuery, plateBody, reprintBody, setPriorityBody } from "./kitchen.schema";
 import * as kitchenService from "./kitchen.service";
 
 export const getKotQueue = asyncHandler(async (req: Request, res: Response) => {
@@ -26,12 +26,14 @@ export const printKot = asyncHandler(async (req: Request, res: Response) => {
 
 export const reprintKot = asyncHandler(async (req: Request, res: Response) => {
   const { orderId, round } = parse(kotPdfParams, req.params);
-  res.json(await kitchenService.reprintKot(getContext(req), orderId, round));
+  const { itemId } = parse(reprintBody, req.body ?? {});
+  res.json(await kitchenService.reprintKot(getContext(req), orderId, round, itemId));
 });
 
 export const getKotPdf = asyncHandler(async (req: Request, res: Response) => {
   const { orderId, round } = parse(kotPdfParams, req.params);
-  await streamKotPdf(res, await kitchenService.getKotPdfData(getContext(req), orderId, round));
+  const { itemId } = parse(kotPdfQuery, req.query);
+  await streamKotPdf(res, await kitchenService.getKotPdfData(getContext(req), orderId, round, itemId));
 });
 
 export const startPreparingItem = asyncHandler(async (req: Request, res: Response) => {

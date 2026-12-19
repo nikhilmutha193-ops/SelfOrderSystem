@@ -3,10 +3,9 @@ import {
   Check,
   ChevronDown,
   Clock,
-  EllipsisVertical,
   Flame,
   HandPlatter,
-  RotateCcw,
+  Printer,
   Send,
   ShoppingBag,
   Siren,
@@ -14,14 +13,17 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useState } from "react";
 
 import { SERVE_WHEN_LABEL, type KotQueueGroup, type OrderItem, type OrderPriority } from "../../../lib/types";
 import { Button, IconButton } from "../../../shared/ui/ui";
 import {
   ALL_STEPS,
   formatElapsed,
+  formatMinutes,
+  itemClock,
   itemFilter,
+  type ItemClock,
   nextStep,
   orderLabel,
   printedRounds,
@@ -110,67 +112,75 @@ function Timer({ since, urgency }: { since: number | null; urgency: Urgency }) {
   );
 }
 
-function TicketMenu({
-  rounds,
-  onReprint,
-}: {
-  rounds: { round: number; token: number | null }[];
-  onReprint: (round: number) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    function onDown(e: PointerEvent) {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false);
-    }
-    document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+const CLOCK_STYLE: Record<ItemClock["state"], string> = {
+  plain: "bg-slate-100 text-slate-600",
+  ontime: "bg-emerald-100 text-emerald-800",
+  soon: "bg-amber-100 text-amber-800",
+  overdue: "bg-red-600 text-white",
+  done: "bg-emerald-100 text-emerald-800",
+  late: "bg-orange-100 text-orange-800",
+};
 
+/** A dish's own time: how long it has waited or cooked against its prep time, and how far over it is. */
+function ItemClockChip({ clock }: { clock: ItemClock }) {
+  const text =
+    clock.state === "overdue"
+      ? `Overdue ${formatMinutes(clock.overdueMs)}`
+      : clock.state === "done" || clock.state === "late"
+        ? `Took ${formatMinutes(clock.elapsedMs)}${clock.state === "late" ? ` (+${Math.max(1, Math.floor(clock.overdueMs / 60_000))}m)` : ""}`
+        : formatMinutes(clock.elapsedMs);
   return (
-    <div className="relative" ref={ref}>
-      <IconButton
-        icon={EllipsisVertical}
-        label="Ticket options"
-        size="sm"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      />
-      {open && (
-        <div
-          role="menu"
-          className="absolute top-full right-0 z-20 mt-1 w-52 overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-pop animate-pop-in"
-        >
-          <p className="px-2.5 pt-1 pb-1.5 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
-            Reprint ticket
-          </p>
-          {rounds.map((r) => (
-            <button
-              key={r.round}
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                onReprint(r.round);
-              }}
-              className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm text-slate-700 hover:bg-slate-100"
-            >
-              <RotateCcw size={15} className="text-slate-400" aria-hidden="true" />
-              {r.token != null ? `Token ${r.token}` : `Round ${r.round}`}
-              <span className="ml-auto text-xs text-slate-400">same token</span>
-            </button>
-          ))}
-        </div>
+    <>
+      <span
+        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap tabular-nums ${CLOCK_STYLE[clock.state]} ${
+          clock.state === "overdue" ? "animate-pulse" : ""
+        }`}
+        title={
+          clock.prepMs != null
+            ? "Time since the KOT was printed, against this dish's prep time"
+            : "Time since the KOT was printed"
+        }
+      >
+        <Clock size={11} aria-hidden="true" />
+        {text}
+      </span>
+      {clock.prepMs != null && (
+        <span className="text-[11px] font-medium whitespace-nowrap text-slate-500">prep {formatMinutes(clock.prepMs)}</span>
       )}
+    </>
+  );
+}
+
+/** One printed KOT of the ticket (its round and token), for reprinting the whole of it. */
+interface ReprintRound {
+  round: number;
+  token: number | null;
+  /** Plates on it that are still in play (cancelled dishes left out). */
+  count: number;
+}
+
+/** The list under the ticket header for picking which printed KOT to print again (shown when the ticket has several). */
+function ReprintList({ rounds, onReprint }: { rounds: ReprintRound[]; onReprint: (round: number) => void }) {
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-slate-100 bg-slate-50/70 px-3 py-2">
+      <p className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">Reprint KOT · same token</p>
+      {rounds.map((r) => (
+        <button
+          key={r.round}
+          type="button"
+          onClick={() => onReprint(r.round)}
+          className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-3 text-left text-sm font-semibold text-slate-800 hover:bg-slate-100"
+        >
+          <Printer size={16} className="text-slate-500" aria-hidden="true" />
+          <span>
+            {r.token != null ? `Token ${r.token}` : `Round ${r.round}`}
+            {r.token != null && <span className="ml-1.5 font-medium text-slate-400">Round {r.round}</span>}
+          </span>
+          <span className="ml-auto text-xs font-medium text-slate-500">
+            {r.count} item{r.count === 1 ? "" : "s"}
+          </span>
+        </button>
+      ))}
     </div>
   );
 }
@@ -192,7 +202,8 @@ export interface TicketActions {
   cancelToken: (group: KotQueueGroup) => void;
   bulk: (kind: "start" | "ready" | "serve", items: OrderItem[]) => Promise<unknown>;
   send: (orderId: string) => Promise<unknown> | void;
-  reprint: (orderId: string, round: number) => void;
+  /** Prints the KOT of a round again; with `itemId`, only that dish of it. */
+  reprint: (orderId: string, round: number, itemId?: string) => void;
   /** `token` makes it this ticket's priority only; the order's other tickets keep theirs. */
   setPriority: (orderId: string, priority: OrderPriority, token?: number | null) => Promise<unknown>;
 }
@@ -217,12 +228,26 @@ export function KotTicket({
 }) {
   const now = useNow(15_000);
   const [busy, setBusy] = useState<string | null>(null);
+  const [reprintOpen, setReprintOpen] = useState(false);
   const { order, items, tokenNumber } = group;
   const urgency = ticketUrgency(group, now);
   const style = URGENCY[urgency];
   const counts = ticketCounts(items);
+  // Plates whose own prep time has run out, for the collapsed summary.
+  const overdueCount = items.reduce((sum, i) => sum + (itemClock(i, now)?.state === "overdue" ? i.quantity : 0), 0);
   const since = sentAt(items);
-  const rounds = printedRounds(items);
+  const rounds = printedRounds(items).map((r) => ({
+    ...r,
+    count: items
+      .filter((i) => i.kotRound === r.round && i.status !== "cancelled")
+      .reduce((sum, i) => sum + i.quantity, 0),
+  }));
+  const several = rounds.length > 1;
+  const reprintLabel = several
+    ? "Reprint KOT — pick which one"
+    : rounds[0]?.token != null
+      ? `Reprint KOT · Token ${rounds[0].token}`
+      : "Reprint KOT";
   const label = orderLabel(order);
   const KindIcon = KIND_ICON[label.kind] ?? Armchair;
   const visible = filter === "all" ? items : items.filter((i) => itemFilter(i) === filter);
@@ -336,6 +361,7 @@ export function KotTicket({
                     counts.cooking && `${counts.cooking} cooking`,
                     counts.waiting && `${counts.waiting} waiting`,
                     counts.unsent && `${counts.unsent} not sent`,
+                    overdueCount > 0 && `${overdueCount} overdue`,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -348,8 +374,23 @@ export function KotTicket({
         <div className="flex shrink-0 flex-col items-end gap-1 pt-1.5">
           <Timer since={since} urgency={urgency} />
           <div className="flex items-center">
+            {/* Reprint KOT: the same size as the priority button. One printed KOT prints again on a tap; with several
+                it opens a list under the header to pick which one. */}
             {rounds.length > 0 && (
-              <TicketMenu rounds={rounds} onReprint={(round) => actions.reprint(order._id, round)} />
+              <button
+                type="button"
+                aria-label={reprintLabel}
+                title={reprintLabel}
+                aria-expanded={several ? reprintOpen : undefined}
+                className={`mr-1 flex h-10 w-10 items-center justify-center rounded-lg border-2 transition-colors ${
+                  reprintOpen
+                    ? "border-slate-700 bg-slate-800 text-white"
+                    : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+                onClick={() => (several ? setReprintOpen((v) => !v) : actions.reprint(order._id, rounds[0].round))}
+              >
+                <Printer size={22} aria-hidden="true" />
+              </button>
             )}
             {/* A big icon button, easy to hit: its colour shows the priority; tap to cycle Normal, High, Rush. */}
             <button
@@ -385,6 +426,16 @@ export function KotTicket({
         </div>
       </div>
 
+      {several && reprintOpen && (
+        <ReprintList
+          rounds={rounds}
+          onReprint={(round) => {
+            setReprintOpen(false);
+            actions.reprint(order._id, round);
+          }}
+        />
+      )}
+
       <div id={panelId} hidden={collapsed} className={collapsed ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
         <ul className="min-h-0 flex-1 overflow-y-auto border-t border-slate-100">
           {plates.map(({ item, k, many }, index) => {
@@ -395,6 +446,7 @@ export function KotTicket({
             const state = itemFilter(item);
             const look = ITEM_STATE[state];
             const extras = [...(item.modifiers?.map((m) => m.label) ?? []), item.note].filter(Boolean).join(", ");
+            const clock = itemClock(item, now);
             return (
               <Fragment key={plateKey}>
               {newToken && (
@@ -404,7 +456,7 @@ export function KotTicket({
                 </li>
               )}
               <li
-                className={`flex items-start gap-3 border-b border-l-4 border-b-slate-100 py-2.5 pr-3 pl-3 last:border-b-0 ${look.border} ${look.row}`}
+                className={`flex flex-wrap items-start gap-x-3 gap-y-1.5 border-b border-l-4 border-b-slate-100 py-2.5 pr-3 pl-3 last:border-b-0 ${look.border} ${look.row}`}
               >
                 <span className="w-8 shrink-0 pt-0.5 text-lg leading-none font-bold text-slate-900 tabular-nums">
                   1×
@@ -471,6 +523,15 @@ export function KotTicket({
                       Serve
                     </Button>
                   )}
+                  {item.kotRound != null && item.status !== "cancelled" && (
+                    <IconButton
+                      size="sm"
+                      icon={Printer}
+                      variant="outline"
+                      label={`Print KOT for ${item.quantity > 1 ? `${item.quantity} × ` : ""}${item.foodName} only`}
+                      onClick={() => actions.reprint(order._id, item.kotRound as number, item._id)}
+                    />
+                  )}
                   {canCancel && (
                     <IconButton
                       size="sm"
@@ -481,6 +542,13 @@ export function KotTicket({
                     />
                   )}
                 </div>
+                {/* The dish's time, how late it is and its prep time: one line of its own under the whole row, as wide
+                    as the ticket, so they stay together on a phone too. */}
+                {clock && (
+                  <div className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 pl-11">
+                    <ItemClockChip clock={clock} />
+                  </div>
+                )}
               </li>
               </Fragment>
             );
