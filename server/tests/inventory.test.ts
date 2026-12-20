@@ -129,6 +129,24 @@ describe("purchases", () => {
 });
 
 describe("consumption follows the kitchen", () => {
+  it("keeps recipe quantities typed in another unit to six decimals (2 eggs of an item counted in dozens)", async () => {
+    // A dish and items of its own, so the recipes the later tests rely on are left alone.
+    const egg = await api().post(inv("/items")).set(bearer(owner)).send({ name: "Egg", unit: "dozen" });
+    const salt = await api().post(inv("/items")).set(bearer(owner)).send({ name: "Pinch of salt", unit: "kg" });
+    const res = await api()
+      .put(inv(`/recipes/${world.food.hidden}`))
+      .set(bearer(owner))
+      .send({
+        lines: [
+          { stockItemId: egg.body._id, quantity: 0.166667 },
+          { stockItemId: salt.body._id, quantity: 0.0005 },
+        ],
+      });
+    expect(res.status).toBe(200);
+    expect(res.body.recipe.lines.map((l: { quantity: number }) => l.quantity)).toEqual([0.166667, 0.0005]);
+    await api().put(inv(`/recipes/${world.food.hidden}`)).set(bearer(owner)).send({ lines: [], modifierLines: [] });
+  });
+
   it("selling 10 filter coffees uses exactly the recipe amounts", async () => {
     await counterOrder(owner, [{ foodItemId: world.food.coffee, quantity: 10 }]);
     expect((await onHand("Milk")).onHand).toBe(8500);

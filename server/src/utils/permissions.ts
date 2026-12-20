@@ -25,6 +25,7 @@ export const MODULES = {
   dayClose: "Shifts & Day Close",
   printing: "Printers & Stations",
   inventory: "Inventory",
+  godown: "Godown (backup store)",
   customers: "Customers & Loyalty",
   bookings: "Table Bookings",
   pos: "POS Billing",
@@ -41,9 +42,11 @@ export const MODULES = {
 
 /**
  * Pages that used to be covered by another module. Logins saved before these existed (modulesVersion
- * below 2) get the parent's level for them, so nobody loses a page; saving a login's access from the
- * Admin Users page makes every level explicit. These keys only decide which pages are shown: the
- * data behind them is still protected by the parent module's own checks.
+ * below 2, or below 3 for `godown`) get the parent's level for them, so nobody loses a page; saving a
+ * login's access from the Admin Users page makes every level explicit. Except for `godown`, these keys
+ * only decide which pages are shown: the data behind them is still protected by the parent module's own
+ * checks. `godown` also hides the godown's stock, history and moves from a login that has no access to
+ * it (the inventory service checks it with `levelFor`).
  */
 export const MODULE_PARENT: Partial<Record<ModuleKey, ModuleKey>> = {
   pos: "orders",
@@ -52,21 +55,36 @@ export const MODULE_PARENT: Partial<Record<ModuleKey, ModuleKey>> = {
   qrCodes: "tables",
   banners: "landing",
   refunds: "orders",
+  godown: "inventory",
 };
 
-export const CURRENT_MODULES_VERSION = 2;
+/** The modules version in which a child module appeared (2 unless listed): older logins inherit the parent's level. */
+const MODULE_SINCE: Partial<Record<ModuleKey, number>> = { godown: 3 };
+
+export const CURRENT_MODULES_VERSION = 3;
 
 export function effectivePermissions(admin: {
   permissions?: Map<string, PermissionLevel>;
   modulesVersion?: number;
 }): Record<string, PermissionLevel> {
   const result: Record<string, PermissionLevel> = Object.fromEntries(admin.permissions ?? []);
-  if ((admin.modulesVersion ?? 1) < CURRENT_MODULES_VERSION) {
-    for (const [child, parent] of Object.entries(MODULE_PARENT)) {
-      if (!result[child] && result[parent as string]) result[child] = result[parent as string];
+  const version = admin.modulesVersion ?? 1;
+  for (const [child, parent] of Object.entries(MODULE_PARENT)) {
+    if (version < (MODULE_SINCE[child as ModuleKey] ?? 2) && !result[child] && result[parent as string]) {
+      result[child] = result[parent as string];
     }
   }
   return result;
+}
+
+/** What a login may do in a module (the owner may do everything), or null for no access. */
+export function levelFor(
+  admin: { isOwner?: boolean; permissions?: Map<string, PermissionLevel>; modulesVersion?: number } | null | undefined,
+  module: ModuleKey
+): PermissionLevel | null {
+  if (!admin) return null;
+  if (admin.isOwner) return "edit";
+  return effectivePermissions(admin)[module] ?? null;
 }
 
 export const MODULE_KEYS = Object.keys(MODULES) as ModuleKey[];

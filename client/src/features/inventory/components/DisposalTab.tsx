@@ -6,7 +6,7 @@ import { DATE, MONEY, sheet } from "../../../shared/export/excel";
 import { ExcelButton } from "../../../shared/ui/ExcelButton";
 import { Badge, Button, Card, ErrorText, Input, Select, TableWrap } from "../../../shared/ui/ui";
 import { DISPOSAL_REASON_LABEL, daysAgo, isoDate, matchesSearch, qty, rupees, STORE_LABEL, unitShort } from "../format";
-import { useCreateDisposal, useDisposals, useGodownOn, useStockItems } from "../queries";
+import { useCreateDisposal, useDisposals, useGodownAccess, useGodownOn, useStockItems } from "../queries";
 
 const NO_ITEMS: StockItem[] = [];
 const NO_ROWS: DisposalRow[] = [];
@@ -20,6 +20,9 @@ export function DisposalTab({ canEdit, search = "" }: { canEdit: boolean; search
   const list = useDisposals({ from, to });
   const create = useCreateDisposal();
   const godownOn = useGodownOn();
+  // Throwing away from the godown needs edit access to it; a login that may only view it can still see the records.
+  const godownAccess = useGodownAccess();
+  const godownEditable = godownOn && godownAccess === "edit";
   const [store, setStore] = useState<StockStore>("kitchen");
   // The search finds a record by its item, reason, note or who did it.
   const searching = search.trim() !== "";
@@ -49,7 +52,7 @@ export function DisposalTab({ canEdit, search = "" }: { canEdit: boolean; search
         stockItemId,
         quantity: amount,
         reason,
-        ...(godownOn && { store }),
+        ...(godownEditable && { store }),
         note: note.trim() || undefined,
       });
       setDone(`${qty(row.quantity, row.unit)} ${row.name} disposed of (${rupees(row.value)})`);
@@ -69,7 +72,7 @@ export function DisposalTab({ canEdit, search = "" }: { canEdit: boolean; search
             Record stock that is thrown away or sent back. It comes off the stock on hand at its average cost.
           </p>
           <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={submit}>
-            {godownOn && (
+            {godownEditable && (
               <label className="text-sm font-medium text-slate-700">
                 Thrown away from
                 <Select className="mt-1" value={store} onChange={(e) => setStore(e.target.value as StockStore)}>
@@ -84,7 +87,7 @@ export function DisposalTab({ canEdit, search = "" }: { canEdit: boolean; search
                 <option value="">Choose an item</option>
                 {items.map((i) => (
                   <option key={i._id} value={i._id}>
-                    {i.name} ({qty(held(i), i.unit)} {godownOn ? `in the ${STORE_LABEL[store].toLowerCase()}` : "in stock"})
+                    {i.name} ({qty(held(i), i.unit)} {godownEditable ? `in the ${STORE_LABEL[store].toLowerCase()}` : "in stock"})
                   </option>
                 ))}
               </Select>

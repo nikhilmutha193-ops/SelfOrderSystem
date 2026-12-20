@@ -21,6 +21,7 @@ import {
   useCreatePurchase,
   useCreateStockItem,
   useDeleteStockItem,
+  useGodownAccess,
   useGodownOn,
   useInventorySettings,
   useLedger,
@@ -341,6 +342,7 @@ export function BuyStockForm({
   // Left to the server, a purchase goes into the godown when one is kept: say so, as the shelf count won't change.
   const godownKept = useInventorySettings().data?.godown ?? false;
   const hintGodown = store === undefined && godownKept;
+  const seesGodown = useGodownAccess() !== "none";
   const unitWord = purchaseWord(item);
   const [quantity, setQuantity] = useState("");
   const [price, setPrice] = useState(item.avgCost > 0 ? String(item.avgCost * item.purchaseFactor) : "");
@@ -397,7 +399,9 @@ export function BuyStockForm({
       </Button>
       {hintGodown && (
         <p className="w-full text-xs text-slate-500">
-          This goes into the godown. Move it to the kitchen from the Godown tab.
+          {seesGodown
+            ? "This goes into the godown. Move it to the kitchen from the Godown tab."
+            : "This goes into the godown, which someone else looks after. Ask them to move what the kitchen needs."}
         </p>
       )}
       <div className="w-full">
@@ -446,6 +450,8 @@ export function StockTab({
   const disposables = category === "disposable";
   const items = useStockItems();
   const godownOn = useGodownOn();
+  const godownAccess = useGodownAccess();
+  const canEditGodown = canEdit && godownAccess === "edit";
   const settings = useInventorySettings();
   const saveSettings = useSaveInventorySettings();
   const create = useCreateStockItem();
@@ -511,11 +517,11 @@ export function StockTab({
               </label>
             </div>
             )}
-            {!disposables && (
+            {!disposables && godownAccess !== "none" && (
               <div className="mt-2 flex items-center gap-3" data-tour="godown-switch">
                 <Switch
                   id="godown-on"
-                  disabled={!canEdit || saveSettings.isPending}
+                  disabled={!canEditGodown || saveSettings.isPending}
                   checked={settings.data?.godown ?? false}
                   onChange={(v) =>
                     run(

@@ -112,6 +112,8 @@ export interface InventorySettings {
   autoSoldOut: boolean;
   /** Whether a godown (backup store) is kept next to the kitchen's stock. */
   godown: boolean;
+  /** What this login may do with the godown (Admin Users → Godown): none hides it, view shows it, edit changes it. */
+  godownAccess: "none" | "view" | "edit";
 }
 
 /** When an item was last counted, what was found and how far it was from the system stock. */
@@ -202,7 +204,7 @@ export const inventoryApi = {
   saveDisposableRules: (rules: DisposableRule[]) =>
     api.put<{ rules: DisposableRule[] }>("/inventory/disposable-rules", { rules }).then((res) => res.data),
   settings: () => api.get<InventorySettings>("/inventory/settings").then((res) => res.data),
-  saveSettings: (patch: Partial<InventorySettings>) =>
+  saveSettings: (patch: Partial<Pick<InventorySettings, "autoSoldOut" | "godown">>) =>
     api.put<InventorySettings>("/inventory/settings", patch).then((res) => res.data),
   transfers: (range: DateRange) =>
     api

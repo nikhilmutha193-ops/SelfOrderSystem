@@ -23,7 +23,7 @@ import { PurchasesTab } from "../components/PurchasesTab";
 import { RecipesTab } from "../components/RecipesTab";
 import { ReportsTab } from "../components/ReportsTab";
 import { StockTab } from "../components/StockTab";
-import { useGodownOn } from "../queries";
+import { useGodownAccess, useGodownOn } from "../queries";
 
 const TABS = [
   { value: "stock", label: "Stock", icon: Package },
@@ -51,7 +51,16 @@ const SEARCH_HINT: Record<TabKey, string> = {
 const GUIDE_CLOSED_KEY = "selforder_inventory_guide_closed";
 
 /** The short guide: it folds up to its heading and opens again, and is never taken off the page. */
-function GuideCard({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+function GuideCard({
+  open,
+  onToggle,
+  godown,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  /** False for a login that has no access to the godown: its guide says nothing about it. */
+  godown: boolean;
+}) {
   return (
     <div className="rounded-lg border border-sky-200 bg-sky-50 text-sm text-sky-900">
       <button
@@ -70,6 +79,7 @@ function GuideCard({ open, onToggle }: { open: boolean; onToggle: () => void }) 
           <b>Stock</b>: add the ingredients you buy. Setting the "Bought in" unit is optional - it just labels how
           much you get for the money, the app always tracks the actual count.
         </li>
+        {godown && (
         <li>
           <b>Godown</b>: a backup store for bulk stock (switch on <i>Keep a godown</i> on the Stock tab). Purchases go into
           the godown; use <b>Move to kitchen</b> to take over what the kitchen needs. Dishes, the Stock count and the{" "}
@@ -77,6 +87,7 @@ function GuideCard({ open, onToggle }: { open: boolean; onToggle: () => void }) 
           even if the godown has plenty. A dish is sold out only when both stores are out. Correct the godown with{" "}
           <b>Update stock</b>.
         </li>
+        )}
         <li>
           <b>Recipes</b>: give each dish its ingredients so stock goes down automatically when a KOT is sent - dishes
           without a recipe never touch stock. The same place holds the dish's <b>cost</b>: it is worked out from the
@@ -92,17 +103,17 @@ function GuideCard({ open, onToggle }: { open: boolean; onToggle: () => void }) 
           no need to work out wastage vs. adjustment yourself.
         </li>
         <li>
-          <b>Purchases</b>: record what you bought and at what price - this is what keeps the average cost accurate.
-          With a godown it goes into the godown. A wrong purchase can be deleted from the register: the stock it added
-          comes back out.
+          <b>Purchases</b>: record what you bought and at what price - this is what keeps the average cost accurate.{" "}
+          {godown ? "With a godown it goes into the godown. " : ""}A wrong purchase can be deleted from the register: the
+          stock it added comes back out.
         </li>
         <li>
           <b>Stock count</b>: for a full physical count of everything at once, e.g. weekly or month-end, or one item at a
           time with the Save button on its row. Each item shows when it was last counted, and the list can be sorted.
         </li>
         <li>
-          <b>Search</b>: the box under the tabs narrows the list on every tab (Stock, Godown, Recipes, Purchases, Stock
-          count, Disposables and Reports); what you type stays when you change tab.
+          <b>Search</b>: the box under the tabs narrows the list on every tab (Stock, {godown ? "Godown, " : ""}Recipes,
+          Purchases, Stock count, Disposables and Reports); what you type stays when you change tab.
         </li>
         <li>
           <b>Disposables</b>: plates, plastic cups and cutlery. Use <b>Add stock</b> on an item to enter how many you
@@ -125,7 +136,12 @@ export default function Inventory() {
   const [params, setParams] = useSearchParams();
   // The Godown tab only shows once a godown is kept (or while stock is still in it).
   const godownOn = useGodownOn();
+  // Changing the godown needs its own access (Admin Users → Godown); a login that only views it can look.
+  const godownAccess = useGodownAccess();
+  const canEditGodown = canEdit && godownAccess === "edit";
   const tabs = TABS.filter((t) => t.value !== "godown" || godownOn);
+  // A login with no godown access is not told the godown exists (guide, tour); the server hides its data too.
+  const godownVisible = godownAccess !== "none";
   const tab = (tabs.find((t) => t.value === params.get("tab"))?.value ?? "stock") as TabKey;
   // One search box for every tab: what is typed stays when the tab changes.
   const [search, setSearch] = useState("");
@@ -155,7 +171,7 @@ export default function Inventory() {
         target: "inventory-tabs",
         title: "The tabs",
         description:
-          "Stock: your ingredients and updating what's on the shelf. Godown (when you keep one): a backup store for bulk stock that you move to the kitchen as needed. Recipes: give each dish its ingredients and its cost (from the recipe, or your own cost per plate). Purchases: record what you bought and at what price. Stock count: a full physical count at once, or one item at a time. Disposables: plates, plastic cups and cutlery, used up by your order rules, plus a record of stock thrown away. Reports: usage, purchases and food cost.",
+          `Stock: your ingredients and updating what's on the shelf. ${godownVisible ? "Godown (when you keep one): a backup store for bulk stock that you move to the kitchen as needed. " : ""}Recipes: give each dish its ingredients and its cost (from the recipe, or your own cost per plate). Purchases: record what you bought and at what price. Stock count: a full physical count at once, or one item at a time. Disposables: plates, plastic cups and cutlery, used up by your order rules, plus a record of stock thrown away. Reports: usage, purchases and food cost.`,
       },
       {
         target: "inventory-search",
@@ -163,14 +179,18 @@ export default function Inventory() {
         description:
           "Under the tabs: type a name to narrow the list on whichever tab is open. What you typed stays when you change tab; clear it to see everything again.",
       },
-      {
-        target: "godown-switch",
-        title: "A godown for bulk stock",
-        description:
-          "Switch on Keep a godown to get a Godown tab: every purchase goes into it, you move what the kitchen needs over, and see what was moved. Dishes, the Stock count and the running-low alert use only the kitchen's stock.",
-      },
+      ...(godownVisible
+        ? [
+            {
+              target: "godown-switch",
+              title: "A godown for bulk stock",
+              description:
+                "Switch on Keep a godown to get a Godown tab: every purchase goes into it, you move what the kitchen needs over, and see what was moved. Dishes, the Stock count and the running-low alert use only the kitchen's stock.",
+            },
+          ]
+        : []),
     ],
-    []
+    [godownVisible]
   );
   usePageTour(tourSteps);
 
@@ -180,7 +200,7 @@ export default function Inventory() {
         title="Inventory"
         description="Ingredients, recipes and purchases. Stock goes down when a KOT is sent and comes back if an item is cancelled before cooking."
       />
-      <GuideCard open={guideOpen} onToggle={toggleGuide} />
+      <GuideCard open={guideOpen} onToggle={toggleGuide} godown={godownVisible} />
       <div data-tour="inventory-tabs">
         <Tabs<TabKey>
           value={tab}
@@ -197,7 +217,7 @@ export default function Inventory() {
         />
       </div>
       {tab === "stock" && <StockTab canEdit={canEdit} search={search} />}
-      {tab === "godown" && <GodownTab canEdit={canEdit} search={search} />}
+      {tab === "godown" && <GodownTab canEdit={canEditGodown} search={search} />}
       {tab === "recipes" && <RecipesTab canEdit={canEdit} search={search} />}
       {tab === "purchases" && <PurchasesTab canEdit={canEdit} search={search} />}
       {tab === "counts" && <CountsTab canEdit={canEdit} search={search} />}

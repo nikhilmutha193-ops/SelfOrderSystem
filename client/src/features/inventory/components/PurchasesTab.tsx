@@ -12,6 +12,7 @@ import {
   useCreatePurchase,
   useCreateVendor,
   useDeletePurchase,
+  useGodownAccess,
   useGodownOn,
   useInventorySettings,
   usePurchases,
@@ -79,6 +80,7 @@ export function PurchasesTab({ canEdit, search = "" }: { canEdit: boolean; searc
   const vendors = useVendors().data ?? NO_VENDORS;
   const create = useCreatePurchase();
   const godownOn = useGodownOn();
+  const seesGodown = useGodownAccess() !== "none";
   // While a godown is kept, the server puts every purchase into it (the kitchen is stocked by moving stock over).
   const buysIntoGodown = useInventorySettings().data?.godown ?? false;
   const wide = useMediaQuery("(min-width: 768px)");
@@ -106,7 +108,7 @@ export function PurchasesTab({ canEdit, search = "" }: { canEdit: boolean; searc
     setDeleteError(null);
     const ok = await confirmDialog({
       title: "Delete this purchase?",
-      message: `${p.vendorName || "No vendor"}${p.invoiceRef ? ` · ${p.invoiceRef}` : ""} · ${rupees(p.total)} (${itemsText(p)}). The stock it added is taken back out of the ${p.store === "godown" ? "godown" : "kitchen"} and the entry is removed from the register. This can't be undone.`,
+      message: `${p.vendorName || "No vendor"}${p.invoiceRef ? ` · ${p.invoiceRef}` : ""} · ${rupees(p.total)} (${itemsText(p)}). The stock it added is taken back out of ${seesGodown ? `the ${p.store === "godown" ? "godown" : "kitchen"}` : "stock"} and the entry is removed from the register. This can't be undone.`,
       confirmLabel: "Delete purchase",
     });
     if (!ok) return;
@@ -157,7 +159,9 @@ export function PurchasesTab({ canEdit, search = "" }: { canEdit: boolean; searc
           <h2 className={`${buysIntoGodown ? "mb-1" : "mb-4"} text-base font-semibold text-slate-900`}>Record a purchase</h2>
           {buysIntoGodown && (
             <p className="mb-4 text-sm text-slate-500" data-testid="purchase-into-godown">
-              Purchases go into the godown. Move what the kitchen needs over from the Godown tab.
+              {seesGodown
+                ? "Purchases go into the godown. Move what the kitchen needs over from the Godown tab."
+                : "Purchases go into the godown, which someone else looks after. Ask them to move what the kitchen needs."}
             </p>
           )}
           <form className="flex flex-col gap-3" onSubmit={submit}>

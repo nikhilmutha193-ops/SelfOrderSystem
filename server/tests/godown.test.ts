@@ -37,15 +37,15 @@ beforeAll(async () => {
 describe("turning the godown on", () => {
   it("is off to begin with and is switched on or off on its own, apart from automatic sold-out", async () => {
     const before = await api().get(inv("/settings")).set(bearer(owner));
-    expect(before.body).toEqual({ autoSoldOut: false, godown: false });
+    expect(before.body).toEqual({ autoSoldOut: false, godown: false, godownAccess: "edit" });
 
     const on = await api().put(inv("/settings")).set(bearer(owner)).send({ godown: true });
     expect(on.status).toBe(200);
-    expect(on.body).toEqual({ autoSoldOut: false, godown: true });
+    expect(on.body).toEqual({ autoSoldOut: false, godown: true, godownAccess: "edit" });
 
     // The old call that only sent autoSoldOut still works and leaves the godown as it was.
     const sold = await api().put(inv("/settings")).set(bearer(owner)).send({ autoSoldOut: true });
-    expect(sold.body).toEqual({ autoSoldOut: true, godown: true });
+    expect(sold.body).toEqual({ autoSoldOut: true, godown: true, godownAccess: "edit" });
 
     expect((await api().put(inv("/settings")).set(bearer(owner)).send({})).status).toBe(400);
     expect((await api().put(inv("/settings")).set(bearer(owner)).send({ godown: "yes" })).status).toBe(400);

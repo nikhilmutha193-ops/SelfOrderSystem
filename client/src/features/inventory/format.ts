@@ -27,6 +27,32 @@ export const STOCK_UNIT_OPTIONS: {
   { value: "bunch", label: "bunches", short: "bunch", group: "Count", purchaseUnit: "", purchaseFactor: 1, means: "Leaves and herbs sold in bunches", example: "Coriander, 8 bunches", words: "bunch, bunches" },
 ];
 
+/**
+ * The units a quantity can be typed in for an item counted in `unit`, each with how many of the item's own unit one of
+ * it is: an item counted in ml can be typed in L (1 L = 1000 ml), one counted in kg in g, one counted in dozens in
+ * pieces. The first entry is always the item's own unit. Units with no family (packets, bottles ...) only have that one.
+ */
+export function entryUnits(unit: StockUnit): { value: StockUnit; short: string; factor: number }[] {
+  const own = { value: unit, short: unitShort(unit), factor: 1 };
+  const other = (value: StockUnit, factor: number) => ({ value, short: unitShort(value), factor });
+  switch (unit) {
+    case "g":
+      return [own, other("kg", 1000)];
+    case "kg":
+      return [own, other("g", 0.001)];
+    case "ml":
+      return [own, other("l", 1000)];
+    case "l":
+      return [own, other("ml", 0.001)];
+    case "pcs":
+      return [own, other("dozen", 12)];
+    case "dozen":
+      return [own, other("pcs", 1 / 12)];
+    default:
+      return [own];
+  }
+}
+
 /** The short form of a unit, for next to a number. */
 export function unitShort(unit: StockUnit | string): string {
   return STOCK_UNIT_OPTIONS.find((u) => u.value === unit)?.short ?? String(unit);

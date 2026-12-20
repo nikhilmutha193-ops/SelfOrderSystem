@@ -1,11 +1,21 @@
 import { useState } from "react";
 
-import type { RecipeLine, RecipeModifierLine, RecipeRow, StockItem } from "../../../lib/types";
+import type { RecipeLine, RecipeModifierLine, RecipeRow, StockItem, StockUnit } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { useMediaQuery } from "../../../shared/useMediaQuery";
 import { Badge, Button, Card, ErrorText, Input, Select, TableWrap } from "../../../shared/ui/ui";
-import { matchesSearch, rupees, unitShort } from "../format";
+import { matchesSearch, rupees } from "../format";
+import { QuantityField } from "./QuantityField";
 import { useRecipes, useSaveRecipe, useSetDishCost, useStockItems } from "../queries";
+
+/** A line being edited, with the unit its quantity is typed in (only while editing, never saved). */
+type EditLine = RecipeLine & { entry?: StockUnit };
+type EditExtra = RecipeModifierLine & { entry?: StockUnit };
+
+/** What is saved: the lines without the editing-only unit. */
+function plain<T extends { entry?: StockUnit }>(lines: T[]): Omit<T, "entry">[] {
+  return lines.map(({ entry: _entry, ...rest }) => rest);
+}
 
 const NO_ROWS: RecipeRow[] = [];
 const NO_ITEMS: StockItem[] = [];
@@ -29,7 +39,7 @@ function recipeSummary(row: RecipeRow, names: Map<string, StockItem>) {
  * Adds another dish's ingredients (times a number of portions) to the lines being edited. An ingredient both dishes use
  * is added up; one that is switched off in Inventory can't be picked in the editor, so it is left out and counted.
  */
-function addDishLines(current: RecipeLine[], other: RecipeLine[], portions: number, activeIds: Set<string>) {
+function addDishLines(current: EditLine[], other: RecipeLine[], portions: number, activeIds: Set<string>) {
   const lines = current.map((l) => ({ ...l }));
   let added = 0;
   let skipped = 0;
@@ -38,10 +48,10 @@ function addDishLines(current: RecipeLine[], other: RecipeLine[], portions: numb
       skipped++;
       continue;
     }
-    const quantity = Math.round(o.quantity * portions * 1000) / 1000;
+    const quantity = Math.round(o.quantity * portions * 1e6) / 1e6;
     const same = lines.find((l) => l.stockItemId === o.stockItemId);
     if (same) {
-      same.quantity = Math.round((same.quantity + quantity) * 1000) / 1000;
+      same.quantity = Math.round((same.quantity + quantity) * 1e6) / 1e6;
       same.key = same.key || o.key;
     } else {
       lines.push({ stockItemId: o.stockItemId, quantity, key: o.key });
@@ -161,13 +171,11 @@ function RecipeEditor({
   const [fromDish, setFromDish] = useState("");
   const [portions, setPortions] = useState("1");
   const [note, setNote] = useState<string | null>(null);
-  const [lines, setLines] = useState<RecipeLine[]>(row.recipe?.lines ?? []);
-  const [extras, setExtras] = useState<RecipeModifierLine[]>(row.recipe?.modifierLines ?? []);
+  const [lines, setLines] = useState<EditLine[]>(row.recipe?.lines ?? []);
+  const [extras, setExtras] = useState<EditExtra[]>(row.recipe?.modifierLines ?? []);
   const [error, setError] = useState<string | null>(null);
-  const unitOf = (id: string) => {
-    const unit = items.find((i) => i._id === id)?.unit;
-    return unit ? unitShort(unit) : "";
-  };
+  // The unit an ingredient is counted in (what the quantity is saved in); the quantity can be typed in another unit.
+  const unitOf = (id: string) => items.find((i) => i._id === id)?.unit ?? "pcs";
   const options = row.modifierGroups.flatMap((g) => g.options.map((o) => ({ groupName: g.name, label: o.label })));
   const first = items[0]?._id ?? "";
 
@@ -181,7 +189,9 @@ function RecipeEditor({
             aria-label="Ingredient"
             className="!w-48"
             value={line.stockItemId}
-            onChange={(e) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, stockItemId: e.target.value } : l)))}
+            onChange={(e) =>
+              setLines((ls) => ls.map((l, j) => (j === i ? { ...l, stockItemId: e.target.value, entry: undefined } : l)))
+            }
           >
             {items.map((item) => (
               <option key={item._id} value={item._id}>
@@ -189,18 +199,15 @@ function RecipeEditor({
               </option>
             ))}
           </Select>
-          <Input
-            aria-label="Quantity"
-            className="!w-28"
-            type="number"
-            min={0}
-            step="any"
-            value={line.quantity || ""}
-            onChange={(e) =>
-              setLines((ls) => ls.map((l, j) => (j === i ? { ...l, quantity: Number(e.target.value) } : l)))
-            }
+          <QuantityField
+            key={`${i}-${line.stockItemId}`}
+            label="Quantity"
+            unit={unitOf(line.stockItemId)}
+            value={line.quantity}
+            entry={line.entry}
+            onEntryChange={(entry) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, entry } : l)))}
+            onChange={(quantity) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, quantity } : l)))}
           />
-          <span className="w-8 text-sm text-slate-500">{unitOf(line.stockItemId)}</span>
           <label
             className="flex items-center gap-1 text-xs text-slate-600"
             title="The dish is sold out when this runs out"
@@ -321,7 +328,7 @@ function RecipeEditor({
                 className="!w-40"
                 value={line.stockItemId}
                 onChange={(e) =>
-                  setExtras((xs) => xs.map((x, j) => (j === i ? { ...x, stockItemId: e.target.value } : x)))
+                  setExtras((xs) => xs.map((x, j) => (j === i ? { ...x, stockItemId: e.target.value, entry: undefined } : x)))
                 }
               >
                 {items.map((item) => (
@@ -330,18 +337,16 @@ function RecipeEditor({
                   </option>
                 ))}
               </Select>
-              <Input
-                aria-label="Extra quantity"
+              <QuantityField
+                key={`${i}-${line.stockItemId}`}
+                label="Extra quantity"
                 className="!w-24"
-                type="number"
-                min={0}
-                step="any"
-                value={line.quantity || ""}
-                onChange={(e) =>
-                  setExtras((xs) => xs.map((x, j) => (j === i ? { ...x, quantity: Number(e.target.value) } : x)))
-                }
+                unit={unitOf(line.stockItemId)}
+                value={line.quantity}
+                entry={line.entry}
+                onEntryChange={(entry) => setExtras((xs) => xs.map((x, j) => (j === i ? { ...x, entry } : x)))}
+                onChange={(quantity) => setExtras((xs) => xs.map((x, j) => (j === i ? { ...x, quantity } : x)))}
               />
-              <span className="w-8 text-sm text-slate-500">{unitOf(line.stockItemId)}</span>
               <button
                 type="button"
                 className="text-xs text-red-600"
@@ -374,8 +379,8 @@ function RecipeEditor({
             try {
               await save.mutateAsync({
                 foodItemId: row.foodItemId,
-                lines,
-                modifierLines: extras,
+                lines: plain(lines),
+                modifierLines: plain(extras),
               });
               onDone();
             } catch (err) {

@@ -53,7 +53,25 @@ const PRESETS: { label: string; hint: string; permissions: Permissions; area: Lo
       messages: "view",
     },
   },
+  {
+    label: "Inventory manager",
+    area: "admin",
+    hint: "Looks after stock, recipes, purchases and counts, and sees and moves the godown (backup store).",
+    permissions: { inventory: "edit", godown: "edit" },
+  },
+  {
+    label: "Inventory staff (no godown)",
+    area: "admin",
+    hint: "Same Inventory access, but the godown (its stock, history and moves) is hidden from this login.",
+    permissions: { inventory: "edit" },
+  },
 ];
+
+// A line of help under a module's row, for the ones that need explaining.
+const MODULE_HINTS: Partial<Record<ModuleKey, string>> = {
+  godown:
+    "Works with Inventory. None hides the godown tab, its stock, history and moves; View shows them; Edit also lets this login move and change godown stock.",
+};
 
 function PresetButtons({
   onPick,
@@ -104,7 +122,10 @@ function PermissionGrid({
         const current = value[key] ?? "";
         return (
           <div key={key} className="flex items-center justify-between gap-3 border-b border-slate-100 py-2">
-            <span className="min-w-0 text-sm text-slate-700">{MODULES[key]}</span>
+            <div className="min-w-0">
+              <span className="text-sm text-slate-700">{MODULES[key]}</span>
+              {MODULE_HINTS[key] && <p className="mt-0.5 text-xs text-slate-500">{MODULE_HINTS[key]}</p>}
+            </div>
             <div role="radiogroup" aria-label={MODULES[key]} className="flex shrink-0 rounded-lg bg-slate-100 p-0.5">
               {LEVEL_OPTIONS.map((o) => {
                 const active = current === o.value;

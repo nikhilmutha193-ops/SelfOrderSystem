@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { can, useAdmin } from "../../lib/adminAuth";
 import { inventoryApi, type DateRange } from "./api";
 
 export const inventoryKeys = {
@@ -51,14 +52,22 @@ export const useInventorySettings = () =>
 export const useTransfers = (range: DateRange) =>
   useQuery({ queryKey: inventoryKeys.transfers(range), queryFn: () => inventoryApi.transfers(range) });
 
+/** What this login may do with the godown (set per login under Admin Users → Godown); the owner may do everything. */
+export function useGodownAccess(): "none" | "view" | "edit" {
+  const { profile } = useAdmin();
+  if (can(profile, "godown", "edit")) return "edit";
+  return can(profile, "godown") ? "view" : "none";
+}
+
 /**
  * Whether the godown (backup store) shows up. It does once it is switched on, and also while any stock is left in it,
- * so switching it off can never hide stock that is still there.
+ * so switching it off can never hide stock that is still there. A login with no access to the godown never sees it.
  */
 export function useGodownOn() {
+  const access = useGodownAccess();
   const enabled = useInventorySettings().data?.godown ?? false;
   const items = useStockItems().data;
-  return enabled || !!items?.some((i) => i.godownOnHand !== 0);
+  return access !== "none" && (enabled || !!items?.some((i) => i.godownOnHand !== 0));
 }
 
 function useInventoryMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
