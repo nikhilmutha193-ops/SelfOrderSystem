@@ -33,6 +33,8 @@ export interface IOrderItem {
   readyAt: Date | null;
   /** When the kitchen served the dish (or marked it ready with no Served step). Not set by paying or an offline sync. */
   servedAt: Date | null;
+  /** The dish has no station, so it skipped the kitchen: no KOT was made for it and it was marked served when sent. */
+  servedDirect?: boolean;
   cancelReason?: string;
   cancelNote?: string;
   complimentary?: boolean;
@@ -81,6 +83,7 @@ const orderItemSchema = new Schema<IOrderItem>(
     preparingAt: { type: Date, default: null },
     readyAt: { type: Date, default: null },
     servedAt: { type: Date, default: null },
+    servedDirect: { type: Boolean },
     cancelReason: { type: String },
     complimentary: { type: Boolean, default: false },
     freeQty: { type: Number, default: 0, min: 0 },

@@ -5,6 +5,7 @@ import type { DeliveryProvider, ItemCancelReason, PaymentMethod } from "../../li
 import {
   ordersApi,
   type CustomerInput,
+  type AdjustmentInput,
   type DiscountInput,
   type InvoiceRegisterFilters,
   type NewOrderLine,
@@ -181,6 +182,12 @@ export function useTransferOrder() {
 export function useSetDiscount() {
   return useOrderMutation(({ orderId, input }: { orderId: string; input: DiscountInput | null }) =>
     input ? ordersApi.setDiscount(orderId, input) : ordersApi.removeDiscount(orderId)
+  );
+}
+
+export function useSetAdjustment() {
+  return useOrderMutation(({ orderId, input }: { orderId: string; input: AdjustmentInput | null }) =>
+    input ? ordersApi.setAdjustment(orderId, input) : ordersApi.removeAdjustment(orderId)
   );
 }
 

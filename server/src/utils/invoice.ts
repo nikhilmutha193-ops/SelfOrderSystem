@@ -23,6 +23,8 @@ export interface InvoiceTotals {
   taxableAmount: number;
   taxLines: InvoiceTaxLine[];
   roundOff: number;
+  /** A manual correction in whole rupees, added after tax and round off. It is already inside grandTotal. */
+  adjustment: number;
   grandTotal: number;
 }
 
@@ -37,6 +39,8 @@ export interface PricingInput {
   flatPackaging?: number;
   /** Staff removed packaging from this bill. */
   packagingWaived?: boolean;
+  /** A manual correction to the amount to pay (whole rupees, + or -). It never takes the total below zero. */
+  adjustment?: number;
 }
 
 export function manualDiscountAmount(
@@ -99,7 +103,10 @@ export function computeInvoiceTotals(
   }));
 
   const exactTotal = round2(taxableAmount + taxLines.reduce((sum, t) => sum + t.amount, 0));
-  const grandTotal = Math.round(exactTotal);
+  const payable = Math.round(exactTotal);
+  // A correction made by hand changes what is paid by exactly its amount; tax and round off stay as worked out.
+  const adjustment = Math.max(Math.round(input.adjustment ?? 0), -payable);
+  const grandTotal = payable + adjustment;
 
   return {
     subtotal: rawSubtotal,
@@ -113,7 +120,8 @@ export function computeInvoiceTotals(
     extraCharges,
     taxableAmount,
     taxLines,
-    roundOff: round2(grandTotal - exactTotal),
+    roundOff: round2(payable - exactTotal),
+    adjustment,
     grandTotal,
   };
 }

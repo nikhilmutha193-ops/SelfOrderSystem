@@ -38,6 +38,7 @@ export function kioskReceiptHtml(detail: OrderDetailResponse, restaurantName: st
       ${(totals.packagingCharge ?? 0) > 0 ? `<tr><td>Packaging</td><td class="r">${money(totals.packagingCharge!)}</td></tr>` : ""}
       ${taxes}
       ${totals.roundOff ? `<tr><td>Round off</td><td class="r">${money(totals.roundOff)}</td></tr>` : ""}
+      ${totals.adjustment ? `<tr><td>Adjustment</td><td class="r">${money(totals.adjustment)}</td></tr>` : ""}
       <tr class="total"><td>Total</td><td class="r">${money(totals.grandTotal)}</td></tr>
     </table>
     ${order.invoiceNumber ? `<p>Bill ${escape(order.invoiceNumber)}</p>` : ""}

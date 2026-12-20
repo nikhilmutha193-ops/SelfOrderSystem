@@ -77,7 +77,7 @@ import {
   useSetServiceCharge,
   useVoidBill,
 } from "../queries";
-import { orderStatusBadge, orderTypeLabel } from "../status";
+import { itemRefundMark, orderStatusBadge, orderTypeLabel, refundAmounts } from "../status";
 
 type BillDialog = "reopen" | "cancelBill" | "void" | null;
 
@@ -222,8 +222,16 @@ export default function OrderDetail({
     if (printing?.printersConfigured) {
       try {
         const result = await printTicket.mutateAsync(orderId);
-        if (!result.round) setActionError(result.message || "No new items to send to the kitchen");
-        else setNotice(`KOT T${result.tokenNumber} sent to the kitchen printers`);
+        if (!result.round) {
+          // Dishes with no station make no KOT; they were marked served instead.
+          if (result.servedDirect) setNotice(result.message ?? "Marked served");
+          else setActionError(result.message || "No new items to send to the kitchen");
+        } else {
+          setNotice(
+            `KOT T${result.tokenNumber} sent to the kitchen printers` +
+              (result.servedDirect ? ` · ${result.servedDirect} served without a KOT (no station)` : "")
+          );
+        }
       } catch (err) {
         setActionError(extractErrorMessage(err));
       }
@@ -234,7 +242,8 @@ export default function OrderDetail({
       const result = await printTicket.mutateAsync(orderId);
       if (!result.round) {
         pdfTab?.close();
-        setActionError(result.message || "No new items to send to the kitchen");
+        if (result.servedDirect) setNotice(result.message ?? "Marked served");
+        else setActionError(result.message || "No new items to send to the kitchen");
         return;
       }
       const round = result.round;
@@ -389,7 +398,7 @@ export default function OrderDetail({
       : null;
 
   // Items not yet sent to the kitchen (their KOT round is still unassigned).
-  const pendingToSend = items.filter((i) => i.kotRound == null && i.status !== "cancelled");
+  const pendingToSend = items.filter((i) => i.kotRound == null && i.status === "pending");
   const pendingCount = pendingToSend.reduce((sum, i) => sum + i.quantity, 0);
   // Printed rounds, each with its token, newest first - for reprinting.
   const printedRounds = Array.from(
@@ -469,11 +478,21 @@ export default function OrderDetail({
                     </p>
                   )}
                   <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <Badge tone={STATUS_TONE[item.status]} dot>
-                      {item.status.charAt(0).toUpperCase() + item.status.slice(1)}
-                    </Badge>
+                    {itemRefundMark(item) ? (
+                      <Badge tone="red" dot>
+                        {itemRefundMark(item)}
+                      </Badge>
+                    ) : (
+                      <Badge tone={STATUS_TONE[item.status]} dot>
+                        {item.status.charAt(0).toUpperCase() + item.status.slice(1)}
+                      </Badge>
+                    )}
                     <span className="text-xs text-slate-400">
-                      {item.kotRound != null ? `KOT round ${item.kotRound}` : "Not sent"}
+                      {item.kotRound != null
+                        ? `KOT round ${item.kotRound}`
+                        : item.servedDirect
+                          ? "No kitchen ticket"
+                          : "Not sent"}
                     </span>
                   </div>
                 </div>
@@ -665,6 +684,7 @@ export default function OrderDetail({
       {(order.refundedTotal ?? 0) > 0 && (
         <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">
           Refunded ₹{(order.refundedTotal ?? 0).toFixed(2)} on this bill
+          {refundAmounts(order) && ` · kept ₹${refundAmounts(order)!.net.toFixed(2)}`}
         </p>
       )}
       {order.status === "open" && (
@@ -784,6 +804,14 @@ export default function OrderDetail({
             <dt>Round off</dt>
             <dd className="tabular-nums">
               {totals.roundOff > 0 ? "+" : "-"}₹{Math.abs(totals.roundOff).toFixed(2)}
+            </dd>
+          </div>
+        )}
+        {(totals.adjustment ?? 0) !== 0 && (
+          <div className="flex justify-between text-slate-600" title={order.adjustment?.reason}>
+            <dt>Adjustment</dt>
+            <dd className="tabular-nums">
+              {totals.adjustment! > 0 ? "+" : "-"}₹{Math.abs(totals.adjustment!).toFixed(2)}
             </dd>
           </div>
         )}

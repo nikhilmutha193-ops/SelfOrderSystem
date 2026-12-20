@@ -98,14 +98,17 @@ export function CustomerPanel({
   order,
   compact = false,
 }: {
-  order: Pick<Order, "_id" | "status" | "invoiceNumber">;
+  order: Pick<Order, "_id" | "status" | "invoiceNumber"> & Partial<Pick<Order, "customerPhone">>;
   compact?: boolean;
 }) {
   const data = useOrderCustomer(order._id).data;
   const attach = useAttachCustomer();
   const redeem = useRedeemPoints();
   const remove = useRemoveRedemption();
-  const [phone, setPhone] = useState("");
+  // A number already on the order (typed with the coupon, or by the guest who skipped their name) is shown, so the
+  // name can be added and the guest becomes a customer.
+  const [typedPhone, setPhone] = useState<string | null>(null);
+  const phone = typedPhone ?? order.customerPhone ?? "";
   const [name, setName] = useState("");
   const [points, setPoints] = useState("");
   const [changing, setChanging] = useState(false);
@@ -179,7 +182,7 @@ export function CustomerPanel({
                   name: name.trim() || undefined,
                 }),
               () => {
-                setPhone("");
+                setPhone(null);
                 setName("");
                 setChanging(false);
               },

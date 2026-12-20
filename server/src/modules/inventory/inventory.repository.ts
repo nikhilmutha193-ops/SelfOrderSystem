@@ -8,7 +8,7 @@ import Order, { IOrder } from "../../models/Order";
 import Restaurant, { IDisposableRule } from "../../models/Restaurant";
 import StockCount, { IStockCount } from "../../models/StockCount";
 import StockItem, { IStockItem } from "../../models/StockItem";
-import StockMovement, { IStockMovement } from "../../models/StockMovement";
+import StockMovement, { IStockMovement, StockStore } from "../../models/StockMovement";
 import Vendor, { IVendor } from "../../models/Vendor";
 
 export type NewMovement = Omit<IStockMovement, "_id" | "restaurantId" | "createdAt">;
@@ -28,12 +28,11 @@ export class InventoryRepository {
     return Restaurant.findById(this.restaurantId).select(fields);
   }
 
-  updateInventorySettings(autoSoldOut: boolean) {
-    return Restaurant.findByIdAndUpdate(
-      this.restaurantId,
-      { $set: { "inventorySettings.autoSoldOut": autoSoldOut } },
-      { new: true }
-    ).select("inventorySettings");
+  updateInventorySettings(patch: { autoSoldOut?: boolean; godown?: boolean }) {
+    const set: Record<string, boolean> = {};
+    if (patch.autoSoldOut !== undefined) set["inventorySettings.autoSoldOut"] = patch.autoSoldOut;
+    if (patch.godown !== undefined) set["inventorySettings.godown"] = patch.godown;
+    return Restaurant.findByIdAndUpdate(this.restaurantId, { $set: set }, { new: true }).select("inventorySettings");
   }
 
   listStockItems() {
@@ -84,12 +83,39 @@ export class InventoryRepository {
     return StockItem.updateOne(this.scoped<IStockItem>({ _id: id }), { $set: { avgCost } }, { session });
   }
 
-  async onHand(ids?: Types.ObjectId[], session?: ClientSession): Promise<Map<string, number>> {
+  /**
+   * Stock on hand per item in one store. The kitchen is the default, and it is what orders, counts, syncs and imports
+   * work with; movements saved before the godown existed have no store and count as the kitchen's. `"all"` adds both.
+   */
+  async onHand(
+    ids?: Types.ObjectId[],
+    session?: ClientSession,
+    store: StockStore | "all" = "kitchen"
+  ): Promise<Map<string, number>> {
+    const storeMatch = store === "all" ? {} : store === "godown" ? { store: "godown" } : { store: { $ne: "godown" } };
     const rows = await StockMovement.aggregate<{ _id: Types.ObjectId; qty: number }>([
-      { $match: { restaurantId: this.restaurantObjectId, ...(ids && { stockItemId: { $in: ids } }) } },
+      {
+        $match: {
+          restaurantId: this.restaurantObjectId,
+          ...(ids && { stockItemId: { $in: ids } }),
+          ...storeMatch,
+        },
+      },
       { $group: { _id: "$stockItemId", qty: { $sum: "$quantity" } } },
     ]).session(session ?? null);
     return new Map(rows.map((r) => [r._id.toString(), r.qty]));
+  }
+
+  /** Stock on hand per item in the kitchen and in the godown, in one pass. */
+  async onHandByStore(ids?: Types.ObjectId[]): Promise<{ kitchen: Map<string, number>; godown: Map<string, number> }> {
+    const rows = await StockMovement.aggregate<{ _id: { item: Types.ObjectId; godown: boolean }; qty: number }>([
+      { $match: { restaurantId: this.restaurantObjectId, ...(ids && { stockItemId: { $in: ids } }) } },
+      { $group: { _id: { item: "$stockItemId", godown: { $eq: ["$store", "godown"] } }, qty: { $sum: "$quantity" } } },
+    ]);
+    const kitchen = new Map<string, number>();
+    const godown = new Map<string, number>();
+    for (const row of rows) (row._id.godown ? godown : kitchen).set(row._id.item.toString(), row.qty);
+    return { kitchen, godown };
   }
 
   insertMovements(movements: NewMovement[], session?: ClientSession) {
@@ -119,6 +145,15 @@ export class InventoryRepository {
       .lean();
   }
 
+  /** The receiving leg of every transfer in the period (each transfer has one out and one in leg). */
+  transfersBetween(start: Date, end: Date) {
+    return StockMovement.find(
+      this.scoped<IStockMovement>({ type: "transfer", quantity: { $gt: 0 }, createdAt: { $gte: start, $lt: end } })
+    )
+      .sort({ createdAt: -1, _id: -1 })
+      .lean();
+  }
+
   /** Moves part of a consumption off its movement (used when plates of an item are split off). */
   addToMovement(movementId: Types.ObjectId, delta: number) {
     return StockMovement.updateOne(this.scoped<IStockMovement>({ _id: movementId }), { $inc: { quantity: delta } });
@@ -126,7 +161,10 @@ export class InventoryRepository {
 
   usageBetween(start: Date, end: Date) {
     return StockMovement.aggregate<{ _id: { stockItemId: Types.ObjectId; type: string }; qty: number; value: number }>([
-      { $match: { restaurantId: this.restaurantObjectId, createdAt: { $gte: start, $lt: end } } },
+      // A transfer only moves stock between the two stores: it is neither bought, used nor lost.
+      {
+        $match: { restaurantId: this.restaurantObjectId, type: { $ne: "transfer" }, createdAt: { $gte: start, $lt: end } },
+      },
       {
         $group: {
           _id: { stockItemId: "$stockItemId", type: "$type" },
@@ -169,7 +207,7 @@ export class InventoryRepository {
 
   listFoods() {
     return FoodItem.find(this.scoped<IFoodItem>())
-      .select("name price isActive soldOutByStock modifierGroups categoryId")
+      .select("name price isActive soldOutByStock modifierGroups categoryId costPrice costMode")
       .sort({ name: 1 })
       .lean();
   }
@@ -178,6 +216,14 @@ export class InventoryRepository {
     return FoodItem.findOne(this.scoped<IFoodItem>({ _id: id }))
       .select("name modifierGroups")
       .lean();
+  }
+
+  /** Saves the dish's own cost and which cost counts; a null cost is taken off. */
+  setFoodCost(id: string, costPrice: number | null, costMode: "recipe" | "manual") {
+    return FoodItem.updateOne(
+      this.scoped<IFoodItem>({ _id: id }),
+      costPrice === null ? { $set: { costMode }, $unset: { costPrice: "" } } : { $set: { costPrice, costMode } }
+    );
   }
 
   markSoldOut(foodItemIds: Types.ObjectId[]) {
@@ -247,6 +293,37 @@ export class InventoryRepository {
     return purchase;
   }
 
+  findPurchase(id: string) {
+    return Purchase.findOne(this.scoped<IPurchase>({ _id: id })).lean();
+  }
+
+  /** The stock a purchase added, in the order it was posted. */
+  purchaseMovements(purchaseId: Types.ObjectId, session?: ClientSession) {
+    return StockMovement.find(this.scoped<IStockMovement>({ purchaseId, type: "purchase" }))
+      .sort({ _id: 1 })
+      .session(session ?? null)
+      .lean();
+  }
+
+  /** Removes a purchase; the count says whether this call was the one that removed it. */
+  async deletePurchase(id: Types.ObjectId, session: ClientSession) {
+    const res = await Purchase.deleteOne(this.scoped<IPurchase>({ _id: id }), { session });
+    return res.deletedCount;
+  }
+
+  deletePurchaseMovements(purchaseId: Types.ObjectId, session: ClientSession) {
+    return StockMovement.deleteMany(this.scoped<IStockMovement>({ purchaseId, type: "purchase" }), { session });
+  }
+
+  /** What the newest remaining purchase of an item paid for one base unit, or null when it has none. */
+  async latestPurchaseCost(stockItemId: Types.ObjectId, session: ClientSession) {
+    const last = await StockMovement.findOne(this.scoped<IStockMovement>({ stockItemId, type: "purchase" }))
+      .sort({ createdAt: -1, _id: -1 })
+      .session(session)
+      .lean();
+    return last ? last.unitCost : null;
+  }
+
   listPurchases(start: Date, end: Date) {
     return Purchase.find(this.scoped<IPurchase>({ purchasedAt: { $gte: start, $lt: end } }))
       .sort({ purchasedAt: -1, createdAt: -1 })
@@ -260,5 +337,31 @@ export class InventoryRepository {
 
   listCounts(limit: number) {
     return StockCount.find(this.scoped<IStockCount>()).sort({ countedAt: -1 }).limit(limit).lean();
+  }
+
+  /** The newest count line of every item that was ever counted, whichever count it was in. */
+  latestCountLines() {
+    return StockCount.aggregate<{
+      _id: Types.ObjectId;
+      countedAt: Date;
+      expected: number;
+      counted: number;
+      variance: number;
+      byName?: string;
+    }>([
+      { $match: { restaurantId: this.restaurantObjectId } },
+      { $sort: { countedAt: -1 } },
+      { $unwind: "$lines" },
+      {
+        $group: {
+          _id: "$lines.stockItemId",
+          countedAt: { $first: "$countedAt" },
+          expected: { $first: "$lines.expected" },
+          counted: { $first: "$lines.counted" },
+          variance: { $first: "$lines.variance" },
+          byName: { $first: "$byName" },
+        },
+      },
+    ]);
   }
 }

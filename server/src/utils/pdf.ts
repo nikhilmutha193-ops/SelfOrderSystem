@@ -1,5 +1,6 @@
-import { baseUnitPrice, mergeBillLines, priceBreakup } from "./billLines";
+import { baseUnitPrice, mergeBillLines, priceBreakup, billedItems, refundLabel } from "./billLines";
 import { freeLabel } from "./complimentaryLimits";
+import { refundInfoOf, refundTitleSuffix } from "./refundInfo";
 import dns from "dns/promises";
 import fs from "fs/promises";
 import net from "net";
@@ -238,7 +239,8 @@ export function invoiceTitle(order: IOrder): string {
   if (!order.invoiceNumber || order.status === "open") return "Bill preview (not a tax invoice)";
   if (order.voidedAt) return "Tax Invoice - VOIDED";
   if (order.status === "cancelled") return "Tax Invoice - CANCELLED";
-  return "Tax Invoice";
+  // A refund does not cancel the invoice: it keeps its number and totals, and says what was given back.
+  return `Tax Invoice${refundTitleSuffix(refundInfoOf(order))}`;
 }
 
 export function orderTypeText(order: IOrder): string {
@@ -295,7 +297,7 @@ export async function streamInvoicePdf(
       : null;
 
   // The same dish at the same price is one line, even when it was ordered in several rounds.
-  const billItems = mergeBillLines(items.filter((i) => i.status !== "cancelled"));
+  const billItems = mergeBillLines(billedItems(items));
 
   const archive = (pdf: Buffer) =>
     putObject("invoices", `${restaurant._id}/${order._id}.pdf`, pdf, "application/pdf").then(() => undefined);
@@ -387,7 +389,7 @@ export async function streamInvoicePdf(
       const longestName = Math.max(
         0,
         ...billItems.map((i) =>
-          doc.widthOfString(i.foodName + (showJainTag && i.isJain ? " (Jain)" : "") + freeLabel(i))
+          doc.widthOfString(i.foodName + (showJainTag && i.isJain ? " (Jain)" : "") + freeLabel(i) + refundLabel(i))
         )
       );
       const qtyMin = Math.max(widest(["Qty"], true), widest(["99"]));
@@ -429,7 +431,7 @@ export async function streamInvoicePdf(
 
       for (const item of billItems) {
         const name =
-          item.foodName + (showJainTag && item.isJain ? " (Jain)" : "") + freeLabel(item);
+          item.foodName + (showJainTag && item.isJain ? " (Jain)" : "") + freeLabel(item) + refundLabel(item);
         const rowCols: Column[] = showUnitPrice
           ? [
               { text: name, width: cols[0].width },
@@ -557,6 +559,19 @@ export async function streamInvoicePdf(
         doc.y = ty + 2;
       }
 
+      // A correction made by hand always shows: the total would not add up without it.
+      if ((totals.adjustment ?? 0) !== 0) {
+        ty = drawRow(doc, x0, doc.y, [
+          { text: "Adjustment", width: totalsLabelWidth },
+          {
+            text: `${totals.adjustment > 0 ? "+" : ""}${totals.adjustment.toFixed(2)}`,
+            width: totalsAmountWidth,
+            align: "right",
+          },
+        ]);
+        doc.y = ty + 2;
+      }
+
       doc.moveDown(0.2);
       doc.fontSize(fz("grandTotal", 11));
       ty = drawRow(
@@ -592,6 +607,29 @@ export async function streamInvoicePdf(
             doc.y = ty + 1;
           }
         }
+      }
+
+      // Money given back after payment: the invoice above stays as it was billed, this says what came back.
+      const refund = refundInfoOf(order);
+      if (refund) {
+        doc.moveDown(0.3);
+        doc.fontSize(fz("totals", 9));
+        ty = drawRow(
+          doc,
+          x0,
+          doc.y,
+          [
+            { text: refund.state === "full" ? "Refunded (all)" : "Refunded", width: totalsLabelWidth },
+            { text: `-${refund.refunded.toFixed(2)}`, width: totalsAmountWidth, align: "right" },
+          ],
+          true
+        );
+        doc.y = ty + 1;
+        ty = drawRow(doc, x0, doc.y, [
+          { text: "Net amount received", width: totalsLabelWidth },
+          { text: refund.net.toFixed(2), width: totalsAmountWidth, align: "right" },
+        ]);
+        doc.y = ty + 1;
       }
 
       if (upiQr) {

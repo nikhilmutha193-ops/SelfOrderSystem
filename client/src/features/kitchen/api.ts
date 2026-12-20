@@ -6,6 +6,8 @@ export interface KotPrintResult {
   tokenNumber?: number;
   items: OrderItem[];
   message?: string;
+  /** Dishes with no station that made no KOT and were marked served (plates). */
+  servedDirect?: number;
 }
 
 export const kitchenApi = {

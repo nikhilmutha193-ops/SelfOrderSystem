@@ -5,6 +5,8 @@ import { parse } from "../../core/validate";
 import { asyncHandler } from "../../middleware/errorHandler";
 import {
   countImportSchema,
+  countListQuery,
+  transferSchema,
   countSchema,
   foodParams,
   idParams,
@@ -14,6 +16,7 @@ import {
   movementSchema,
   purchaseSchema,
   rangeQuery,
+  dishCostSchema,
   recipeSchema,
   settingsSchema,
   stockImportSchema,
@@ -74,6 +77,12 @@ export const saveRecipe = asyncHandler(async (req: Request, res: Response) => {
   res.json(await inventory.saveRecipe(getContext(req), foodItemId, input));
 });
 
+export const setDishCost = asyncHandler(async (req: Request, res: Response) => {
+  const { foodItemId } = parse(foodParams, req.params);
+  const input = parse(dishCostSchema, req.body);
+  res.json(await inventory.setDishCost(getContext(req), foodItemId, input));
+});
+
 export const listVendors = asyncHandler(async (req: Request, res: Response) => {
   res.json(await inventory.listVendors(getContext(req)));
 });
@@ -94,13 +103,34 @@ export const listPurchases = asyncHandler(async (req: Request, res: Response) =>
   res.json(await inventory.listPurchases(getContext(req), from, to));
 });
 
+export const deletePurchase = asyncHandler(async (req: Request, res: Response) => {
+  const { id } = parse(idParams, req.params);
+  await inventory.deletePurchase(getContext(req), id);
+  res.status(204).end();
+});
+
 export const createPurchase = asyncHandler(async (req: Request, res: Response) => {
   const input = parse(purchaseSchema, req.body);
   res.status(201).json(await inventory.createPurchase(getContext(req), input));
 });
 
 export const listCounts = asyncHandler(async (req: Request, res: Response) => {
-  res.json(await inventory.listCounts(getContext(req)));
+  const { limit } = parse(countListQuery, req.query);
+  res.json(await inventory.listCounts(getContext(req), limit));
+});
+
+export const createTransfer = asyncHandler(async (req: Request, res: Response) => {
+  const input = parse(transferSchema, req.body);
+  res.status(201).json(await inventory.createTransfer(getContext(req), input));
+});
+
+export const listTransfers = asyncHandler(async (req: Request, res: Response) => {
+  const { from, to } = parse(rangeQuery, req.query);
+  res.json(await inventory.listTransfers(getContext(req), from, to));
+});
+
+export const lastCounts = asyncHandler(async (req: Request, res: Response) => {
+  res.json(await inventory.lastCounts(getContext(req)));
 });
 
 export const createCount = asyncHandler(async (req: Request, res: Response) => {
@@ -118,8 +148,8 @@ export const getSettings = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const updateSettings = asyncHandler(async (req: Request, res: Response) => {
-  const { autoSoldOut } = parse(settingsSchema, req.body);
-  res.json(await inventory.updateSettings(getContext(req), autoSoldOut));
+  const { autoSoldOut, godown } = parse(settingsSchema, req.body);
+  res.json(await inventory.updateSettings(getContext(req), { autoSoldOut, godown }));
 });
 
 export const getDisposableRules = asyncHandler(async (req: Request, res: Response) => {

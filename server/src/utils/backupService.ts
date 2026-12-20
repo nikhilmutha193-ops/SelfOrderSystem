@@ -31,6 +31,8 @@ import Refund from "../models/Refund";
 import SmsCampaign from "../models/SmsCampaign";
 import SmsTemplate from "../models/SmsTemplate";
 import Display from "../models/Display";
+import InstagramFeed from "../models/InstagramFeed";
+import InstagramReel from "../models/InstagramReel";
 import { Staff, StaffAdjustment, StaffAttendance, StaffPayslip } from "../models/Staff";
 import Station from "../models/Station";
 import StockCount from "../models/StockCount";
@@ -64,6 +66,8 @@ const TENANT_MODELS: { key: string; model: Model<any> }[] = [
   { key: "dayCloses", model: DayClose },
   { key: "stations", model: Station },
   { key: "displays", model: Display },
+  { key: "instagramFeed", model: InstagramFeed },
+  { key: "instagramReels", model: InstagramReel },
   { key: "staffMembers", model: Staff },
   { key: "staffAttendance", model: StaffAttendance },
   { key: "staffAdjustments", model: StaffAdjustment },
@@ -86,6 +90,8 @@ const TENANT_MODELS: { key: string; model: Model<any> }[] = [
   { key: "smsCampaigns", model: SmsCampaign },
   { key: "paymentAttempts", model: PaymentAttempt },
   // PaymentGateway is left out on purpose: backups never carry payment gateway secrets.
+  // AuditLog (and AuditArchive) are left out on purpose too: the audit log is a permanent record with its own day-by-day
+  // backup (modules/audit), so it is never replaced by a restore, never listed for Reset data and not pruned with these.
   { key: "refunds", model: Refund },
 ];
 
@@ -109,6 +115,8 @@ const COLLECTION_LABELS: Record<string, string> = {
   dayCloses: "Day-close reports",
   stations: "Kitchen stations",
   displays: "Display slideshows",
+  instagramFeed: "Instagram reels settings",
+  instagramReels: "Instagram reels (website)",
   staffMembers: "Staff members",
   staffAttendance: "Staff attendance",
   staffAdjustments: "Staff bonuses and advances",

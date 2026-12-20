@@ -29,6 +29,8 @@ export interface IStaff {
   emergencyName?: string;
   emergencyRelation?: string;
   emergencyPhone?: string;
+  /** The user id this person has on the biometric attendance machine, to match its punch file to them. */
+  biometricId?: string;
   joiningDate?: string;
   /** Set when the person leaves; they stay on file for old payslips. */
   leftOn?: string;
@@ -75,6 +77,7 @@ const staffSchema = new Schema<IStaff>(
     emergencyName: { type: String, trim: true, maxlength: 80 },
     emergencyRelation: { type: String, trim: true, maxlength: 40 },
     emergencyPhone: { type: String, trim: true, maxlength: 20 },
+    biometricId: { type: String, trim: true, maxlength: 20 },
     joiningDate: { type: String },
     leftOn: { type: String },
     active: { type: Boolean, default: true },

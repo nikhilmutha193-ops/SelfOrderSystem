@@ -239,6 +239,53 @@ describe("average cost, counts and adjustments", () => {
     expect(sum).toBe(13000);
   });
 
+  it("saves the count of one item on its own and reports when each item was last counted", async () => {
+    // Every item's newest count line is reported, whichever count it was in (Milk and Oil were counted together above).
+    const first = await api().get(inv("/counts/latest")).set(bearer(owner));
+    expect(first.status).toBe(200);
+    const byId = (rows: { stockItemId: string; countedAt: string }[]) => new Map(rows.map((r) => [r.stockItemId, r]));
+    expect(byId(first.body).get(stock.Oil)).toMatchObject({ counted: 900, variance: -20 });
+    expect(byId(first.body).get(stock.Milk)).toMatchObject({ counted: 13000 });
+
+    // A later count of Milk alone (at what the system already holds, so stock does not move).
+    const milk = await onHand("Milk");
+    const single = await api()
+      .post(inv("/counts"))
+      .set(bearer(owner))
+      .send({ lines: [{ stockItemId: stock.Milk, counted: milk.onHand }] });
+    expect(single.status).toBe(201);
+    expect(single.body.lines).toHaveLength(1);
+    expect(single.body.lines[0]).toMatchObject({ expected: milk.onHand, counted: milk.onHand, variance: 0 });
+    expect((await onHand("Milk")).onHand).toBe(milk.onHand);
+
+    const second = await api().get(inv("/counts/latest")).set(bearer(owner));
+    const latest = byId(second.body);
+    expect(latest.get(stock.Milk)).toMatchObject({ counted: milk.onHand, variance: 0 });
+    expect(new Date(latest.get(stock.Milk)!.countedAt).getTime()).toBeGreaterThan(
+      new Date(byId(first.body).get(stock.Milk)!.countedAt).getTime()
+    );
+    // Oil was not in the newer count, so its line is still the one from before.
+    expect(latest.get(stock.Oil)).toMatchObject({ counted: 900, variance: -20 });
+    // An item that was never counted is not listed.
+    expect(second.body.every((r: { stockItemId: string }) => r.stockItemId !== stock.Decoction)).toBe(true);
+    expect(second.body[0]).toEqual(
+      expect.objectContaining({ stockItemId: expect.any(String), countedAt: expect.any(String), byName: expect.any(String) })
+    );
+  });
+
+  it("lists past counts newest first, a few at a time on request", async () => {
+    const all = await api().get(inv("/counts")).set(bearer(owner));
+    expect(all.status).toBe(200);
+    expect(all.body.length).toBeGreaterThanOrEqual(2);
+    expect(all.body[0].lines).toHaveLength(1); // the single-item count saved above is the newest
+    const one = await api().get(inv("/counts?limit=1")).set(bearer(owner));
+    expect(one.body).toHaveLength(1);
+    expect(one.body[0]._id).toBe(all.body[0]._id);
+    expect((await api().get(inv("/counts?limit=0")).set(bearer(owner))).status).toBe(400);
+    expect((await api().get(inv("/counts?limit=301")).set(bearer(owner))).status).toBe(400);
+    expect((await api().get(inv("/counts?limit=")).set(bearer(owner))).status).toBe(200);
+  });
+
   it("refuses to change the unit of an item that has stock", async () => {
     const res = await api()
       .put(inv(`/items/${stock.Oil}`))

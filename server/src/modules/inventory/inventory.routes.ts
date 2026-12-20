@@ -6,11 +6,15 @@ import {
   applyImport,
   createCount,
   createPurchase,
+  deletePurchase,
   createStockItem,
   createVendor,
   deleteStockItem,
   getSettings,
   itemLedger,
+  createTransfer,
+  lastCounts,
+  listTransfers,
   listCounts,
   listPurchases,
   listRecipes,
@@ -20,6 +24,7 @@ import {
   previewCountSheet,
   previewImport,
   saveRecipe,
+  setDishCost,
   updateSettings,
   updateStockItem,
   updateVendor,
@@ -49,12 +54,17 @@ router.get("/disposals", listDisposals);
 router.post("/disposals", createDisposal);
 router.get("/recipes", listRecipes);
 router.put("/recipes/:foodItemId", saveRecipe);
+router.put("/recipes/:foodItemId/cost", setDishCost);
 router.get("/vendors", listVendors);
 router.post("/vendors", createVendor);
 router.put("/vendors/:id", updateVendor);
 router.get("/purchases", listPurchases);
 router.post("/purchases", createPurchase);
+router.delete("/purchases/:id", deletePurchase);
+router.get("/transfers", listTransfers);
+router.post("/transfers", createTransfer);
 router.get("/counts", listCounts);
+router.get("/counts/latest", lastCounts);
 router.post("/counts/import/preview", previewCountSheet);
 router.post("/counts/import/apply", applyCountSheet);
 router.post("/counts", createCount);

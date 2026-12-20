@@ -62,6 +62,12 @@ export interface PaymentLine {
   proofKey?: string;
 }
 
+export interface AdjustmentInput {
+  /** Whole rupees: positive adds to the bill, negative takes off. */
+  amount: number;
+  reason: string;
+}
+
 export interface DiscountInput {
   type: "percent" | "flat";
   value: number;
@@ -141,6 +147,9 @@ export const ordersApi = {
   setDiscount: (orderId: string, input: DiscountInput) =>
     api.put<Order>(`/orders/${orderId}/discount`, input).then((res) => res.data),
   removeDiscount: (orderId: string) => api.delete<Order>(`/orders/${orderId}/discount`).then((res) => res.data),
+  setAdjustment: (orderId: string, input: AdjustmentInput) =>
+    api.put<Order>(`/orders/${orderId}/adjustment`, input).then((res) => res.data),
+  removeAdjustment: (orderId: string) => api.delete<Order>(`/orders/${orderId}/adjustment`).then((res) => res.data),
   setServiceCharge: (orderId: string, waived: boolean) =>
     api.put<Order>(`/orders/${orderId}/service-charge`, { waived }).then((res) => res.data),
   setPackagingWaived: (orderId: string, waived: boolean) =>

@@ -15,6 +15,8 @@ export type NewOrderTarget = Omit<CreatePosOrderInput, "items" | "sendToKitchen"
 export interface SaveResult {
   id: string | null;
   kot: { round: number; tokenNumber?: number } | null;
+  /** Dishes with no station: no KOT was made, they were marked served as the order was sent (plates). */
+  servedDirect?: number;
 }
 
 const sameModifiers = (a: SelectedModifier[], b: SelectedModifier[]) =>
@@ -209,6 +211,7 @@ export function usePosCart() {
   async function save(send: boolean, target: NewOrderTarget): Promise<SaveResult> {
     let id = orderId;
     let kot: SaveResult["kot"] = null;
+    let servedDirect = 0;
     if (draft.length > 0) {
       const items = toOrderLines(draft);
       if (!id) {
@@ -227,7 +230,7 @@ export function usePosCart() {
         });
         setOrderId(created.order._id);
         setDraft([]);
-        return { id: created.order._id, kot: created.kot };
+        return { id: created.order._id, kot: created.kot, servedDirect: created.servedDirect ?? 0 };
       }
       // The invoice of this order was already made (for example printed before the guests paid): more dishes need the
       // bill reopened first. It keeps its invoice number, and is made again when billed.
@@ -246,12 +249,13 @@ export function usePosCart() {
       setDraft([]);
     }
     const unsent =
-      draft.length > 0 || (activeDetail?.items ?? []).some((i) => i.kotRound == null && i.status !== "cancelled");
+      draft.length > 0 || (activeDetail?.items ?? []).some((i) => i.kotRound == null && i.status === "pending");
     if (send && id && unsent) {
       const result = await printKot.mutateAsync(id);
       if (result.round) kot = { round: result.round, tokenNumber: result.tokenNumber };
+      servedDirect = result.servedDirect ?? 0;
     }
-    return { id, kot };
+    return { id, kot, servedDirect };
   }
 
   async function bill(id: string): Promise<boolean> {

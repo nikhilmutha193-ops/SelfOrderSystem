@@ -4,6 +4,8 @@ import FoodItem from "../../models/FoodItem";
 import Order, { IOrder } from "../../models/Order";
 import OrderItem, { IOrderItem, OrderItemStatus } from "../../models/OrderItem";
 import Restaurant from "../../models/Restaurant";
+import Printer from "../../models/Printer";
+import Station from "../../models/Station";
 import TableModel from "../../models/Table";
 
 const ACTIVE_STATUSES: OrderItemStatus[] = ["pending", "preparing", "ready"];
@@ -55,6 +57,36 @@ export class KitchenRepository {
         $or: [{ estimatedReadyAt: null }, { estimatedReadyAt: { $lt: readyAt } }],
       }),
       { $set: { estimatedReadyAt: readyAt } }
+    );
+  }
+
+  /** Whether the restaurant has set up any kitchen station. */
+  async hasStations(): Promise<boolean> {
+    return !!(await Station.exists(this.scoped({})));
+  }
+
+  /** Whether a printer is set to take the KOTs of dishes that have no station (Printers: Fallback KOTs). */
+  async hasFallbackPrinter(): Promise<boolean> {
+    return !!(await Printer.exists(this.scoped({ isActive: true, printsUnroutedKots: true })));
+  }
+
+  /**
+   * Dishes that are waiting to be sent and have no station skip the kitchen: they get no KOT and are marked served
+   * (`servedDirect`) at once. Returns the ones this call served.
+   */
+  async serveStationlessItems(orderId: Types.ObjectId): Promise<IOrderItem[]> {
+    const waiting = await OrderItem.find(
+      this.scoped<IOrderItem>({ orderId, status: "pending", kotRound: null, stationId: null })
+    ).select("_id");
+    if (waiting.length === 0) return [];
+    const servedAt = new Date();
+    await OrderItem.updateMany(
+      this.scoped<IOrderItem>({ _id: { $in: waiting.map((i) => i._id) }, status: "pending", kotRound: null }),
+      { $set: { status: "served", servedAt, servedDirect: true } }
+    );
+    // Only what this call changed (another send may have got to some of them first).
+    return OrderItem.find(
+      this.scoped<IOrderItem>({ _id: { $in: waiting.map((i) => i._id) }, status: "served", servedDirect: true, servedAt })
     );
   }
 

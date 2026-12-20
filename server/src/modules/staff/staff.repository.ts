@@ -28,6 +28,9 @@ export class StaffRepository {
   createStaff(data: Record<string, unknown>) {
     return Staff.create({ ...data, restaurantId: this.restaurantId });
   }
+  setBiometricId(id: string, biometricId: string) {
+    return Staff.updateOne(this.scoped<IStaff>({ _id: id }), { $set: { biometricId } });
+  }
   async deleteStaff(id: string) {
     const gone = await Staff.findOneAndDelete(this.scoped<IStaff>({ _id: id })).lean();
     if (gone) {
@@ -41,6 +44,10 @@ export class StaffRepository {
 
   attendanceForMonth(month: string) {
     return StaffAttendance.find(this.scoped<IStaffAttendance>({ date: { $regex: `^${month}-` } })).lean();
+  }
+  /** Every attendance row from one date to another (YYYY-MM-DD, both included). */
+  attendanceBetween(from: string, to: string) {
+    return StaffAttendance.find(this.scoped<IStaffAttendance>({ date: { $gte: from, $lte: to } })).lean();
   }
   attendanceFor(staffId: string, month: string) {
     return StaffAttendance.find(this.scoped<IStaffAttendance>({ staffId, date: { $regex: `^${month}-` } })).lean();

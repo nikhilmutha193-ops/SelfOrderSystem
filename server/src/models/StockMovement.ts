@@ -1,6 +1,18 @@
 import { model, Schema, Types } from "mongoose";
 
-export type StockMovementType = "opening" | "purchase" | "consumption" | "reversal" | "wastage" | "adjustment" | "disposal";
+export type StockMovementType =
+  | "opening"
+  | "purchase"
+  | "consumption"
+  | "reversal"
+  | "wastage"
+  | "adjustment"
+  | "disposal"
+  | "transfer";
+
+/** Where stock is kept: on the kitchen shelf (what orders use) or in the godown, the backup store. */
+export type StockStore = "kitchen" | "godown";
+export const STOCK_STORES: StockStore[] = ["kitchen", "godown"];
 
 export interface IStockMovement {
   _id: Types.ObjectId;
@@ -14,6 +26,10 @@ export interface IStockMovement {
   purchaseId?: Types.ObjectId | null;
   countId?: Types.ObjectId | null;
   note?: string;
+  /** Which store the quantity belongs to. Movements saved before the godown existed have none: they are the kitchen's. */
+  store?: StockStore;
+  /** Ties the two legs (out of one store, into the other) of a `transfer` together. */
+  transferId?: Types.ObjectId | null;
   /** Why stock was disposed of (expired, spoiled, damaged ...); only on `disposal` movements. */
   reason?: string;
   byName?: string;
@@ -26,7 +42,7 @@ const stockMovementSchema = new Schema<IStockMovement>(
     stockItemId: { type: Schema.Types.ObjectId, ref: "StockItem", required: true },
     type: {
       type: String,
-      enum: ["opening", "purchase", "consumption", "reversal", "wastage", "adjustment", "disposal"],
+      enum: ["opening", "purchase", "consumption", "reversal", "wastage", "adjustment", "disposal", "transfer"],
       required: true,
     },
     quantity: { type: Number, required: true },
@@ -35,6 +51,8 @@ const stockMovementSchema = new Schema<IStockMovement>(
     orderItemId: { type: Schema.Types.ObjectId, ref: "OrderItem", default: null },
     purchaseId: { type: Schema.Types.ObjectId, ref: "Purchase", default: null },
     countId: { type: Schema.Types.ObjectId, ref: "StockCount", default: null },
+    store: { type: String, enum: STOCK_STORES, default: "kitchen" },
+    transferId: { type: Schema.Types.ObjectId, default: null },
     note: { type: String, trim: true },
     reason: { type: String, trim: true },
     byName: { type: String },

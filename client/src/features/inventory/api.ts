@@ -14,6 +14,8 @@ import type {
   DisposalList,
   DisposalReason,
   DisposalRow,
+  StockStore,
+  StockTransferRow,
 } from "../../lib/types";
 import { api } from "../../shared/api/client";
 
@@ -27,6 +29,7 @@ export interface MovementInput {
   type: "opening" | "wastage" | "adjustment";
   quantity: number;
   unitCost?: number;
+  store?: StockStore;
   note?: string;
 }
 
@@ -34,6 +37,7 @@ export interface PurchaseInput {
   vendorId?: string;
   invoiceRef?: string;
   purchasedOn?: string;
+  store?: StockStore;
   lines: { stockItemId: string; quantity: number; unitPrice: number }[];
 }
 
@@ -104,6 +108,22 @@ export interface CountImportResult {
   errors: CountImportRow[];
 }
 
+export interface InventorySettings {
+  autoSoldOut: boolean;
+  /** Whether a godown (backup store) is kept next to the kitchen's stock. */
+  godown: boolean;
+}
+
+/** When an item was last counted, what was found and how far it was from the system stock. */
+export interface LastCount {
+  stockItemId: string;
+  countedAt: string;
+  expected: number;
+  counted: number;
+  variance: number;
+  byName: string;
+}
+
 export const inventoryApi = {
   countPreview: (rows: Record<string, unknown>[]) =>
     api.post<CountImportPreview>("/inventory/counts/import/preview", { rows }).then((res) => res.data),
@@ -133,6 +153,16 @@ export const inventoryApi = {
     lines: RecipeLine[];
     modifierLines: RecipeModifierLine[];
   }) => api.put<RecipeRow>(`/inventory/recipes/${foodItemId}`, { lines, modifierLines }).then((res) => res.data),
+  /** A dish's own cost per plate (null takes it off) and which cost counts. */
+  setDishCost: ({
+    foodItemId,
+    costPrice,
+    costMode,
+  }: {
+    foodItemId: string;
+    costPrice: number | null;
+    costMode: "recipe" | "manual";
+  }) => api.put<RecipeRow>(`/inventory/recipes/${foodItemId}/cost`, { costPrice, costMode }).then((res) => res.data),
   vendors: () => api.get<Vendor[]>("/inventory/vendors").then((res) => res.data),
   createVendor: (input: Omit<Vendor, "_id">) => api.post<Vendor>("/inventory/vendors", input).then((res) => res.data),
   purchases: (range: DateRange) =>
@@ -143,12 +173,23 @@ export const inventoryApi = {
       .then((res) => res.data),
   createPurchase: (input: PurchaseInput) =>
     api.post<PurchaseRecord>("/inventory/purchases", input).then((res) => res.data),
-  counts: () => api.get<StockCountRecord[]>("/inventory/counts").then((res) => res.data),
+  /** Deletes a purchase and takes the stock it added back out. */
+  deletePurchase: (id: string) => api.delete(`/inventory/purchases/${id}`).then(() => undefined),
+  counts: (limit?: number) =>
+    api.get<StockCountRecord[]>("/inventory/counts", { params: limit ? { limit } : undefined }).then((res) => res.data),
+  /** The newest count line of each item that was ever counted. */
+  lastCounts: () => api.get<LastCount[]>("/inventory/counts/latest").then((res) => res.data),
   createCount: (input: { note?: string; lines: { stockItemId: string; counted: number }[] }) =>
     api.post<StockCountRecord>("/inventory/counts", input).then((res) => res.data),
   disposals: (range: DateRange) =>
     api.get<DisposalList>("/inventory/disposals", { params: range }).then((res) => res.data),
-  createDisposal: (input: { stockItemId: string; quantity: number; reason: DisposalReason; note?: string }) =>
+  createDisposal: (input: {
+    stockItemId: string;
+    quantity: number;
+    reason: DisposalReason;
+    store?: StockStore;
+    note?: string;
+  }) =>
     api.post<DisposalRow>("/inventory/disposals", input).then((res) => res.data),
   usage: (range: DateRange) =>
     api.get<UsageReport>("/inventory/reports/usage", { params: range }).then((res) => res.data),
@@ -160,7 +201,23 @@ export const inventoryApi = {
     api.get<{ rules: DisposableRule[] }>("/inventory/disposable-rules").then((res) => res.data),
   saveDisposableRules: (rules: DisposableRule[]) =>
     api.put<{ rules: DisposableRule[] }>("/inventory/disposable-rules", { rules }).then((res) => res.data),
-  settings: () => api.get<{ autoSoldOut: boolean }>("/inventory/settings").then((res) => res.data),
-  saveSettings: (autoSoldOut: boolean) =>
-    api.put<{ autoSoldOut: boolean }>("/inventory/settings", { autoSoldOut }).then((res) => res.data),
+  settings: () => api.get<InventorySettings>("/inventory/settings").then((res) => res.data),
+  saveSettings: (patch: Partial<InventorySettings>) =>
+    api.put<InventorySettings>("/inventory/settings", patch).then((res) => res.data),
+  transfers: (range: DateRange) =>
+    api
+      .get<{ from: string; to: string; rows: StockTransferRow[] }>("/inventory/transfers", { params: range })
+      .then((res) => res.data),
+  createTransfer: (input: {
+    from: StockStore;
+    to: StockStore;
+    note?: string;
+    lines: { stockItemId: string; quantity: number }[];
+  }) =>
+    api
+      .post<{ transferId: string; from: StockStore; to: StockStore; lines: { name: string; quantity: number }[] }>(
+        "/inventory/transfers",
+        input
+      )
+      .then((res) => res.data),
 };

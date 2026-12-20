@@ -68,6 +68,20 @@ export async function getKotQueue(ctx: RequestContext, tableId?: string, station
     });
 }
 
+/**
+ * Whether a dish with no station skips the kitchen (Settings → Kitchen tickets). The owner's choice wins; until it is
+ * made this follows the setup: on when the restaurant has stations and no printer takes the unrouted dishes (a printer
+ * set to "Fallback KOTs" means the owner sends them to a catch-all printer on purpose); off otherwise, since without
+ * stations every dish would qualify.
+ */
+export async function skipsKitchenWithoutStation(
+  repo: KitchenRepository,
+  settings: { noStationServed?: boolean } | null | undefined
+): Promise<boolean> {
+  if (settings?.noStationServed !== undefined && settings?.noStationServed !== null) return settings.noStationServed;
+  return (await repo.hasStations()) && !(await repo.hasFallbackPrinter());
+}
+
 export async function sendOrderToKitchen(
   restaurantId: string,
   order: Pick<IOrder, "_id" | "status"> & Partial<Pick<IOrder, "orderType" | "source" | "pickupNumber">>,
@@ -89,12 +103,35 @@ export async function sendOrderToKitchen(
       );
     }
   }
-  const nothingToSend = { round: null, items: [], message: "No new items to send to the kitchen" };
+  const restaurant = await repo.findRestaurant("dayEndTime timezone prepBufferMinutes kotSettings");
+
+  // Dishes with no station make no KOT: they are marked served as they are sent (stock is used all the same).
+  // An offline sale (`silent`) already handled all of its dishes.
+  const skipped =
+    !options.silent && (await skipsKitchenWithoutStation(repo, restaurant?.kotSettings))
+      ? await repo.serveStationlessItems(order._id)
+      : [];
+  if (skipped.length > 0) {
+    await emit("order.itemsServedDirect", {
+      restaurantId,
+      orderId: order._id.toString(),
+      itemIds: skipped.map((item) => item._id.toString()),
+    });
+  }
+  const servedDirect = skipped.reduce((sum, item) => sum + item.quantity, 0);
+  const nothingToSend = {
+    round: null,
+    items: [],
+    ...(servedDirect > 0 && { servedDirect }),
+    message:
+      servedDirect > 0
+        ? `No kitchen ticket needed: ${servedDirect} dish${servedDirect === 1 ? " has" : "es have"} no station, so ${servedDirect === 1 ? "it was" : "they were"} marked served`
+        : "No new items to send to the kitchen",
+  };
   if (!(await repo.hasUnsentItems(order._id))) return nothingToSend;
   const round = await repo.nextKotRound(order._id);
   if ((await repo.claimUnsentItems(order._id, round)) === 0) return nothingToSend;
 
-  const restaurant = await repo.findRestaurant("dayEndTime timezone prepBufferMinutes kotSettings");
   // A kiosk order's first ticket carries the pickup number the guest was given.
   const tokenNumber =
     round === 1 && order.pickupNumber
@@ -123,7 +160,7 @@ export async function sendOrderToKitchen(
     itemIds: items.map((item) => item._id.toString()),
     ...(options.silent && { silent: true }),
   });
-  return { round, tokenNumber, items };
+  return { round, tokenNumber, items, ...(servedDirect > 0 && { servedDirect }) };
 }
 
 export async function printKot(ctx: RequestContext, orderId: string) {

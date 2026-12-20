@@ -1,22 +1,27 @@
 import { useState } from "react";
 
-import type { RecipeRow } from "../../../lib/types";
+import type { RecipeRow, UsageReport } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { MONEY, PERCENT, sheet } from "../../../shared/export/excel";
 import { ExcelButton } from "../../../shared/ui/ExcelButton";
 import { Card, ErrorText, Input, TableWrap } from "../../../shared/ui/ui";
-import { daysAgo, isoDate, qty, rupees, unitShort } from "../format";
+import { daysAgo, isoDate, matchesSearch, qty, rupees, unitShort } from "../format";
 import { useRecipes, useUsage } from "../queries";
 
 const NO_ROWS: RecipeRow[] = [];
+const NO_USAGE: UsageReport["lines"] = [];
 
-export function ReportsTab() {
+export function ReportsTab({ search = "" }: { search?: string }) {
   const [from, setFrom] = useState(daysAgo(6));
   const [to, setTo] = useState(isoDate(new Date()));
   const usage = useUsage({ from, to });
-  const costed = (useRecipes().data ?? NO_ROWS)
-    .filter((r) => r.recipe && r.costPercent !== null)
+  const searching = search.trim() !== "";
+  const allCosted = (useRecipes().data ?? NO_ROWS)
+    .filter((r) => r.costSource !== null && r.costPercent !== null)
     .sort((a, b) => (b.costPercent ?? 0) - (a.costPercent ?? 0));
+  // The search narrows both tables below to the items and dishes it matches.
+  const costed = allCosted.filter((r) => matchesSearch(search, r.name));
+  const usageLines = (usage.data?.lines ?? NO_USAGE).filter((l) => matchesSearch(search, l.name));
 
   return (
     <div className="flex flex-col gap-4">
@@ -40,7 +45,7 @@ export function ReportsTab() {
               sheets={() => [
                 sheet({
                   name: "Stock usage",
-                  rows: usage.data?.lines ?? [],
+                  rows: usageLines,
                   columns: [
                     { header: "Item", value: (l) => l.name, width: 26 },
                     { header: "Unit", value: (l) => unitShort(l.unit) },
@@ -89,7 +94,7 @@ export function ReportsTab() {
               </tr>
             </thead>
             <tbody>
-              {(usage.data?.lines ?? []).map((l) => (
+              {usageLines.map((l) => (
                 <tr key={l.stockItemId} className="border-t border-slate-100">
                   <td>{l.name}</td>
                   <td className="text-right tabular-nums">{l.purchased ? qty(l.purchased, l.unit) : "-"}</td>
@@ -102,10 +107,12 @@ export function ReportsTab() {
                   <td className="text-right tabular-nums">{rupees(l.wastedValue)}</td>
                 </tr>
               ))}
-              {(usage.data?.lines ?? []).length === 0 && (
+              {usageLines.length === 0 && (
                 <tr>
                   <td colSpan={7} className="py-10 text-center text-sm text-slate-500">
-                    No stock movements in these dates
+                    {searching && (usage.data?.lines.length ?? 0) > 0
+                      ? `No items in these dates match "${search.trim()}"`
+                      : "No stock movements in these dates"}
                   </td>
                 </tr>
               )}
@@ -118,7 +125,10 @@ export function ReportsTab() {
         <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900">Food cost by dish</h2>
-            <p className="text-sm text-slate-500">Recipe cost at today's average prices, against the menu price.</p>
+            <p className="text-sm text-slate-500">
+              Each dish's cost against its menu price: the recipe at today's average prices, or the dish's own cost where
+              you typed one.
+            </p>
           </div>
           <ExcelButton
             fileName="food-cost"
@@ -131,6 +141,7 @@ export function ReportsTab() {
                   { header: "Dish", value: (r) => r.name, width: 28 },
                   { header: "Price", value: (r) => r.price, format: MONEY },
                   { header: "Cost", value: (r) => r.cost, format: MONEY },
+                  { header: "Cost from", value: (r) => (r.costSource === "manual" ? "Own cost" : "Recipe"), width: 12 },
                   {
                     header: "Food cost",
                     value: (r) => (r.costPercent == null ? null : r.costPercent / 100),
@@ -148,6 +159,7 @@ export function ReportsTab() {
                 <th>Dish</th>
                 <th className="text-right">Price</th>
                 <th className="text-right">Cost</th>
+                <th>From</th>
                 <th className="text-right">Food cost</th>
                 <th className="text-right">Margin</th>
               </tr>
@@ -158,6 +170,7 @@ export function ReportsTab() {
                   <td>{r.name}</td>
                   <td className="text-right tabular-nums">{rupees(r.price)}</td>
                   <td className="text-right tabular-nums">{rupees(r.cost)}</td>
+                  <td className="text-xs text-slate-500">{r.costSource === "manual" ? "Own cost" : "Recipe"}</td>
                   <td
                     className={`py-1.5 text-right font-semibold tabular-nums ${
                       (r.costPercent ?? 0) > 40
@@ -174,8 +187,8 @@ export function ReportsTab() {
               ))}
               {costed.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-sm text-slate-500">
-                    Add recipes to see food cost
+                  <td colSpan={6} className="py-10 text-center text-sm text-slate-500">
+                    {searching && allCosted.length > 0 ? `No dishes match "${search.trim()}"` : "Add recipes, or type a dish's own cost, to see food cost"}
                   </td>
                 </tr>
               )}

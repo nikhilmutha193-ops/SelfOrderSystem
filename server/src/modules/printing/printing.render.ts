@@ -1,5 +1,6 @@
-import { baseUnitPrice, mergeBillLines, priceBreakup } from "../../utils/billLines";
+import { baseUnitPrice, mergeBillLines, priceBreakup, billedItems, refundLabel } from "../../utils/billLines";
 import { freeLabel } from "../../utils/complimentaryLimits";
+import { refundInfoOf, refundTitleSuffix } from "../../utils/refundInfo";
 import { IOrder, IPayment } from "../../models/Order";
 import { IOrderItem } from "../../models/OrderItem";
 import { IRestaurant } from "../../models/Restaurant";
@@ -135,10 +136,11 @@ export interface BillTicket {
     | "status"
     | "couponCode"
     | "manualDiscount"
-  > & { payments?: IPayment[] };
+  > &
+    Partial<Pick<IOrder, "refundedTotal" | "voidedAt">> & { payments?: IPayment[] };
   orderLabel: string;
   items: (Pick<IOrderItem, "foodName" | "quantity" | "total" | "status" | "complimentary" | "freeQty"> &
-    Partial<Pick<IOrderItem, "unitPrice" | "isJain">>)[];
+    Partial<Pick<IOrderItem, "unitPrice" | "isJain" | "cancelReason" | "refundedQty">>)[];
   /** Cafe flow: the token the guest collects the order by, printed large under the invoice number. */
   tokenText?: string;
   totals: InvoiceTotals;
@@ -171,7 +173,11 @@ export function renderBill(ticket: BillTicket): Buffer {
       if (show.fssai && restaurant.fssaiLicense) put(p, `FSSAI Reg. No: ${restaurant.fssaiLicense}`, small);
     } else if (field === "title") {
       p.feed(1);
-      put(p, order.invoiceNumber ? "Tax Invoice" : "Bill Preview", fonts.header);
+      put(
+        p,
+        order.invoiceNumber ? `Tax Invoice${refundTitleSuffix(refundInfoOf(order))}` : "Bill Preview",
+        fonts.header
+      );
     } else if (field === "token") {
       if (show.token && ticket.tokenText) put(p, ticket.tokenText.toUpperCase(), bump(fonts.header), true);
     }
@@ -206,12 +212,12 @@ export function renderBill(ticket: BillTicket): Buffer {
   const withPrice = show.unitPrice;
   p.table("Item", "Qty", withPrice ? "Price" : null, "Total", itemCols);
   p.bold(false).divider("-", itemCols);
-  for (const item of mergeBillLines(ticket.items.filter((i) => i.status !== "cancelled"))) {
+  for (const item of mergeBillLines(billedItems(ticket.items))) {
     const tag = show.tags && item.isJain ? " (Jain)" : "";
     const unit =
       item.unitPrice !== undefined ? baseUnitPrice({ ...item, unitPrice: item.unitPrice }) : item.quantity ? item.total / item.quantity : item.total;
     p.table(
-      `${item.foodName}${tag}${freeLabel(item)}`,
+      `${item.foodName}${tag}${freeLabel(item)}${refundLabel(item)}`,
       String(item.quantity),
       withPrice ? money(unit) : null,
       money(item.total),
@@ -247,6 +253,9 @@ export function renderBill(ticket: BillTicket): Buffer {
   }
   if (show.roundOff && totals.roundOff !== 0)
     p.row("Round off", `${totals.roundOff > 0 ? "+" : ""}${money(totals.roundOff)}`, cols);
+  // A correction made by hand always prints: the total would not add up without it.
+  if ((totals.adjustment ?? 0) !== 0)
+    p.row("Adjustment", `${totals.adjustment > 0 ? "+" : ""}${money(totals.adjustment)}`, cols);
   p.textSize("normal");
 
   const total = fonts.grandTotal;
@@ -259,6 +268,14 @@ export function renderBill(ticket: BillTicket): Buffer {
       if (payment.change) p.row("Change", money(payment.change), cols);
     }
     p.textSize("normal");
+  }
+
+  // Money given back after payment: the invoice above stays as it was billed, this says what came back.
+  const refund = refundInfoOf(order);
+  if (refund) {
+    p.textSize(fonts.totals).bold(true);
+    p.row(refund.state === "full" ? "Refunded (all)" : "Refunded", `-${money(refund.refunded)}`, cols);
+    p.bold(false).row("Net received", money(refund.net), cols).textSize("normal");
   }
 
   // Nothing to pay (every dish complimentary): no payment QR.

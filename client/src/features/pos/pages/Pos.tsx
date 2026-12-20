@@ -386,15 +386,19 @@ export default function Pos() {
     const tab = printing?.printersConfigured ? null : window.open("", "_blank");
     void run(async () => {
       try {
-        const { id, kot } = await save(true);
+        const { id, kot, servedDirect = 0 } = await save(true);
         if (kot && id && tab) await openPdfInTab(tab, () => kitchenApi.kotPdf(id, kot.round));
         else tab?.close();
-        if (kot)
+        // Dishes with no station make no KOT: they are served as they are sent.
+        const direct = servedDirect > 0 ? `${servedDirect} dish${servedDirect === 1 ? "" : "es"} with no station marked served` : "";
+        if (kot || direct)
           setMessage({
             tone: "ok",
-            text: `KOT${kot.tokenNumber ? ` T${kot.tokenNumber}` : ""} sent to the kitchen`,
+            text: [kot ? `KOT${kot.tokenNumber ? ` T${kot.tokenNumber}` : ""} sent to the kitchen` : "No kitchen ticket needed", direct]
+              .filter(Boolean)
+              .join(" · "),
           });
-        if (mode === "tables" && kot) reset("tables");
+        if (mode === "tables" && (kot || direct)) reset("tables");
       } catch (err) {
         tab?.close();
         throw err;
@@ -513,7 +517,7 @@ export default function Pos() {
    */
   const draftCount = cart.draft.length;
   const dishes = activeDetail?.items.filter((i) => i.status !== "cancelled") ?? [];
-  const unsentDishes = dishes.filter((i) => i.kotRound == null).length + draftCount;
+  const unsentDishes = dishes.filter((i) => i.kotRound == null && i.status === "pending").length + draftCount;
   const unservedDishes = dishes.filter((i) => i.status !== "served" && i.kotRound != null);
   const settleBlock =
     !payFirst &&

@@ -7,7 +7,7 @@ import { ReviewDialog } from "../../components/ReviewFab";
 import ChatFab from "../../features/chat/components/ChatFab";
 import { useSendChatMessage } from "../../features/chat/queries";
 import { ordersApi } from "../../features/orders/api";
-import { refundState } from "../../features/orders/status";
+import { itemRefundMark, refundAmounts, refundState } from "../../features/orders/status";
 import {
   useApplyCoupon,
   useMyOrders,
@@ -301,7 +301,7 @@ export default function CustomerInvoice() {
     !cafe &&
     order.status === "open" &&
     data.guestOrderMode === "accept" &&
-    activeItems.some((i) => i.kotRound == null);
+    activeItems.some((i) => i.kotRound == null && i.status === "pending");
   const awaitingPayment =
     (payFirst || cafe) &&
     (order.status === "open" || order.status === "billed") &&
@@ -500,7 +500,11 @@ export default function CustomerInvoice() {
                   ₹{item.total.toFixed(2)}
                 </td>
                 <td className="py-2 pl-2 text-right">
-                  <Badge tone={STATUS_TONE[item.status]}>{item.status}</Badge>
+                  {itemRefundMark(item) ? (
+                    <Badge tone="red">{itemRefundMark(item)}</Badge>
+                  ) : (
+                    <Badge tone={STATUS_TONE[item.status]}>{item.status}</Badge>
+                  )}
                 </td>
               </tr>
             ))}
@@ -600,10 +604,35 @@ export default function CustomerInvoice() {
             </span>
           </div>
         )}
+        {(totals.adjustment ?? 0) !== 0 && (
+          <div className="flex justify-between text-sm text-slate-600">
+            <span>Adjustment</span>
+            <span>
+              {totals.adjustment! > 0 ? "+" : "-"}₹
+              {Math.abs(totals.adjustment!).toFixed(2)}
+            </span>
+          </div>
+        )}
         <div className="mt-2 flex justify-between border-t border-slate-200 pt-2 text-base font-semibold text-slate-800">
           <span>Grand total</span>
           <span>₹{totals.grandTotal.toFixed(2)}</span>
         </div>
+        {(() => {
+          const refunds = refundAmounts(order);
+          if (!refunds) return null;
+          return (
+            <div className="mt-2 flex flex-col gap-0.5 border-t border-dashed border-slate-200 pt-2 text-sm">
+              <div className="flex justify-between font-semibold text-red-700">
+                <span>{refunds.state === "full" ? "Refunded (all)" : "Refunded"}</span>
+                <span>-₹{refunds.refunded.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Net amount received</span>
+                <span>₹{refunds.net.toFixed(2)}</span>
+              </div>
+            </div>
+          );
+        })()}
       </Card>
 
       {(() => {

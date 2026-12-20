@@ -297,7 +297,7 @@ export default function MenuEngineering({ from, to }: { from: string; to: string
           tone="info"
           title={`${report.totals.dishesWithoutRecipe} dish${report.totals.dishesWithoutRecipe === 1 ? "" : "es"} can't be classified yet`}
         >
-          They have no recipe, so their cost per plate is unknown. Add recipes under Inventory → Recipes.
+          They have no recipe and no cost of their own, so their cost per plate is unknown. Add a recipe, or type the dish's own cost, under Inventory → Recipes.
         </Alert>
       )}
 

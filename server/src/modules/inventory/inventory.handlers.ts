@@ -18,6 +18,12 @@ export function registerInventoryHandlers(): void {
     await consumeDisposables(event.restaurantId, event.orderId, event.itemIds);
   });
 
+  // A dish with no station skips the kitchen but is still made from stock.
+  on("order.itemsServedDirect", async (event) => {
+    await consumeForKot(event.restaurantId, event.itemIds);
+    await consumeDisposables(event.restaurantId, event.orderId, event.itemIds);
+  });
+
   on("order.itemSplit", async (event) => {
     await splitConsumption(event.restaurantId, event.fromItemId, event.toItemId, event.fraction);
   });

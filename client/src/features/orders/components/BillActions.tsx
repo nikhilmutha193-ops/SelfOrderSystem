@@ -1,4 +1,4 @@
-import { ArrowRightLeft, BadgePercent, Combine, Split, X } from "lucide-react";
+import { ArrowRightLeft, BadgePercent, Combine, Diff, Split, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -10,11 +10,13 @@ import {
   useFreeTables,
   useMergeOrder,
   useOrders,
+  useSetAdjustment,
   useSetDiscount,
   useSplitOrder,
   useTransferOrder,
 } from "../queries";
 import { orderTypeLabel } from "../status";
+import AdjustBillDialog from "./AdjustBillDialog";
 
 type Panel = "split" | "merge" | "move" | "discount" | null;
 
@@ -79,13 +81,17 @@ export default function BillActions({ data }: { data: OrderDetailResponse }) {
   const merge = useMergeOrder();
   const move = useTransferOrder();
   const discount = useSetDiscount();
+  const adjustment = useSetAdjustment();
+  const [adjusting, setAdjusting] = useState(false);
   const unpaid = useOrders({ status: "open" }, { enabled: panel === "merge" });
   const freeTables = useFreeTables(panel === "move");
 
   const isOpen = order.status === "open";
   const activeItems = items.filter((i) => i.status !== "cancelled");
   const canMove = order.orderType === "dine-in" && (order.status === "open" || order.status === "billed");
-  if (!isOpen && !canMove) return null;
+  // An amount can be added or taken off until the bill is paid, billed or not.
+  const canAdjust = (isOpen || order.status === "billed") && activeItems.length > 0;
+  if (!isOpen && !canMove && !canAdjust) return null;
 
   function openPanel(next: Panel) {
     setError(null);
@@ -104,7 +110,7 @@ export default function BillActions({ data }: { data: OrderDetailResponse }) {
     }
   }
 
-  const busy = split.isPending || merge.isPending || move.isPending || discount.isPending;
+  const busy = split.isPending || merge.isPending || move.isPending || discount.isPending || adjustment.isPending;
 
   return (
     <div className="flex flex-col gap-2">
@@ -139,8 +145,26 @@ export default function BillActions({ data }: { data: OrderDetailResponse }) {
             Remove discount
           </Button>
         )}
+        {canAdjust && (
+          <Button variant="secondary" size="sm" icon={Diff} onClick={() => setAdjusting(true)}>
+            {order.adjustment
+              ? `Adjustment ${order.adjustment.amount > 0 ? "+" : "-"}₹${Math.abs(order.adjustment.amount)}`
+              : "Add / subtract amount"}
+          </Button>
+        )}
+        {canAdjust && order.adjustment && (
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={X}
+            onClick={() => run(() => adjustment.mutateAsync({ orderId: order._id, input: null }))}
+          >
+            Remove adjustment
+          </Button>
+        )}
       </div>
       {!panel && <ErrorText>{error}</ErrorText>}
+      {adjusting && <AdjustBillDialog detail={data} onClose={() => setAdjusting(false)} />}
 
       {panel === "split" && (
         <ActionDialog

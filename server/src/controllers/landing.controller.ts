@@ -10,6 +10,7 @@ import Review from "../models/Review";
 import TeamMember from "../models/TeamMember";
 import { syncGoogleReviewsIfStale } from "../utils/reviewSync";
 import { HttpError } from "../utils/httpError";
+import { publicReels, refreshIfStale as refreshInstagramIfStale } from "../modules/instagram/instagram.service";
 import { getOrCreateLandingContent } from "./landingContent.controller";
 
 /** Today's Special dishes, grouped under their real menu category - categories with none of
@@ -82,6 +83,8 @@ export const ON_LANDING = {
 export const getLandingPage = asyncHandler(async (req: Request, res: Response) => {
   // Google reviews are copied into the review list (each once), so the admin can hide any of them by hand.
   await syncGoogleReviewsIfStale(req.restaurantId!);
+  // Instagram reels are fetched in the background when the last fetch is old; this visitor is never kept waiting.
+  void refreshInstagramIfStale(req.restaurantId!).catch(() => undefined);
   const [restaurant, team, bestsellers, todaySpecialItems, categories, banners, reviews, awards, googleDocs, content] =
     await Promise.all([
       Restaurant.findById(req.restaurantId).select("name nameStyle tagline aboutText heroImages logoUrl address"),
@@ -101,6 +104,11 @@ export const getLandingPage = asyncHandler(async (req: Request, res: Response) =
     ]);
   if (!restaurant) throw new HttpError(404, "Restaurant not found");
 
+  // The reels fetched from the Instagram page follow the ones typed in by hand.
+  const fetchedReels = await publicReels(req.restaurantId!);
+  const page = content.toObject();
+  page.reels.items = [...page.reels.items, ...fetchedReels];
+
   const todaySpecials = groupByCategory(todaySpecialItems, categories);
   const googleReviews = googleDocs.map((r) => ({
     author: r.customerName,
@@ -110,5 +118,5 @@ export const getLandingPage = asyncHandler(async (req: Request, res: Response) =
     profilePhotoUrl: r.profilePhotoUrl,
   }));
 
-  res.json({ restaurant, team, bestsellers, todaySpecials, banners, reviews, awards, googleReviews, content });
+  res.json({ restaurant, team, bestsellers, todaySpecials, banners, reviews, awards, googleReviews, content: page });
 });

@@ -44,6 +44,7 @@ export function dayReportSheets(r: DayReport): AnySheet[] {
       amount: x.amount,
     })),
     { label: "Round off", amount: t.roundOff },
+    ...((t.adjustment ?? 0) !== 0 ? [{ label: "Adjustments", amount: t.adjustment ?? 0 }] : []),
     { label: "Net sales", amount: t.net },
     { label: "Voided bills", amount: r.voids.amount, count: r.voids.count },
     {

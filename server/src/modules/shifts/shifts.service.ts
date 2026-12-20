@@ -9,7 +9,13 @@ import { businessDateLabel, getBusinessDayRangeForDate } from "../../utils/busin
 import { HttpError } from "../../utils/httpError";
 import { round2 } from "../../utils/invoice";
 import { ShiftsRepository } from "./shifts.repository";
-import { CashMovementInput, CloseDayInput, CloseShiftInput, ShiftListQuery } from "./shifts.schema";
+import {
+  CashMovementInput,
+  CashMovementListQuery,
+  CloseDayInput,
+  CloseShiftInput,
+  ShiftListQuery,
+} from "./shifts.schema";
 
 type ShiftDoc = HydratedDocument<IShift>;
 
@@ -124,6 +130,51 @@ export async function listShifts(ctx: RequestContext, query: ShiftListQuery) {
   return repo.listShiftsBetween(start, end, query.limit ?? 30);
 }
 
+/**
+ * The cash in / out history: each entry with its time, amount, reason and the person who made it, newest first, between
+ * two business dates (all time when none are given). Totals cover everything that matches, even past `limit`.
+ */
+export async function listCashMovements(ctx: RequestContext, query: CashMovementListQuery) {
+  const repo = new ShiftsRepository(ctx.restaurantId);
+  const restaurant = await repo.findRestaurant();
+  const range = (date: string) => getBusinessDayRangeForDate(date, restaurant?.dayEndTime, restaurant?.timezone);
+  const limit = query.limit ?? 100;
+  const found = await repo.listCashMovements(
+    {
+      start: query.from ? range(query.from).start : null,
+      end: query.to ? range(query.to).end : null,
+      type: query.type,
+      person: query.person,
+    },
+    limit
+  );
+  const total = (type: "in" | "out") => found.totals.find((t) => t._id === type);
+  const cashIn = round2(total("in")?.amount ?? 0);
+  const cashOut = round2(total("out")?.amount ?? 0);
+  return {
+    movements: found.rows.map((row) => ({
+      shiftId: row.shiftId,
+      shiftOpenedAt: row.shiftOpenedAt,
+      type: row.movement.type,
+      amount: row.movement.amount,
+      reason: row.movement.reason,
+      byName: row.movement.byName ?? "",
+      at: row.movement.at,
+    })),
+    totals: {
+      cashIn,
+      cashOut,
+      net: round2(cashIn - cashOut),
+      inCount: total("in")?.count ?? 0,
+      outCount: total("out")?.count ?? 0,
+    },
+    people: found.people
+      .map((p) => p._id)
+      .filter((name): name is string => !!name)
+      .sort((a, b) => a.localeCompare(b)),
+  };
+}
+
 function sumBy<T>(rows: T[], key: (row: T) => string, value: (row: T) => number) {
   const map = new Map<string, { amount: number; count: number }>();
   for (const row of rows) {
@@ -202,6 +253,7 @@ export async function buildDayReport(ctx: RequestContext, date: string | undefin
       taxable: sum((b) => b.taxableAmount),
       tax: sum((b) => b.taxLines.reduce((s, t) => s + t.amount, 0)),
       roundOff: sum((b) => b.roundOff),
+      adjustment: sum((b) => b.adjustment ?? 0),
       net: sum((b) => b.grandTotal),
     },
     byOrderType: sumBy(paid, (o) => o.orderType, billAmount),

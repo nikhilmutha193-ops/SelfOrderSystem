@@ -11,3 +11,14 @@ export function guestAlias(): string {
   crypto.getRandomValues(bytes);
   return `Guest ${Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join("")}`;
 }
+
+const GENERIC_NAMES = new Set(["", "walk-in", "walk in", "walkin", "guest", "counter", "customer", "takeaway", "dine-in", "dine in"]);
+
+/**
+ * True when an order's name is not a real one: empty, a placeholder the system puts on an order ("Walk-in", "Guest"),
+ * a guestAlias or a kiosk number. Mirrors what the server's customers module ignores.
+ */
+export function isPlaceholderName(name: string | undefined | null): boolean {
+  const trimmed = (name ?? "").trim();
+  return GENERIC_NAMES.has(trimmed.toLowerCase()) || isGuestAlias(trimmed) || /^kiosk #?\d+$/i.test(trimmed);
+}

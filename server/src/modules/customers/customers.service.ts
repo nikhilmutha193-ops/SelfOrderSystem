@@ -1,4 +1,5 @@
-import { baseUnitPrice, mergeBillLines, priceBreakup } from "../../utils/billLines";
+import { baseUnitPrice, mergeBillLines, priceBreakup, billedItems } from "../../utils/billLines";
+import { refundInfoOf } from "../../utils/refundInfo";
 import { freeQtyOf } from "../../utils/complimentaryLimits";
 import jwt from "jsonwebtoken";
 import { FilterQuery, Types } from "mongoose";
@@ -623,6 +624,8 @@ export async function publicBill(restaurantId: string, token: string) {
       sac: order.bill?.sac || settings?.sacCode || DEFAULT_SAC,
       status: order.status,
       voided: !!order.voidedAt,
+      // Money given back since the bill was paid: the invoice keeps its totals and says what was refunded.
+      refund: refundInfoOf(order),
       paymentMethod: order.paymentMethod,
       couponCode: order.couponCode ?? null,
       payments: (order.payments ?? []).map((p) => ({
@@ -640,7 +643,7 @@ export async function publicBill(restaurantId: string, token: string) {
       termsText: settings?.termsText ?? "",
       footerNote: settings?.footerNote || "Thank you for dining with us!",
     },
-    items: mergeBillLines(items.filter((i) => i.status !== "cancelled"))
+    items: mergeBillLines(billedItems(items))
       .map((i) => ({
         foodName: i.foodName,
         quantity: i.quantity,
@@ -648,6 +651,7 @@ export async function publicBill(restaurantId: string, token: string) {
         total: i.total,
         complimentary: !!i.complimentary,
         freeQty: freeQtyOf(i),
+        refundedQty: i.refundedQty ?? 0,
         isJain: !!i.isJain,
         breakup: priceBreakup(i),
       })),

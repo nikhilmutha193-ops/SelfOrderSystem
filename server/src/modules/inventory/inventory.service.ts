@@ -4,11 +4,25 @@ import { RequestContext } from "../../core/context";
 import { withTransaction } from "../../core/transaction";
 import { IRecipe } from "../../models/Recipe";
 import { IStockItem, StockUnit } from "../../models/StockItem";
+import { StockStore } from "../../models/StockMovement";
 import { writeAudit } from "../../utils/audit";
 import { businessDateLabel, getBusinessDayRangeForDate } from "../../utils/businessDay";
+import { chooseDishCost, hasManualCost } from "../../utils/dishCost";
 import { HttpError } from "../../utils/httpError";
 import { InventoryRepository, NewMovement } from "./inventory.repository";
-import { SyncInput, CountInput, DisposableRulesInput, DisposalInput, MovementInput, PurchaseInput, RecipeInput, StockItemInput, VendorInput } from "./inventory.schema";
+import {
+  CountInput,
+  DisposableRulesInput,
+  DisposalInput,
+  DishCostInput,
+  MovementInput,
+  PurchaseInput,
+  RecipeInput,
+  StockItemInput,
+  SyncInput,
+  TransferInput,
+  VendorInput,
+} from "./inventory.schema";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -37,14 +51,34 @@ function staffName(ctx: RequestContext) {
   return ctx.admin?.username;
 }
 
-function stockRow(item: IStockItem, onHand: number) {
-  const qty = round3(onHand);
+const STORE_LABEL: Record<StockStore, string> = { kitchen: "kitchen", godown: "godown" };
+
+/**
+ * An item with its stock. `onHand` is the kitchen's (what orders, counts and syncs work with); the godown's is
+ * `godownOnHand` and both together `totalOnHand`. The running-low alert looks at the kitchen's stock only, so it
+ * rings when the shelf the kitchen works from is short, which is when stock has to be moved over from the godown (or
+ * bought). The godown's stock never hides it.
+ */
+function stockRow(item: IStockItem, kitchen: number, godown = 0) {
+  const inKitchen = round3(kitchen);
+  const inGodown = round3(godown);
+  const total = round3(inKitchen + inGodown);
   return {
     ...item,
-    onHand: qty,
-    low: item.isActive && item.reorderLevel > 0 && qty <= item.reorderLevel,
-    value: round2(Math.max(qty, 0) * item.avgCost),
+    onHand: inKitchen,
+    godownOnHand: inGodown,
+    totalOnHand: total,
+    low: item.isActive && item.reorderLevel > 0 && inKitchen <= item.reorderLevel,
+    value: round2(Math.max(inKitchen, 0) * item.avgCost),
+    godownValue: round2(Math.max(inGodown, 0) * item.avgCost),
   };
+}
+
+/** The item with its stock in both stores as they are now. */
+async function stockRowOf(repo: InventoryRepository, item: IStockItem) {
+  const { kitchen, godown } = await repo.onHandByStore([item._id]);
+  const id = item._id.toString();
+  return stockRow(item, kitchen.get(id) ?? 0, godown.get(id) ?? 0);
 }
 
 /** Every stock item with the dishes whose recipe uses it (and the extras a modifier option adds). */
@@ -52,7 +86,7 @@ export async function listStock(ctx: RequestContext) {
   const repo = new InventoryRepository(ctx.restaurantId);
   const [items, onHand, recipes, foods] = await Promise.all([
     repo.listStockItems(),
-    repo.onHand(),
+    repo.onHandByStore(),
     repo.listRecipes(),
     repo.listFoods(),
   ]);
@@ -80,15 +114,18 @@ export async function listStock(ctx: RequestContext) {
     }
   }
   return items.map((item) => ({
-    ...stockRow(item, onHand.get(item._id.toString()) ?? 0),
+    ...stockRow(item, onHand.kitchen.get(item._id.toString()) ?? 0, onHand.godown.get(item._id.toString()) ?? 0),
     usedIn: (usedIn.get(item._id.toString()) ?? []).sort((a, b) => a.name.localeCompare(b.name)),
   }));
 }
 
 export async function lowStockCount(restaurantId: string) {
   const repo = new InventoryRepository(restaurantId);
-  const [items, onHand] = await Promise.all([repo.listStockItems(), repo.onHand()]);
-  return items.filter((item) => stockRow(item, onHand.get(item._id.toString()) ?? 0).low).length;
+  const [items, onHand] = await Promise.all([repo.listStockItems(), repo.onHandByStore()]);
+  return items.filter(
+    (item) =>
+      stockRow(item, onHand.kitchen.get(item._id.toString()) ?? 0, onHand.godown.get(item._id.toString()) ?? 0).low
+  ).length;
 }
 
 export async function createStockItem(ctx: RequestContext, input: StockItemInput) {
@@ -105,7 +142,7 @@ export async function updateStockItem(ctx: RequestContext, id: string, input: St
   const repo = new InventoryRepository(ctx.restaurantId);
   const item = await repo.findStockItem(id);
   if (!item) throw new HttpError(404, "Stock item not found");
-  if (item.unit !== input.unit && (await repo.onHand([item._id])).get(id)) {
+  if (item.unit !== input.unit && (await repo.onHand([item._id], undefined, "all")).get(id)) {
     throw new HttpError(409, "The unit can't change while the item has stock. Adjust it to zero first.");
   }
   item.set(input);
@@ -115,8 +152,7 @@ export async function updateStockItem(ctx: RequestContext, id: string, input: St
     if (isDuplicate(err)) throw new HttpError(409, `A stock item called ${input.name} already exists`);
     throw err;
   }
-  const onHand = (await repo.onHand([item._id])).get(id) ?? 0;
-  return stockRow(item.toObject(), onHand);
+  return stockRowOf(repo, item.toObject());
 }
 
 /**
@@ -153,7 +189,7 @@ export async function postMovement(ctx: RequestContext, input: MovementInput) {
   const repo = new InventoryRepository(ctx.restaurantId);
   const item = await repo.findStockItem(input.stockItemId);
   if (!item) throw new HttpError(404, "Stock item not found");
-  const current = (await repo.onHand([item._id])).get(item._id.toString()) ?? 0;
+  const store: StockStore = input.store ?? "kitchen";
 
   const quantity = round3(input.type === "wastage" ? -Math.abs(input.quantity) : input.quantity);
   if (input.type === "opening" && input.unitCost != null) {
@@ -166,6 +202,7 @@ export async function postMovement(ctx: RequestContext, input: MovementInput) {
       type: input.type,
       quantity,
       unitCost: input.type === "opening" && input.unitCost != null ? input.unitCost : item.avgCost,
+      store,
       note: input.note || undefined,
       byName: staffName(ctx),
     },
@@ -175,20 +212,26 @@ export async function postMovement(ctx: RequestContext, input: MovementInput) {
     await writeAudit(
       ctx,
       `inventory.${input.type}`,
-      `${input.type === "wastage" ? "Wasted" : "Adjusted"} ${item.name} by ${quantity} ${UNIT_LABEL[item.unit]}: ${input.note}`
+      `${input.type === "wastage" ? "Wasted" : "Adjusted"} ${item.name} by ${quantity} ${UNIT_LABEL[item.unit]}${store === "godown" ? " in the godown" : ""}: ${input.note}`
     );
   }
-  return stockRow(item.toObject(), current + quantity);
+  return stockRowOf(repo, item.toObject());
 }
 
 export async function createDisposal(ctx: RequestContext, input: DisposalInput) {
   const repo = new InventoryRepository(ctx.restaurantId);
   const item = await repo.findStockItem(input.stockItemId);
   if (!item) throw new HttpError(404, "Stock item not found");
-  const current = (await repo.onHand([item._id])).get(item._id.toString()) ?? 0;
+  const store: StockStore = input.store ?? "kitchen";
+  const current = (await repo.onHand([item._id], undefined, store)).get(item._id.toString()) ?? 0;
   const quantity = round3(input.quantity);
   if (quantity > current + 0.0005) {
-    throw new HttpError(409, `Only ${round3(current)} ${UNIT_LABEL[item.unit]} of ${item.name} is in stock`);
+    throw new HttpError(
+      409,
+      store === "godown"
+        ? `Only ${round3(current)} ${UNIT_LABEL[item.unit]} of ${item.name} is in the godown`
+        : `Only ${round3(current)} ${UNIT_LABEL[item.unit]} of ${item.name} is in stock`
+    );
   }
   const [movement] = await repo.insertMovements([
     {
@@ -196,6 +239,7 @@ export async function createDisposal(ctx: RequestContext, input: DisposalInput) 
       type: "disposal",
       quantity: -quantity,
       unitCost: item.avgCost,
+      store,
       reason: input.reason,
       note: input.note || undefined,
       byName: staffName(ctx),
@@ -205,10 +249,11 @@ export async function createDisposal(ctx: RequestContext, input: DisposalInput) 
   await writeAudit(
     ctx,
     "inventory.disposal",
-    `Disposed ${quantity} ${UNIT_LABEL[item.unit]} of ${item.name} (${input.reason})${input.note ? `: ${input.note}` : ""}`
+    `Disposed ${quantity} ${UNIT_LABEL[item.unit]} of ${item.name}${store === "godown" ? " from the godown" : ""} (${input.reason})${input.note ? `: ${input.note}` : ""}`
   );
   return {
     _id: movement._id,
+    store,
     stockItemId: item._id,
     name: item.name,
     unit: item.unit,
@@ -231,6 +276,7 @@ export async function listDisposals(ctx: RequestContext, from?: string, to?: str
     const quantity = round3(Math.abs(m.quantity));
     return {
       _id: m._id,
+      store: m.store ?? "kitchen",
       stockItemId: m.stockItemId,
       name: item?.name ?? "Deleted item",
       unit: item?.unit ?? "pcs",
@@ -249,8 +295,8 @@ export async function itemLedger(ctx: RequestContext, id: string) {
   const repo = new InventoryRepository(ctx.restaurantId);
   const item = await repo.findStockItem(id);
   if (!item) throw new HttpError(404, "Stock item not found");
-  const [movements, onHand] = await Promise.all([repo.movementsForItem(id, 200), repo.onHand([item._id])]);
-  return { item: stockRow(item.toObject(), onHand.get(id) ?? 0), movements };
+  const [movements, row] = await Promise.all([repo.movementsForItem(id, 200), stockRowOf(repo, item.toObject())]);
+  return { item: row, movements };
 }
 
 function recipeCost(recipe: IRecipe | undefined, stock: Map<string, IStockItem>) {
@@ -260,26 +306,73 @@ function recipeCost(recipe: IRecipe | undefined, stock: Map<string, IStockItem>)
   );
 }
 
+type RecipeFood = {
+  _id: Types.ObjectId;
+  name: string;
+  price: number;
+  isActive: boolean;
+  soldOutByStock?: boolean;
+  modifierGroups?: unknown[];
+  costPrice?: number | null;
+  costMode?: "recipe" | "manual" | null;
+};
+
+/**
+ * One dish with its recipe and its cost. A dish has two costs: the one worked out from its recipe (`recipeCost`, null
+ * without a recipe) and the owner's own typed cost (`manualCost`); `costMode` says which counts when both exist, and
+ * `cost` / `costSource` / `costPercent` are the one in use (`cost` is 0 and `costSource` null when neither is known).
+ */
+function recipeRow(food: RecipeFood, recipe: IRecipe | undefined, stock: Map<string, IStockItem>) {
+  const fromRecipe = recipe ? recipeCost(recipe, stock) : null;
+  const manualCost = hasManualCost(food.costPrice) ? food.costPrice : null;
+  const costMode = food.costMode === "manual" ? "manual" : "recipe";
+  const used = chooseDishCost({ mode: costMode, manual: manualCost, recipe: fromRecipe });
+  return {
+    foodItemId: food._id,
+    name: food.name,
+    price: food.price,
+    isActive: food.isActive,
+    soldOutByStock: food.soldOutByStock ?? false,
+    modifierGroups: food.modifierGroups ?? [],
+    recipe: recipe ? { lines: recipe.lines, modifierLines: recipe.modifierLines } : null,
+    recipeCost: fromRecipe,
+    manualCost,
+    costMode,
+    cost: used?.cost ?? 0,
+    costSource: used?.source ?? null,
+    costPercent: used && food.price > 0 ? round2((used.cost / food.price) * 100) : null,
+  };
+}
+
 export async function listRecipes(ctx: RequestContext) {
   const repo = new InventoryRepository(ctx.restaurantId);
   const [foods, recipes, items] = await Promise.all([repo.listFoods(), repo.listRecipes(), repo.listStockItems()]);
   const stock = new Map(items.map((i) => [i._id.toString(), i]));
   const recipeOf = new Map(recipes.map((r) => [r.foodItemId.toString(), r]));
-  return foods.map((food) => {
-    const recipe = recipeOf.get(food._id.toString());
-    const cost = recipeCost(recipe, stock);
-    return {
-      foodItemId: food._id,
-      name: food.name,
-      price: food.price,
-      isActive: food.isActive,
-      soldOutByStock: food.soldOutByStock ?? false,
-      modifierGroups: food.modifierGroups ?? [],
-      recipe: recipe ? { lines: recipe.lines, modifierLines: recipe.modifierLines } : null,
-      cost,
-      costPercent: recipe && food.price > 0 ? round2((cost / food.price) * 100) : null,
-    };
-  });
+  return foods.map((food) => recipeRow(food, recipeOf.get(food._id.toString()), stock));
+}
+
+/**
+ * Saves a dish's own cost per plate and which cost counts. "Use my own cost" needs a cost to use; clearing the cost
+ * puts the dish back on its recipe.
+ */
+export async function setDishCost(ctx: RequestContext, foodItemId: string, input: DishCostInput) {
+  const repo = new InventoryRepository(ctx.restaurantId);
+  const food = await repo.findFood(foodItemId);
+  if (!food) throw new HttpError(404, "Food item not found");
+  const costPrice = input.costPrice === null ? null : round2(input.costPrice);
+  if (input.costMode === "manual" && costPrice === null) {
+    throw new HttpError(400, "Enter your own cost first, or choose the recipe cost");
+  }
+  await repo.setFoodCost(foodItemId, costPrice, costPrice === null ? "recipe" : input.costMode);
+  await writeAudit(
+    ctx,
+    "inventory.dishCost",
+    costPrice === null
+      ? `Took off the own cost of ${food.name}; its cost comes from the recipe`
+      : `Set the own cost of ${food.name} to ₹${costPrice} per plate (${input.costMode === "manual" ? "used for food cost" : "recipe cost is used when there is a recipe"})`
+  );
+  return (await listRecipes(ctx)).find((r) => r.foodItemId.toString() === foodItemId);
 }
 
 export async function saveRecipe(ctx: RequestContext, foodItemId: string, input: RecipeInput) {
@@ -372,6 +465,15 @@ export async function createPurchase(ctx: RequestContext, input: PurchaseInput) 
   const vendor = input.vendorId ? await repo.findVendor(input.vendorId) : null;
   if (input.vendorId && !vendor) throw new HttpError(404, "Vendor not found");
   const purchasedAt = input.purchasedOn ? (await dateRange(repo, input.purchasedOn)).start : new Date();
+  // With a godown, every purchase goes into it; the kitchen is stocked by moving stock over from there.
+  const godownOn = (await repo.findRestaurant("inventorySettings"))?.inventorySettings?.godown ?? false;
+  if (godownOn && input.store === "kitchen") {
+    throw new HttpError(
+      400,
+      "Purchases go into the godown. Move what the kitchen needs over from the Godown tab."
+    );
+  }
+  const store: StockStore = input.store ?? (godownOn ? "godown" : "kitchen");
 
   const lines = input.lines.map((line) => {
     const item = stock.get(line.stockItemId)!;
@@ -389,7 +491,8 @@ export async function createPurchase(ctx: RequestContext, input: PurchaseInput) 
   const purchase = await withTransaction(async (session) => {
     const onHand = await repo.onHand(
       items.map((i) => i._id),
-      session
+      session,
+      store
     );
     const running = new Map(
       items.map((i) => [i._id.toString(), { qty: Math.max(onHand.get(i._id.toString()) ?? 0, 0), avg: i.avgCost }])
@@ -402,6 +505,7 @@ export async function createPurchase(ctx: RequestContext, input: PurchaseInput) 
         purchasedAt,
         lines,
         total,
+        store,
         byName: staffName(ctx),
       },
       session
@@ -420,6 +524,7 @@ export async function createPurchase(ctx: RequestContext, input: PurchaseInput) 
         type: "purchase",
         quantity: baseQty,
         unitCost,
+        store,
         purchaseId: created._id,
         note: input.invoiceRef ? `Invoice ${input.invoiceRef}` : undefined,
         byName: staffName(ctx),
@@ -434,9 +539,66 @@ export async function createPurchase(ctx: RequestContext, input: PurchaseInput) 
   await writeAudit(
     ctx,
     "inventory.purchase",
-    `Recorded purchase${vendor ? ` from ${vendor.name}` : ""}${input.invoiceRef ? ` (${input.invoiceRef})` : ""} for ₹${total.toFixed(2)}`
+    `Recorded purchase${vendor ? ` from ${vendor.name}` : ""}${input.invoiceRef ? ` (${input.invoiceRef})` : ""} for ₹${total.toFixed(2)}${store === "godown" ? " into the godown" : ""}`
   );
   return purchase;
+}
+
+/**
+ * Deletes a purchase and takes what it added back out of the store it went into, so the count is as if it was never
+ * recorded. Refused when that stock is no longer there (it was used, thrown away or moved), because the count would
+ * go below zero. The item's cost goes back to the previous purchase's price when this was the one that set it.
+ */
+export async function deletePurchase(ctx: RequestContext, id: string) {
+  const repo = new InventoryRepository(ctx.restaurantId);
+  const purchase = await repo.findPurchase(id);
+  if (!purchase) throw new HttpError(404, "Purchase not found");
+  const store: StockStore = purchase.store ?? "kitchen";
+
+  await withTransaction(async (session) => {
+    const movements = await repo.purchaseMovements(purchase._id, session);
+    const added = new Map<string, { quantity: number; unitCost: number }>();
+    for (const m of movements) {
+      const key = m.stockItemId.toString();
+      // The last line of an item is the one that set its cost when the purchase was recorded.
+      added.set(key, { quantity: (added.get(key)?.quantity ?? 0) + m.quantity, unitCost: m.unitCost });
+    }
+    const ids = [...added.keys()];
+    const [items, onHand] = await Promise.all([
+      repo.findStockItems(ids),
+      repo.onHand(
+        ids.map((i) => new Types.ObjectId(i)),
+        session,
+        store
+      ),
+    ]);
+    const byId = new Map(items.map((i) => [i._id.toString(), i]));
+    for (const [itemId, { quantity }] of added) {
+      const item = byId.get(itemId);
+      const have = onHand.get(itemId) ?? 0;
+      if (item && have < quantity - 0.0005) {
+        throw new HttpError(
+          409,
+          `Can't delete this purchase: it added ${round3(quantity)} ${UNIT_LABEL[item.unit]} of ${item.name}, but only ${round3(Math.max(have, 0))} ${UNIT_LABEL[item.unit]} is ${store === "godown" ? "in the godown" : "in stock"} now (the rest was used, thrown away or moved).`
+        );
+      }
+    }
+    if ((await repo.deletePurchase(purchase._id, session)) === 0) throw new HttpError(404, "Purchase not found");
+    await repo.deletePurchaseMovements(purchase._id, session);
+    for (const [itemId, { unitCost }] of added) {
+      const item = byId.get(itemId);
+      if (!item || round6(item.avgCost) !== round6(unitCost)) continue; // the cost has moved on since: leave it
+      const previous = await repo.latestPurchaseCost(item._id, session);
+      if (previous !== null) await repo.setAvgCost(item._id, previous, session);
+    }
+  });
+
+  await refreshSoldOut(ctx.restaurantId);
+  await writeAudit(
+    ctx,
+    "inventory.purchase.delete",
+    `Deleted purchase${purchase.vendorName ? ` from ${purchase.vendorName}` : ""}${purchase.invoiceRef ? ` (${purchase.invoiceRef})` : ""} of ₹${purchase.total.toFixed(2)} and took its stock back out of the ${store === "godown" ? "godown" : "kitchen"}`
+  );
 }
 
 export async function listPurchases(ctx: RequestContext, from?: string, to?: string) {
@@ -557,8 +719,21 @@ export async function syncStock(ctx: RequestContext, input: SyncInput) {
   return { counted: counted.length, costsChanged, variance: count?.varianceValue ?? 0 };
 }
 
-export async function listCounts(ctx: RequestContext) {
-  return new InventoryRepository(ctx.restaurantId).listCounts(30);
+export async function listCounts(ctx: RequestContext, limit = 30) {
+  return new InventoryRepository(ctx.restaurantId).listCounts(limit);
+}
+
+/** When each item was last counted, what was counted and how far it was off: the Stock count tab shows it on the item. */
+export async function lastCounts(ctx: RequestContext) {
+  const rows = await new InventoryRepository(ctx.restaurantId).latestCountLines();
+  return rows.map((row) => ({
+    stockItemId: row._id.toString(),
+    countedAt: row.countedAt,
+    expected: row.expected,
+    counted: row.counted,
+    variance: row.variance,
+    byName: row.byName ?? "",
+  }));
 }
 
 export async function usageReport(ctx: RequestContext, from?: string, to?: string) {
@@ -625,14 +800,117 @@ export async function usageReport(ctx: RequestContext, from?: string, to?: strin
 
 export async function getSettings(ctx: RequestContext) {
   const restaurant = await new InventoryRepository(ctx.restaurantId).findRestaurant("inventorySettings");
-  return { autoSoldOut: restaurant?.inventorySettings?.autoSoldOut ?? false };
+  return {
+    autoSoldOut: restaurant?.inventorySettings?.autoSoldOut ?? false,
+    godown: restaurant?.inventorySettings?.godown ?? false,
+  };
 }
 
-export async function updateSettings(ctx: RequestContext, autoSoldOut: boolean) {
-  await new InventoryRepository(ctx.restaurantId).updateInventorySettings(autoSoldOut);
-  await refreshSoldOut(ctx.restaurantId, true);
-  await writeAudit(ctx, "inventory.settings", `Turned automatic sold-out ${autoSoldOut ? "on" : "off"}`);
-  return { autoSoldOut };
+export async function updateSettings(ctx: RequestContext, patch: { autoSoldOut?: boolean; godown?: boolean }) {
+  await new InventoryRepository(ctx.restaurantId).updateInventorySettings(patch);
+  if (patch.autoSoldOut !== undefined) {
+    await refreshSoldOut(ctx.restaurantId, true);
+    await writeAudit(ctx, "inventory.settings", `Turned automatic sold-out ${patch.autoSoldOut ? "on" : "off"}`);
+  }
+  if (patch.godown !== undefined) {
+    await writeAudit(ctx, "inventory.settings", `Turned the godown (backup store) ${patch.godown ? "on" : "off"}`);
+  }
+  return getSettings(ctx);
+}
+
+/**
+ * Moves stock between the kitchen and the godown, usually from the godown to the kitchen. Each item is two movements
+ * tied by one `transferId`: out of one store, into the other, at the item's current cost. Nothing is bought, used or
+ * lost, so the usage report leaves transfers out, and the item's total stock does not change.
+ */
+export async function createTransfer(ctx: RequestContext, input: TransferInput) {
+  if (input.from === input.to) throw new HttpError(400, "Choose two different stores to move stock between");
+  const repo = new InventoryRepository(ctx.restaurantId);
+  const ids = input.lines.map((l) => l.stockItemId);
+  if (new Set(ids).size !== ids.length) throw new HttpError(400, "Each item can be moved only once at a time");
+  const items = await repo.findStockItems(ids);
+  const stock = new Map(items.map((i) => [i._id.toString(), i]));
+  if (ids.some((id) => !stock.has(id))) throw new HttpError(404, "One of these stock items no longer exists");
+
+  const transferId = new Types.ObjectId();
+  await withTransaction(async (session) => {
+    const have = await repo.onHand(
+      items.map((i) => i._id),
+      session,
+      input.from
+    );
+    for (const line of input.lines) {
+      const item = stock.get(line.stockItemId)!;
+      const available = have.get(line.stockItemId) ?? 0;
+      if (round3(line.quantity) > available + 0.0005) {
+        throw new HttpError(
+          409,
+          `Only ${round3(Math.max(available, 0))} ${UNIT_LABEL[item.unit]} of ${item.name} is in the ${STORE_LABEL[input.from]}`
+        );
+      }
+    }
+    const movements: NewMovement[] = input.lines.flatMap((line) => {
+      const item = stock.get(line.stockItemId)!;
+      const quantity = round3(line.quantity);
+      const base = {
+        stockItemId: item._id,
+        type: "transfer" as const,
+        unitCost: item.avgCost,
+        transferId,
+        note: input.note || undefined,
+        byName: staffName(ctx),
+      };
+      return [
+        { ...base, store: input.from, quantity: -quantity },
+        { ...base, store: input.to, quantity },
+      ];
+    });
+    await repo.insertMovements(movements, session);
+  });
+
+  await writeAudit(
+    ctx,
+    "inventory.transfer",
+    `Moved ${input.lines.length} item${input.lines.length === 1 ? "" : "s"} from the ${STORE_LABEL[input.from]} to the ${STORE_LABEL[input.to]}: ${input.lines
+      .map((l) => `${stock.get(l.stockItemId)!.name} ${round3(l.quantity)} ${UNIT_LABEL[stock.get(l.stockItemId)!.unit]}`)
+      .join(", ")}`
+  );
+  return {
+    transferId,
+    from: input.from,
+    to: input.to,
+    lines: input.lines.map((l) => {
+      const item = stock.get(l.stockItemId)!;
+      return { stockItemId: item._id, name: item.name, unit: item.unit, quantity: round3(l.quantity) };
+    }),
+  };
+}
+
+/** Stock moved between the stores in a period, newest first: one row per item moved. */
+export async function listTransfers(ctx: RequestContext, from?: string, to?: string) {
+  const repo = new InventoryRepository(ctx.restaurantId);
+  const range = await dateRange(repo, from, to);
+  const [movements, items] = await Promise.all([repo.transfersBetween(range.start, range.end), repo.listStockItems()]);
+  const byId = new Map(items.map((i) => [i._id.toString(), i]));
+  const rows = movements.map((m) => {
+    const item = byId.get(m.stockItemId.toString());
+    const into: StockStore = m.store ?? "kitchen";
+    return {
+      _id: m._id,
+      transferId: m.transferId ?? null,
+      stockItemId: m.stockItemId,
+      name: item?.name ?? "Deleted item",
+      unit: item?.unit ?? "pcs",
+      quantity: round3(m.quantity),
+      value: round2(m.quantity * m.unitCost),
+      from: (into === "godown" ? "kitchen" : "godown") as StockStore,
+      to: into,
+      note: m.note ?? "",
+      byName: m.byName ?? "",
+      createdAt: m.createdAt,
+    };
+  });
+  return { from: range.from, to: range.to, rows };
 }
 
 export async function refreshSoldOut(restaurantId: string, restoreWhenOff = false) {
@@ -648,8 +926,13 @@ export async function refreshSoldOut(restaurantId: string, restoreWhenOff = fals
   const keyIds = [
     ...new Set(recipes.flatMap((r) => r.lines.filter((l) => l.key).map((l) => l.stockItemId.toString()))),
   ];
+  // A key ingredient is only out when neither the kitchen nor the godown has any (the godown's can be moved over).
   const onHand = keyIds.length
-    ? await repo.onHand(keyIds.map((id) => new Types.ObjectId(id)))
+    ? await repo.onHand(
+        keyIds.map((id) => new Types.ObjectId(id)),
+        undefined,
+        "all"
+      )
     : new Map<string, number>();
   const outOfStock = (recipe: IRecipe) =>
     recipe.lines.some((l) => l.key && (onHand.get(l.stockItemId.toString()) ?? 0) <= 0);

@@ -4,7 +4,7 @@ import { Types } from "mongoose";
 import GoogleReviewsConfig from "../models/GoogleReviewsConfig";
 import Review from "../models/Review";
 import { getGoogleReviews, GoogleReviewsSource } from "./googleReviews";
-import { openSecret } from "./secretBox";
+import { openSecret, sealSecret } from "./secretBox";
 
 const norm = (value: string | undefined) => (value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 const sha = (value: string) => createHash("sha1").update(value).digest("hex");
@@ -25,6 +25,24 @@ export async function googleSource(restaurantId: string): Promise<GoogleReviewsS
   const apiKey = (saved?.apiKeyEnc && openSecret(saved.apiKeyEnc)) || process.env.SERPAPI_API_KEY || "";
   const placeId = saved?.placeId || process.env.GOOGLE_PLACE_ID || "";
   return apiKey && placeId ? { apiKey, placeId } : null;
+}
+
+/**
+ * The SerpApi key the restaurant saved (kept with the Google reviews settings, one key for everything that uses SerpApi),
+ * else the server's SERPAPI_API_KEY; empty when there is none.
+ */
+export async function serpApiKeyFor(restaurantId: string): Promise<string> {
+  const saved = await GoogleReviewsConfig.findOne({ restaurantId });
+  return (saved?.apiKeyEnc && openSecret(saved.apiKeyEnc)) || process.env.SERPAPI_API_KEY || "";
+}
+
+/** Saves the SerpApi key sealed, leaving the Google place alone. */
+export async function saveSerpApiKey(restaurantId: string, key: string): Promise<void> {
+  await GoogleReviewsConfig.findOneAndUpdate(
+    { restaurantId },
+    { $set: { apiKeyEnc: sealSecret(key) }, $setOnInsert: { restaurantId } },
+    { upsert: true }
+  );
 }
 
 export async function googleConfigured(restaurantId: string): Promise<boolean> {

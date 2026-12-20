@@ -17,6 +17,8 @@ interface Totals {
   taxableValue: number;
   gst: number;
   roundOff: number;
+  /** Manual corrections to the amount to pay, added after tax (not part of the taxable value or the GST). */
+  adjustment: number;
   invoiceValue: number;
 }
 
@@ -30,6 +32,7 @@ const emptyTotals = (): Totals => ({
   taxableValue: 0,
   gst: 0,
   roundOff: 0,
+  adjustment: 0,
   invoiceValue: 0,
 });
 
@@ -112,6 +115,7 @@ export async function gstReport(ctx: RequestContext, input: GstReportInput) {
       taxLines: taxLines.map((t) => ({ name: t.name, percent: t.percent, amount: round2(t.amount) })),
       gst,
       roundOff: round2(bill.roundOff ?? 0),
+      adjustment: round2(bill.adjustment ?? 0),
       grandTotal: round2(bill.grandTotal),
       placeOfSupply: bill.placeOfSupply || "",
       sac: bill.sac || "",
@@ -128,6 +132,7 @@ export async function gstReport(ctx: RequestContext, input: GstReportInput) {
       t.taxableValue += bill.taxableAmount;
       t.gst += gst;
       t.roundOff += bill.roundOff ?? 0;
+      t.adjustment += bill.adjustment ?? 0;
       t.invoiceValue += bill.grandTotal;
     };
     add(summary);

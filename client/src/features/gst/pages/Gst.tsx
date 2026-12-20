@@ -264,6 +264,7 @@ export default function Gst() {
                   ["Taxable value", data.summary.taxableValue],
                   ["GST", data.summary.gst],
                   ["Round off", data.summary.roundOff],
+                  ["Adjustments", data.summary.adjustment],
                   ["Invoice value", data.summary.invoiceValue],
                 ] as const
               ).map(([label, value]) => (

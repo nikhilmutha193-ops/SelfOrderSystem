@@ -42,9 +42,19 @@ export const shiftListQuery = z.object({
   limit: blankToUndefined(z.coerce.number().int().min(1).max(500)),
 });
 
+/** The cash in / out history across shifts: every movement between two business dates, newest first. */
+export const cashMovementListQuery = z.object({
+  from: blankToUndefined(businessDate),
+  to: blankToUndefined(businessDate),
+  type: blankToUndefined(z.enum(["in", "out"], { error: "Choose cash in or cash out" })),
+  person: blankToUndefined(z.string().trim().max(60)),
+  limit: blankToUndefined(z.coerce.number().int().min(1).max(2000)),
+});
+
 export const dateParams = z.object({ date: businessDate });
 
 export type ShiftListQuery = z.output<typeof shiftListQuery>;
+export type CashMovementListQuery = z.output<typeof cashMovementListQuery>;
 export type CashMovementInput = z.output<typeof cashMovementSchema>;
 export type CloseShiftInput = z.output<typeof closeShiftSchema>;
 export type CloseDayInput = z.output<typeof closeDaySchema>;

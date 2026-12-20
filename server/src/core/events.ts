@@ -17,6 +17,8 @@ export interface DomainEvents {
   /** Some plates of an item were split off into a new item (to be cancelled): `fraction` of its stock use moves too. */
   "order.itemSplit": OrderRef & { fromItemId: string; toItemId: string; fraction: number };
   "order.kotSent": OrderRef & { round: number; tokenNumber: number; itemIds: string[]; silent?: boolean };
+  /** Dishes with no station: no KOT, marked served when sent. Stock is used as for a KOT. */
+  "order.itemsServedDirect": OrderRef & { itemIds: string[] };
   "order.billed": OrderRef;
   "order.settled": OrderRef;
   "order.cancelled": OrderRef & { voided: boolean };

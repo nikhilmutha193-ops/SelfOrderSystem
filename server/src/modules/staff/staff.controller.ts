@@ -37,6 +37,12 @@ export const clock = asyncHandler(async (req: Request, res: Response) => {
   const b = parse(s.clockSchema, req.body);
   res.json(await staff.clock(getContext(req), b.staffId, b.action));
 });
+export const previewPunchImport = asyncHandler(async (req: Request, res: Response) => {
+  res.json(await staff.previewPunchImport(getContext(req), parse(s.punchImportSchema, req.body)));
+});
+export const applyPunchImport = asyncHandler(async (req: Request, res: Response) => {
+  res.json(await staff.applyPunchImport(getContext(req), parse(s.punchImportSchema, req.body)));
+});
 export const removeAttendance = asyncHandler(async (req: Request, res: Response) => {
   const q = parse(s.removeAttendanceQuery, req.query);
   await staff.removeAttendance(getContext(req), q.staffId, q.date);

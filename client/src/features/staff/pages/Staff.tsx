@@ -1,4 +1,4 @@
-import { Camera, FileText, Pencil, Plus, Trash2, Wallet, X } from "lucide-react";
+import { Camera, Fingerprint, FileText, Pencil, Plus, Trash2, Wallet, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 
 import { useCanEdit } from "../../../lib/adminAuth";
@@ -12,6 +12,7 @@ import {
   Alert, Badge, Button, Card, EmptyState, Field, IconButton, Input, Page, PageHeader, Select, Skeleton,
   Switch, Tabs, TableWrap, Textarea, type BadgeTone,
 } from "../../../shared/ui/ui";
+import { PunchImportDialog } from "../components/PunchImportDialog";
 import { compressPhoto } from "../photo";
 import { dayThresholds, overtimeFromTimes, statusFromHours, workedHours, workedLabel } from "../time";
 import { openPdfInTab } from "../../kitchen/api";
@@ -115,6 +116,7 @@ function PeopleTab() {
                 <Detail label="Education" value={s.education} />
                 <Detail label="Experience" value={s.workExperience} />
                 <Detail label="Joined" value={s.joiningDate} />
+                <Detail label="Machine ID" value={s.biometricId} />
                 <Detail label="Address" value={s.currentAddress} />
                 <Detail label="Emergency" value={s.emergencyName ? `${s.emergencyName}${s.emergencyRelation ? ` (${s.emergencyRelation})` : ""}${s.emergencyPhone ? ` · ${s.emergencyPhone}` : ""}` : s.emergencyPhone} />
               </dl>
@@ -220,6 +222,9 @@ function StaffDialog({ staff, onClose }: { staff: StaffMember | null; onClose: (
         </div>
         <div className="grid gap-4 sm:grid-cols-3">
           <Field label="Joining date" htmlFor="st-join"><Input id="st-join" type="date" value={d.joiningDate ?? ""} onChange={(e) => set("joiningDate", e.target.value || undefined)} /></Field>
+          <Field label="Biometric machine ID" htmlFor="st-bio" hint="The user ID this person has on the attendance machine, to match its file.">
+            <Input id="st-bio" inputMode="numeric" maxLength={20} value={d.biometricId ?? ""} onChange={(e) => set("biometricId", e.target.value)} placeholder="e.g. 12" />
+          </Field>
           <Field label="Salary type" htmlFor="st-sty">
             <Select id="st-sty" value={d.salaryType} onChange={(e) => set("salaryType", e.target.value as StaffInput["salaryType"])}>
               <option value="monthly">Monthly salary</option>
@@ -273,10 +278,20 @@ const STATUS_TONE: Record<AttendanceStatus, BadgeTone> = { full: "green", half: 
 
 function AttendanceTab() {
   const [view, setView] = useState<"day" | "person">("day");
+  const canEdit = useCanEdit("staff");
+  const [importing, setImporting] = useState(false);
   return (
     <div className="flex flex-col gap-4">
-      <Tabs<"day" | "person"> size="sm" value={view} onChange={setView} items={[{ value: "day", label: "By day" }, { value: "person", label: "By person (date wise)" }]} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Tabs<"day" | "person"> size="sm" value={view} onChange={setView} items={[{ value: "day", label: "By day" }, { value: "person", label: "By person (date wise)" }]} />
+        {canEdit && (
+          <Button variant="secondary" icon={Fingerprint} onClick={() => setImporting(true)}>
+            Import from biometric machine
+          </Button>
+        )}
+      </div>
       {view === "day" ? <DayView /> : <PersonView />}
+      {importing && <PunchImportDialog open onClose={() => setImporting(false)} />}
     </div>
   );
 }

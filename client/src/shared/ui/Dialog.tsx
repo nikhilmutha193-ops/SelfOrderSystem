@@ -133,7 +133,12 @@ export function Dialog({
           aria-modal="true"
           aria-labelledby={title ? titleId : undefined}
           tabIndex={-1}
-          onSubmit={onSubmit}
+          onSubmit={(e) => {
+            // React lets events travel up through portals, so a dialog opened from inside another dialog's form
+            // would otherwise submit that outer form too (a payment, for one).
+            e.stopPropagation();
+            onSubmit(e);
+          }}
           className={panelClass}
         >
           {content}

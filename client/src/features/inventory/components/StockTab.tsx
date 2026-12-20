@@ -1,17 +1,27 @@
 import { useState } from "react";
 
-import type { StockItem, StockItemInput, StockUnit } from "../../../lib/types";
+import type { StockItem, StockItemInput, StockStore, StockUnit } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { confirmDialog } from "../../../shared/ui/confirm";
 import { Download, FileUp, RefreshCw } from "lucide-react";
 
 import { Badge, Button, Card, ErrorText, Input, Select, Switch, TableWrap } from "../../../shared/ui/ui";
-import { inPurchaseUnits, MOVEMENT_LABEL, purchaseWord, qty, rupees, STOCK_UNIT_OPTIONS, unitShort } from "../format";
+import {
+  inPurchaseUnits,
+  matchesSearch,
+  MOVEMENT_LABEL,
+  purchaseWord,
+  qty,
+  rupees,
+  STOCK_UNIT_OPTIONS,
+  unitShort,
+} from "../format";
 import {
   useCreateCount,
   useCreatePurchase,
   useCreateStockItem,
   useDeleteStockItem,
+  useGodownOn,
   useInventorySettings,
   useLedger,
   useMoveStock,
@@ -163,11 +173,22 @@ function ItemForm({
  * average cost (that's what "opening" used to be for). Everything else posts through the same
  * count endpoint the bulk stock-take uses, so the ledger still records it as a real adjustment.
  */
-function UpdateStockForm({ item, onDone }: { item: StockItem; onDone: () => void }) {
+export function UpdateStockForm({
+  item,
+  store = "kitchen",
+  onDone,
+}: {
+  item: StockItem;
+  /** The godown is corrected with an adjustment; the kitchen goes through a stock count, as always. */
+  store?: StockStore;
+  onDone: () => void;
+}) {
   const move = useMoveStock();
   const count = useCreateCount();
-  const isFirstStock = item.onHand === 0;
-  const [amount, setAmount] = useState(String(item.onHand));
+  const godown = store === "godown";
+  const current = godown ? item.godownOnHand : item.onHand;
+  const isFirstStock = current === 0;
+  const [amount, setAmount] = useState(String(current));
   const [cost, setCost] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -187,7 +208,19 @@ function UpdateStockForm({ item, onDone }: { item: StockItem; onDone: () => void
               type: "opening",
               quantity: Number(amount),
               unitCost: Number(cost) / item.purchaseFactor,
+              store,
             });
+          } else if (godown) {
+            const difference = Number(amount) - current;
+            if (difference !== 0) {
+              await move.mutateAsync({
+                stockItemId: item._id,
+                type: "adjustment",
+                quantity: difference,
+                store,
+                note: note.trim() || "Godown stock update",
+              });
+            }
           } else {
             await count.mutateAsync({
               note: note.trim() || undefined,
@@ -201,7 +234,7 @@ function UpdateStockForm({ item, onDone }: { item: StockItem; onDone: () => void
       }}
     >
       <label className="text-sm font-medium text-slate-700">
-        Now on hand ({unitShort(item.unit)})
+        {godown ? "Now in the godown" : "Now on hand"} ({unitShort(item.unit)})
         <Input
           id="update-amount"
           className="mt-1 !w-40"
@@ -249,7 +282,7 @@ function UpdateStockForm({ item, onDone }: { item: StockItem; onDone: () => void
   );
 }
 
-function Ledger({ item }: { item: StockItem }) {
+export function Ledger({ item }: { item: StockItem }) {
   const ledger = useLedger(item._id);
   return (
     <div className="max-h-72 overflow-y-auto rounded-md bg-slate-50 p-3">
@@ -271,7 +304,11 @@ function Ledger({ item }: { item: StockItem }) {
                   timeStyle: "short",
                 })}
               </td>
-              <td>{MOVEMENT_LABEL[m.type]}</td>
+              <td>
+                {m.type === "transfer"
+                  ? `Moved ${m.quantity < 0 ? "out of" : "into"} the ${m.store === "godown" ? "godown" : "kitchen"}`
+                  : `${MOVEMENT_LABEL[m.type]}${m.store === "godown" ? " (godown)" : ""}`}
+              </td>
               <td className={`py-1 text-right tabular-nums ${m.quantity < 0 ? "text-red-700" : "text-green-700"}`}>
                 {m.quantity > 0 ? "+" : ""}
                 {qty(m.quantity, item.unit)}
@@ -290,8 +327,20 @@ function Ledger({ item }: { item: StockItem }) {
 }
 
 /** Stock bought: how many came in and what each cost, so the average cost (and the Purchases list) stays right. */
-function BuyStockForm({ item, onDone }: { item: StockItem; onDone: () => void }) {
+export function BuyStockForm({
+  item,
+  store,
+  onDone,
+}: {
+  item: StockItem;
+  /** Where the goods are put. Left out, the server decides: the godown when one is kept, else the kitchen. */
+  store?: StockStore;
+  onDone: () => void;
+}) {
   const buy = useCreatePurchase();
+  // Left to the server, a purchase goes into the godown when one is kept: say so, as the shelf count won't change.
+  const godownKept = useInventorySettings().data?.godown ?? false;
+  const hintGodown = store === undefined && godownKept;
   const unitWord = purchaseWord(item);
   const [quantity, setQuantity] = useState("");
   const [price, setPrice] = useState(item.avgCost > 0 ? String(item.avgCost * item.purchaseFactor) : "");
@@ -307,6 +356,7 @@ function BuyStockForm({ item, onDone }: { item: StockItem; onDone: () => void })
         if (price === "" || !(Number(price) >= 0)) return setError("Enter the price of one " + unitWord);
         try {
           await buy.mutateAsync({
+            ...(store && { store }),
             lines: [{ stockItemId: item._id, quantity: Number(quantity), unitPrice: Number(price) }],
           });
           onDone();
@@ -345,6 +395,11 @@ function BuyStockForm({ item, onDone }: { item: StockItem; onDone: () => void })
       <Button type="button" variant="secondary" onClick={onDone}>
         Cancel
       </Button>
+      {hintGodown && (
+        <p className="w-full text-xs text-slate-500">
+          This goes into the godown. Move it to the kitchen from the Godown tab.
+        </p>
+      )}
       <div className="w-full">
         <ErrorText>{error}</ErrorText>
       </div>
@@ -380,13 +435,17 @@ const DISPOSABLE_PRESETS = ["Plate", "Plastic cup", "Cutlery set", "Spoon", "Pap
 export function StockTab({
   canEdit,
   category = "ingredient",
+  search = "",
 }: {
   canEdit: boolean;
+  /** What the Inventory search box holds: only the matching items are listed (export and Sync stock keep every item). */
+  search?: string;
   /** `disposable` lists only plates, cups and cutlery; the Stock tab lists the ingredients only. */
   category?: "ingredient" | "disposable";
 }) {
   const disposables = category === "disposable";
   const items = useStockItems();
+  const godownOn = useGodownOn();
   const settings = useInventorySettings();
   const saveSettings = useSaveInventorySettings();
   const create = useCreateStockItem();
@@ -406,6 +465,9 @@ export function StockTab({
   const inactiveCount = allItems.filter((i) => !i.isActive).length;
   const list = showInactive ? allItems : allItems.filter((i) => i.isActive);
   const lowCount = list.filter((i) => i.low).length;
+  const shown = list.filter((i) => matchesSearch(search, i.name));
+  const columns = godownOn ? 7 : 6;
+  const worth = (i: StockItem) => i.value + i.godownValue;
 
   async function run(action: () => Promise<unknown>, after: () => void) {
     setError(null);
@@ -423,9 +485,13 @@ export function StockTab({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-sm text-slate-600">
-              {list.length} items · stock value{" "}
-              <span className="font-semibold">{rupees(list.reduce((s, i) => s + i.value, 0))}</span>
-              {lowCount > 0 && <span className="ml-2 font-semibold text-red-600">{lowCount} running low</span>}
+              {shown.length === list.length ? list.length : `${shown.length} of ${list.length}`} items · stock value{" "}
+              <span className="font-semibold">{rupees(list.reduce((s, i) => s + worth(i), 0))}</span>
+              {lowCount > 0 && (
+                <span className="ml-2 font-semibold text-red-600">
+                  {lowCount} running low{godownOn ? " in the kitchen" : ""}
+                </span>
+              )}
             </p>
             {!disposables && (
             <div className="mt-3 flex items-center gap-3">
@@ -435,7 +501,7 @@ export function StockTab({
                 checked={settings.data?.autoSoldOut ?? false}
                 onChange={(v) =>
                   run(
-                    () => saveSettings.mutateAsync(v),
+                    () => saveSettings.mutateAsync({ autoSoldOut: v }),
                     () => {}
                   )
                 }
@@ -444,6 +510,24 @@ export function StockTab({
                 Mark dishes sold out when a key ingredient runs out
               </label>
             </div>
+            )}
+            {!disposables && (
+              <div className="mt-2 flex items-center gap-3" data-tour="godown-switch">
+                <Switch
+                  id="godown-on"
+                  disabled={!canEdit || saveSettings.isPending}
+                  checked={settings.data?.godown ?? false}
+                  onChange={(v) =>
+                    run(
+                      () => saveSettings.mutateAsync({ godown: v }),
+                      () => {}
+                    )
+                  }
+                />
+                <label htmlFor="godown-on" className="text-sm text-slate-700">
+                  Keep a godown (backup store) for bulk stock
+                </label>
+              </div>
             )}
             {inactiveCount > 0 && (
               <label className="mt-2 flex items-center gap-2 text-sm text-slate-700">
@@ -454,7 +538,7 @@ export function StockTab({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" icon={Download} onClick={() => void downloadCurrentStock(list)}>
+            <Button variant="secondary" icon={Download} onClick={() => void downloadCurrentStock(list, godownOn)}>
               Export Excel
             </Button>
             {!disposables && (
@@ -533,7 +617,8 @@ export function StockTab({
             <thead>
               <tr>
                 <th>Item</th>
-                <th className="text-right">In stock</th>
+                <th className="text-right">{godownOn ? "In kitchen" : "In stock"}</th>
+                {godownOn && <th className="text-right">In godown</th>}
                 <th className="text-right">Alert below</th>
                 <th className="text-right">Avg cost</th>
                 <th className="text-right">Value</th>
@@ -541,11 +626,13 @@ export function StockTab({
               </tr>
             </thead>
             <tbody>
-              {list.map((item) => (
+              {shown.map((item) => (
                 <StockRow
                   key={item._id}
                   item={item}
                   canEdit={canEdit}
+                  godown={godownOn}
+                  columns={columns}
                   editing={editing === item._id}
                   open={open?.id === item._id ? open.panel : null}
                   onOpen={(panel) =>
@@ -575,10 +662,17 @@ export function StockTab({
               ))}
               {list.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="py-6 text-center text-slate-400">
+                  <td colSpan={columns} className="py-6 text-center text-slate-400">
                     {disposables
                       ? "Add the plates, cups and cutlery you buy, then set how many an order uses below."
                       : "Add the ingredients you buy, then give each dish a recipe."}
+                  </td>
+                </tr>
+              )}
+              {list.length > 0 && shown.length === 0 && (
+                <tr>
+                  <td colSpan={columns} className="py-6 text-center text-slate-500">
+                    No items match "{search.trim()}".
                   </td>
                 </tr>
               )}
@@ -593,6 +687,8 @@ export function StockTab({
 function StockRow({
   item,
   canEdit,
+  godown,
+  columns,
   editing,
   open,
   onOpen,
@@ -603,6 +699,9 @@ function StockRow({
 }: {
   item: StockItem;
   canEdit: boolean;
+  /** The godown column is shown. */
+  godown: boolean;
+  columns: number;
   editing: boolean;
   open: "update" | "history" | "dishes" | "buy" | null;
   onOpen: (panel: "update" | "history" | "dishes" | "buy" | null) => void;
@@ -633,6 +732,11 @@ function StockRow({
           {qty(item.onHand, item.unit)}
           {bought && <span className="block text-xs text-slate-400">{bought}</span>}
         </td>
+        {godown && (
+          <td className="text-right tabular-nums text-slate-600">
+            {item.godownOnHand !== 0 ? qty(item.godownOnHand, item.unit) : "-"}
+          </td>
+        )}
         <td className="text-right tabular-nums text-slate-600">
           {item.reorderLevel ? qty(item.reorderLevel, item.unit) : "-"}
         </td>
@@ -640,7 +744,7 @@ function StockRow({
           {rupees(item.avgCost * item.purchaseFactor)}
           <span className="text-xs text-slate-400">/{purchaseWord(item)}</span>
         </td>
-        <td className="text-right tabular-nums">{rupees(item.value)}</td>
+        <td className="text-right tabular-nums">{rupees(item.value + item.godownValue)}</td>
         <td>
           <div className="flex flex-wrap justify-end gap-x-3 gap-y-1 text-xs font-medium">
             {canEdit && (
@@ -689,7 +793,7 @@ function StockRow({
       </tr>
       {(editing || open) && (
         <tr>
-          <td colSpan={6} className="pb-3">
+          <td colSpan={columns} className="pb-3">
             {editing ? (
               <ItemForm initial={item} saving={saving} onSave={onSave} onCancel={() => onEdit(false)} />
             ) : open === "history" ? (

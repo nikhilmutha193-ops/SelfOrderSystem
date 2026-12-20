@@ -16,7 +16,11 @@ export async function cancelUnsentOrdersForTables(
   if (open.length === 0) return 0;
 
   const openIds = open.map((o) => o._id);
-  const sent = await OrderItem.find({ orderId: { $in: openIds }, kotRound: { $ne: null } }).distinct("orderId");
+  // A dish with no station is served directly (no KOT), but the order already reached the kitchen's side.
+  const sent = await OrderItem.find({
+    orderId: { $in: openIds },
+    $or: [{ kotRound: { $ne: null } }, { servedDirect: true }],
+  }).distinct("orderId");
   const sentKeys = new Set(sent.map((id) => id.toString()));
   const toCancel = openIds.filter((id) => !sentKeys.has(id.toString()));
   if (toCancel.length === 0) return 0;

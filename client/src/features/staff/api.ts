@@ -46,6 +46,8 @@ export interface StaffMember {
   emergencyName?: string;
   emergencyRelation?: string;
   emergencyPhone?: string;
+  /** This person's user id on the biometric attendance machine. */
+  biometricId?: string;
   joiningDate?: string;
   leftOn?: string;
   active: boolean;
@@ -123,6 +125,35 @@ export interface Payroll {
   totals: { netPay: number; overtimePay: number };
 }
 
+export interface PunchImportPerson {
+  staffId: string;
+  name: string;
+  machineId: string;
+  punches: number;
+  newDays: number;
+  updatedDays: number;
+  sameDays: number;
+  skippedDays: number;
+  linkedByName: boolean;
+}
+
+export interface PunchImportResult {
+  applied: boolean;
+  file: { punches: number; from: string; to: string; headerFound: boolean };
+  people: PunchImportPerson[];
+  unmatched: { machineId: string; name?: string; punches: number }[];
+  skipped: { name: string; date: string; reason: string }[];
+  totals: { newDays: number; updatedDays: number; sameDays: number; skippedDays: number; linked: number };
+  problems: { line: number; reason: string }[];
+  problemCount: number;
+}
+
+export interface PunchImportOptions {
+  rows: (string | number | boolean | null)[][];
+  nightCutoff: string;
+  linkByName: boolean;
+}
+
 export const staffApi = {
   list: () => api.get<StaffMember[]>("/staff").then((r) => r.data),
   create: (input: StaffInput) => api.post<StaffMember>("/staff", input).then((r) => r.data),
@@ -136,6 +167,8 @@ export const staffApi = {
     api.put<AttendanceRow>("/staff/attendance", input).then((r) => r.data),
   clock: (staffId: string, action: "in" | "out") =>
     api.post<AttendanceRow>("/staff/attendance/clock", { staffId, action }).then((r) => r.data),
+  importPunches: (mode: "preview" | "apply", options: PunchImportOptions) =>
+    api.post<PunchImportResult>(`/staff/attendance/import/${mode}`, options).then((r) => r.data),
   unmark: (staffId: string, date: string) =>
     api.delete("/staff/attendance", { params: { staffId, date } }).then((r) => r.data),
 

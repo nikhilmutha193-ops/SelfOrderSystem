@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Camera, CreditCard, ImageUp, Plus, Split, Trash2, X } from "lucide-react";
+import { Camera, CreditCard, Diff, ImageUp, Plus, Split, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { cashSuggestions } from "../../../lib/cash";
@@ -13,10 +13,12 @@ import UpiQr from "../../../shared/ui/UpiQr";
 import { useOrderCustomer } from "../../customers/queries";
 import { payOnline } from "../../payments/payOnline";
 import { ordersApi } from "../api";
+import AdjustBillDialog from "./AdjustBillDialog";
 import {
   orderKeys,
   useOrder,
   useReopenBill,
+  useSetAdjustment,
   useSetExtraCharge,
   useSetItemPacked,
   useSetPackagingWaived,
@@ -90,7 +92,8 @@ export default function SettleDialog(props: SettleDialogProps) {
 
 /**
  * Lets staff take charges off the bill, or add them, before it is paid: service charge, packaging and the
- * restaurant's extra charges. A billed order is locked, so it has to be reopened (with a reason) first.
+ * restaurant's extra charges. A billed order is locked, so it has to be reopened (with a reason) first, except for
+ * the manual adjustment, which can be added, changed or removed on a billed bill that is not paid yet.
  */
 function ChargesPanel({ orderId }: { orderId: string }) {
   const detail = useOrder(orderId).data;
@@ -98,9 +101,11 @@ function ChargesPanel({ orderId }: { orderId: string }) {
   const packaging = useSetPackagingWaived();
   const extraCharge = useSetExtraCharge();
   const setPacked = useSetItemPacked();
+  const adjustment = useSetAdjustment();
   const reopen = useReopenBill();
   const [error, setError] = useState<string | null>(null);
   const [reopening, setReopening] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
   if (!detail) return null;
 
   const { order, items, totals } = detail;
@@ -111,10 +116,11 @@ function ChargesPanel({ orderId }: { orderId: string }) {
     !order.packagingWaived && (totals.packagingCharge ?? 0) === 0 && order.orderType === "dine-in" && unpacked.length > 0;
   const hasPackaging = (totals.packagingCharge ?? 0) > 0 || !!order.packagingWaived;
   const billed = order.status === "billed";
-  const busy = serviceCharge.isPending || packaging.isPending || extraCharge.isPending || setPacked.isPending;
+  const busy =
+    serviceCharge.isPending || packaging.isPending || extraCharge.isPending || setPacked.isPending || adjustment.isPending;
 
   if (order.status !== "open" && !billed) return null;
-  if (!hasService && !hasPackaging && !canAddPackaging && options.length === 0 && !billed) return null;
+  const adjusted = totals.adjustment ?? 0;
 
   async function run(action: () => Promise<unknown>) {
     setError(null);
@@ -129,7 +135,7 @@ function ChargesPanel({ orderId }: { orderId: string }) {
   const row = (key: string, label: string, amount: string, button: React.ReactNode) => (
     <div key={key} className="flex items-center justify-between gap-3 text-sm">
       <span className="min-w-0 text-slate-700">
-        {label} <span className="tabular-nums text-slate-500">{amount}</span>
+        {label} <span className="whitespace-nowrap tabular-nums text-slate-500">{amount}</span>
       </span>
       {button}
     </div>
@@ -222,7 +228,37 @@ function ChargesPanel({ orderId }: { orderId: string }) {
           )}
         </>
       )}
+      {row(
+        "adjustment",
+        "Adjustment",
+        adjusted !== 0 ? `${adjusted > 0 ? "+" : "-"}${rupees(Math.abs(adjusted))}` : "none",
+        <span className="flex gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            icon={Diff}
+            disabled={busy}
+            onClick={() => setAdjusting(true)}
+          >
+            {order.adjustment ? "Change" : "Add / subtract"}
+          </Button>
+          {order.adjustment && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              icon={X}
+              disabled={busy}
+              onClick={() => run(() => adjustment.mutateAsync({ orderId, input: null }))}
+            >
+              Remove
+            </Button>
+          )}
+        </span>,
+      )}
       <ErrorText>{error}</ErrorText>
+      {adjusting && <AdjustBillDialog detail={detail} onClose={() => setAdjusting(false)} />}
       <ReasonDialog
         open={reopening}
         title={`Reopen bill ${order.invoiceNumber ?? ""}?`}

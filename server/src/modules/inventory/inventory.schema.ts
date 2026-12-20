@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { blankToUndefined, objectId } from "../../core/validate";
 import { STOCK_UNITS } from "../../models/StockItem";
+import { STOCK_STORES } from "../../models/StockMovement";
 
 const name = z
   .string({ error: "A name is required" })
@@ -16,6 +17,9 @@ const note = z
   .string()
   .nullish()
   .transform((value) => (value ?? "").trim().slice(0, 200));
+
+/** Which store a stock change is for: the kitchen (when left out) or the godown. */
+const store = z.enum(STOCK_STORES, { error: "Choose the kitchen or the godown" });
 
 const businessDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, { error: "Dates must be in YYYY-MM-DD format" });
 
@@ -50,6 +54,7 @@ export const movementSchema = z
       .number({ error: "Enter a quantity" })
       .refine((n) => Number.isFinite(n) && n !== 0, { error: "Enter a quantity" }),
     unitCost: z.number().min(0, { error: "Cost can't be negative" }).nullish(),
+    store: store.optional(),
     note,
   })
   .refine((m) => m.type === "adjustment" || m.quantity > 0, {
@@ -70,6 +75,7 @@ export const disposalSchema = z.object({
     .number({ error: "Enter a quantity" })
     .refine((n) => Number.isFinite(n) && n > 0, { error: "Enter a quantity above zero" }),
   reason: z.enum(DISPOSAL_REASONS, { error: "Choose why it is being disposed of" }),
+  store: store.optional(),
   note,
 });
 
@@ -113,6 +119,7 @@ export const purchaseSchema = z.object({
     .nullish()
     .transform((value) => (value ?? "").trim().slice(0, 40)),
   purchasedOn: blankToUndefined(businessDate),
+  store: store.optional(),
   lines: z
     .array(
       z.object({
@@ -161,6 +168,11 @@ export const rangeQuery = z.object({
   to: blankToUndefined(businessDate),
 });
 
+/** How many past counts to list: a count saved for one item is a count of its own, so the list can run long. */
+export const countListQuery = z.object({
+  limit: blankToUndefined(z.coerce.number().int().min(1).max(300)),
+});
+
 export const disposableRulesSchema = z.object({
   rules: z
     .array(
@@ -178,19 +190,53 @@ export const disposableRulesSchema = z.object({
     .max(20, { error: "You can add up to 20 rules" }),
 });
 
-export const settingsSchema = z.object({
-  autoSoldOut: z.boolean({ error: "autoSoldOut must be true or false" }),
+export const settingsSchema = z
+  .object({
+    autoSoldOut: z.boolean({ error: "autoSoldOut must be true or false" }).optional(),
+    godown: z.boolean({ error: "godown must be true or false" }).optional(),
+  })
+  .refine((s) => s.autoSoldOut !== undefined || s.godown !== undefined, {
+    error: "autoSoldOut must be true or false",
+    path: ["autoSoldOut"],
+  });
+
+/** Moving stock between the two stores, usually from the godown to the kitchen, for one or several items at once. */
+export const transferSchema = z.object({
+  from: store,
+  to: store,
+  note,
+  lines: z
+    .array(
+      z.object({
+        stockItemId: objectId("Choose a stock item"),
+        quantity: quantity("Each line needs a quantity above zero"),
+      }),
+      { error: "Add at least one item" }
+    )
+    .min(1, { error: "Add at least one item" })
+    .max(200, { error: "Move at most 200 items at a time" }),
 });
 
 export type StockItemInput = z.output<typeof stockItemSchema>;
 export type MovementInput = z.output<typeof movementSchema>;
 export type DisposableRulesInput = z.output<typeof disposableRulesSchema>;
 export type DisposalInput = z.output<typeof disposalSchema>;
+export const dishCostSchema = z.object({
+  /** The dish's own cost per plate in rupees; null takes it off. */
+  costPrice: z
+    .number({ error: "Enter the cost per plate" })
+    .min(0, { error: "Cost can't be negative" })
+    .max(1000000, { error: "That cost is too large" })
+    .nullable(),
+  costMode: z.enum(["recipe", "manual"], { error: "Choose which cost to use" }),
+});
+export type DishCostInput = z.output<typeof dishCostSchema>;
 export type RecipeInput = z.output<typeof recipeSchema>;
 export type VendorInput = z.output<typeof vendorSchema>;
 export type PurchaseInput = z.output<typeof purchaseSchema>;
 export type CountInput = z.output<typeof countSchema>;
 export type SyncInput = z.output<typeof syncSchema>;
+export type TransferInput = z.output<typeof transferSchema>;
 
 export const stockImportSchema = z.object({
   // One object per spreadsheet row: the header text as the key, the cell as the value.

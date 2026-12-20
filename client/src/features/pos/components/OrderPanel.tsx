@@ -46,7 +46,7 @@ function groupSavedItems(items: OrderItem[]): { item: OrderItem; parts: OrderIte
       i.isJain ? "jain" : "",
       i.isPacked ? "pack" : "",
       i.serveWhen ?? "",
-      i.kotRound ?? "unsent",
+      i.kotRound ?? (i.servedDirect ? "direct" : "unsent"),
       i.tokenNumber ?? "",
       (i.note ?? "").trim(),
       (i.modifiers ?? []).map((m) => m.label).join("+"),
@@ -315,10 +315,11 @@ export function OrderPanel({
   }
   const canMakeFree = (dishId: string) =>
     (freeByDish.get(dishId) ?? 0) < limits.perItem && (limits.perOrder === 0 || freeAll < limits.perOrder);
-  const unsent = savedItems.filter(
-    (i) => i.kotRound == null && i.status !== "cancelled",
-  ).length;
+  // Waiting to be sent: a dish with no station is served as it is sent, so it never counts as unsent.
+  const unsent = savedItems.filter((i) => i.kotRound == null && i.status === "pending").length;
   const isOpen = !order || order.status === "open";
+  // A coupon can be put on or taken off an open order and a bill that was made but is not paid yet.
+  const couponEditable = !!order && (order.status === "open" || order.status === "billed") && !offline && !paid;
   // Leaving an order at the counter to be paid there (captain, cafe flow): also fine when it was already billed and the
   // payment dialog was closed without paying; there is nothing left to save then, the order just stays awaiting payment.
   const canLeaveAtCounter =
@@ -396,7 +397,7 @@ export function OrderPanel({
           !offline &&
           !paid &&
           (order.status === "open" || order.status === "billed") &&
-          savedItems.some((i) => i.kotRound != null && i.status !== "cancelled") && (
+          savedItems.some((i) => (i.kotRound != null || i.servedDirect) && i.status !== "cancelled") && (
             <div className="mb-2 flex justify-end">
               <button
                 type="button"
@@ -463,7 +464,7 @@ export function OrderPanel({
                         {item.quantity > 1 || freeQtyOf(item) > 0 ? "+1 complimentary…" : "Complimentary…"}
                       </button>
                     )}
-                  {onCancelSentItem && order && isOpen && !offline && item.status !== "cancelled" && item.kotRound != null && (
+                  {onCancelSentItem && order && isOpen && !offline && item.status !== "cancelled" && (item.kotRound != null || item.servedDirect) && (
                     <button
                       type="button"
                       className="text-xs text-red-600 hover:underline"
@@ -474,7 +475,7 @@ export function OrderPanel({
                       Cancel
                     </button>
                   )}
-                  {onCancelItem && isOpen && item.status !== "cancelled" && item.kotRound == null && (
+                  {onCancelItem && isOpen && item.status !== "cancelled" && item.kotRound == null && !item.servedDirect && (
                     <button
                       type="button"
                       className="text-xs text-red-600 hover:underline"
@@ -602,12 +603,17 @@ export function OrderPanel({
         {totals && savedItems.length > 0 && (
           <>
             <Row label="Subtotal" value={rupees(totals.subtotal)} />
-            {order && isOpen && !offline && !paid && (
-              <CouponRow order={order} subtotal={totals.subtotal} discount={totals.couponDiscount ?? 0} />
+            {couponEditable && order && (
+              <CouponRow
+                order={order}
+                subtotal={totals.subtotal}
+                discount={totals.couponDiscount ?? 0}
+                onPrintInvoice={order.status === "billed" ? onBill : undefined}
+              />
             )}
-            {/* The coupon has its own row while the order is open; any other discount shows here. */}
+            {/* The coupon has its own row while the order is open or the bill is not paid; any other discount shows here. */}
             {(() => {
-              const shown = order && isOpen && !offline && !paid ? (totals.couponDiscount ?? 0) : 0;
+              const shown = couponEditable ? (totals.couponDiscount ?? 0) : 0;
               const other = totals.discount - shown;
               return other > 0.005 ? <Row label="Discount" value={`−${rupees(other)}`} /> : null;
             })()}
@@ -626,6 +632,9 @@ export function OrderPanel({
             ))}
             {totals.roundOff !== 0 && (
               <Row label="Round off" value={rupees(totals.roundOff)} />
+            )}
+            {(totals.adjustment ?? 0) !== 0 && (
+              <Row label="Adjustment" value={`${totals.adjustment! > 0 ? "+" : ""}${rupees(totals.adjustment!)}`} />
             )}
             {!offline && (
               <Row

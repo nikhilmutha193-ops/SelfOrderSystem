@@ -32,7 +32,7 @@ export class MenuEngineeringRepository {
   }
 
   foods() {
-    return FoodItem.find(this.scoped<IFoodItem>()).select("name price isActive categoryId comboItems").lean();
+    return FoodItem.find(this.scoped<IFoodItem>()).select("name price isActive categoryId comboItems costPrice costMode").lean();
   }
 
   categories() {

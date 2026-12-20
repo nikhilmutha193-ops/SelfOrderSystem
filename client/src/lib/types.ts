@@ -73,6 +73,8 @@ export interface KotSettings {
   layouts?: PrintLayouts;
   /** Which kitchen steps are used; a step that is off is skipped. */
   steps?: KotSteps;
+  /** A dish with no station makes no KOT and is marked served when sent. Unset: follows the stations and printers. */
+  noStationServed?: boolean;
   /** Where "Preparation time, actual vs estimated" stops the clock; it always starts when the KOT is generated. */
   prepMeasuredTo?: "ready" | "served";
   /** Where that clock starts: when the KOT is generated (default) or when the kitchen starts cooking. */
@@ -370,6 +372,12 @@ export interface Payment {
   at: string;
 }
 
+/** A manual correction to the amount to pay, in whole rupees: positive adds to the bill, negative takes off. */
+export interface OrderAdjustment {
+  amount: number;
+  reason: string;
+}
+
 export interface ManualDiscount {
   type: "percent" | "flat";
   value: number;
@@ -460,6 +468,7 @@ export interface Order {
   voidReason?: string;
   payments?: Payment[];
   manualDiscount?: ManualDiscount | null;
+  adjustment?: OrderAdjustment | null;
   serviceChargeWaived?: boolean;
   packagingWaived?: boolean;
   /** The guest left the table to pay at the counter; the bill is settled in the POS or Admin. */
@@ -517,6 +526,11 @@ export interface InvoiceRegisterRow {
   sac?: string;
   placeOfSupply?: string;
   reason: string;
+  /** Money given back since the bill was paid (the invoice keeps its number and total). */
+  refunded?: number;
+  refundStatus?: "full" | "partial" | null;
+  /** What was received less the refunds, null while nothing was refunded. */
+  netReceived?: number | null;
 }
 
 export interface OrderKitchenSummary {
@@ -553,8 +567,11 @@ export interface OrderItem {
   prepMinutes?: number | null;
   modifiers?: SelectedModifier[];
   note?: string;
-  cancelReason?: ItemCancelReason;
+  /** "refunded" is set when a refund gave the whole line back (it is not a reason staff pick). */
+  cancelReason?: ItemCancelReason | "refunded";
   cancelNote?: string;
+  /** The dish has no station: no KOT was made and it was marked served when sent. */
+  servedDirect?: boolean;
   complimentary?: boolean;
   /** Plates of the line that are free (the line keeps its quantity; only the rest is charged). */
   freeQty?: number;
@@ -584,6 +601,8 @@ export interface InvoiceTotals {
   taxableAmount: number;
   taxLines: InvoiceTaxLine[];
   roundOff: number;
+  /** A manual correction added after tax and round off (already inside grandTotal). */
+  adjustment?: number;
   grandTotal: number;
 }
 
@@ -985,6 +1004,8 @@ export interface DayReport {
     taxable: number;
     tax: number;
     roundOff: number;
+    /** Manual corrections to the amount to pay (missing in day reports saved before they existed). */
+    adjustment?: number;
     net: number;
   };
   byOrderType: NamedAmount[];
@@ -1267,9 +1288,17 @@ export interface StockItem {
   reorderLevel: number;
   avgCost: number;
   isActive: boolean;
+  /** In the kitchen: what orders, stock counts and syncs work with. */
   onHand: number;
+  /** In the godown, the backup store (0 until a godown is used). */
+  godownOnHand: number;
+  /** Kitchen and godown together. */
+  totalOnHand: number;
+  /** Running low: the kitchen's stock (`onHand`) is at or below the alert level; the godown is not counted. */
   low: boolean;
+  /** Worth of the kitchen's stock, and of the godown's. */
   value: number;
+  godownValue: number;
   /** The dishes whose recipe uses this item (a modifier option's extra names the option). */
   usedIn?: {
     foodItemId: string;
@@ -1293,12 +1322,17 @@ export type StockMovementType =
   | "reversal"
   | "wastage"
   | "adjustment"
-  | "disposal";
+  | "disposal"
+  | "transfer";
+
+/** Where stock is kept: the kitchen shelf (what orders use) or the godown, the backup store. */
+export type StockStore = "kitchen" | "godown";
 
 export type DisposalReason = "expired" | "spoiled" | "damaged" | "spilled" | "returned" | "other";
 
 export interface DisposalRow {
   _id: string;
+  store?: StockStore;
   stockItemId: string;
   name: string;
   unit: StockUnit;
@@ -1323,6 +1357,7 @@ export interface StockMovement {
   type: StockMovementType;
   quantity: number;
   unitCost: number;
+  store?: StockStore;
   orderId?: string | null;
   note?: string;
   byName?: string;
@@ -1350,7 +1385,15 @@ export interface RecipeRow {
   soldOutByStock: boolean;
   modifierGroups: ModifierGroup[];
   recipe: { lines: RecipeLine[]; modifierLines: RecipeModifierLine[] } | null;
+  /** Worked out from the recipe at today's average stock cost; null without a recipe. */
+  recipeCost: number | null;
+  /** The owner's own cost per plate, typed by hand; null when not given. */
+  manualCost: number | null;
+  /** Which cost counts when a dish has both. */
+  costMode: "recipe" | "manual";
+  /** The cost in use (0 when neither is known), where it comes from, and what it is of the price. */
   cost: number;
+  costSource: "recipe" | "manual" | null;
   costPercent: number | null;
 }
 
@@ -1375,7 +1418,25 @@ export interface PurchaseRecord {
     amount: number;
   }[];
   total: number;
+  /** Where the goods were put (the kitchen when it says nothing). */
+  store?: StockStore;
   byName?: string;
+}
+
+/** One item moved between the kitchen and the godown. */
+export interface StockTransferRow {
+  _id: string;
+  transferId: string | null;
+  stockItemId: string;
+  name: string;
+  unit: StockUnit;
+  quantity: number;
+  value: number;
+  from: StockStore;
+  to: StockStore;
+  note: string;
+  byName: string;
+  createdAt: string;
 }
 
 export interface StockCountRecord {
@@ -1553,6 +1614,8 @@ export interface PublicBill {
     paymentMethod?: PaymentMethod;
     couponCode: string | null;
     payments: { label: string; amount: number; tendered: number | null; change: number }[];
+    /** Money given back since it was paid; null while nothing was refunded. */
+    refund?: { refunded: number; paid: number; net: number; state: "full" | "partial" } | null;
   };
   display: { headerOrder?: string[]; detailsOrder?: string[]; showUnitPrice: boolean; showJainTag: boolean; termsText: string; footerNote: string };
   items: {
@@ -1562,6 +1625,8 @@ export interface PublicBill {
     total: number;
     complimentary: boolean;
     freeQty?: number;
+    /** Plates given back by refunds (the dish stays on the invoice, marked). */
+    refundedQty?: number;
     isJain: boolean;
     /** Base price and each priced customization option, per plate; empty for a plain dish. */
     breakup?: { label: string; amount: number | null }[];
@@ -1579,6 +1644,7 @@ export interface GstTotals {
   taxableValue: number;
   gst: number;
   roundOff: number;
+  adjustment: number;
   invoiceValue: number;
 }
 
@@ -1601,6 +1667,7 @@ export interface GstInvoiceRow {
   taxLines: { name: string; percent: number; amount: number }[];
   gst: number;
   roundOff: number;
+  adjustment: number;
   grandTotal: number;
   placeOfSupply: string;
   sac: string;

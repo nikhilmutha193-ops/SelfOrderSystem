@@ -10,6 +10,33 @@ export function refundState(order: Pick<Order, "status" | "refundedTotal" | "pay
   return refunded >= paid - 0.01 ? "full" : "partial";
 }
 
+/** What a paid bill says about refunds: money given back, what was paid, and what was kept. Null when nothing was refunded. */
+export function refundAmounts(
+  order: Pick<Order, "status" | "refundedTotal" | "payments" | "voidedAt">,
+): { refunded: number; paid: number; net: number; state: "full" | "partial" } | null {
+  const state = refundState(order);
+  if (!state || order.voidedAt) return null;
+  const refunded = order.refundedTotal ?? 0;
+  const paid = (order.payments ?? []).filter((p) => p.method !== "credit").reduce((sum, p) => sum + p.amount, 0);
+  return { refunded, paid, net: Math.max(0, Math.round((paid - refunded) * 100) / 100), state };
+}
+
+/**
+ * The refund mark of one dish line: "Refunded" once the whole line was given back (the line is cancelled with the
+ * reason "refunded"), "N refunded" when only some plates were. Null for a dish that was never refunded.
+ */
+export function itemRefundMark(item: {
+  quantity: number;
+  status?: string;
+  cancelReason?: string;
+  refundedQty?: number;
+}): string | null {
+  if (item.status === "cancelled" && item.cancelReason === "refunded") return "Refunded";
+  const refunded = item.refundedQty ?? 0;
+  if (refunded <= 0) return null;
+  return refunded >= item.quantity ? "Refunded" : `${refunded} refunded`;
+}
+
 /**
  * A dine-in order that is waiting for its payment. Paying after eating, that only counts once every dish has been
  * served (until then the guest is still eating and nothing is due); when guests pay first, any unpaid order counts.

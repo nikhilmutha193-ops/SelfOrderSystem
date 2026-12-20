@@ -50,6 +50,7 @@ export function pricingFor(
     | "loyaltyRedeem"
     | "extraChargeKeys"
     | "extraChargesOff"
+    | "adjustment"
   >,
   restaurant: PricingRestaurant,
   items?: InvoiceItem[]
@@ -69,6 +70,7 @@ export function pricingFor(
     couponDiscount: order.discountAmount,
     manualDiscount: order.manualDiscount,
     loyaltyDiscount: order.loyaltyRedeem?.amount ?? 0,
+    adjustment: order.adjustment?.amount ?? 0,
     serviceChargePercent: order.serviceChargeWaived ? 0 : (restaurant?.billingSettings?.serviceChargePercent ?? 0),
   };
 }
@@ -85,6 +87,7 @@ export function totalsForOrder(
     | "loyaltyRedeem"
     | "extraChargeKeys"
     | "extraChargesOff"
+    | "adjustment"
   >,
   items: InvoiceItem[],
   restaurant: PricingRestaurant
@@ -104,6 +107,7 @@ export function totalsForOrder(
       taxableAmount: bill.taxableAmount,
       taxLines: bill.taxLines.map(({ name, percent, base, amount }) => ({ name, percent, base, amount })),
       roundOff: bill.roundOff,
+      adjustment: bill.adjustment ?? 0,
       grandTotal: bill.grandTotal,
     };
   }
@@ -130,6 +134,7 @@ export function snapshotFromTotals(
     taxableAmount: totals.taxableAmount,
     taxLines: totals.taxLines,
     roundOff: totals.roundOff,
+    adjustment: totals.adjustment,
     grandTotal: totals.grandTotal,
     sac: restaurant.invoiceSettings?.sacCode || DEFAULT_SAC,
     placeOfSupply: restaurant.invoiceSettings?.placeOfSupply ?? "",
@@ -240,6 +245,79 @@ async function billOpenOrder(ctx: RequestContext, repo: OrdersRepository, order:
 
   await writeAudit(ctx, "order.bill", `Generated bill ${order.invoiceNumber} (₹${totals.grandTotal.toFixed(2)})`);
   await emit("order.billed", { restaurantId: ctx.restaurantId, orderId: order._id.toString() });
+}
+
+/**
+ * Puts a coupon on, swaps it or takes it off a bill that was made but is not paid yet (`code` null takes it off), so the
+ * till can fix the amount without reopening the bill: it keeps its invoice number and is made again in one step, which
+ * only works while the bill is still unpaid. The tax rates and service charge percent saved on the bill are kept; only
+ * what depends on the discount moves. The coupon use is counted for the new coupon and given back for the old one, like
+ * billing and reopening do. Printing the invoice again shows the new total.
+ */
+export async function changeCouponOnBill(ctx: RequestContext, order: OrderDoc, code: string | null) {
+  // A guest can't change a bill the staff have already made.
+  if (ctx.auth.role !== "admin") throw new HttpError(403, "Ask the staff to change the coupon on this bill.");
+  const saved = order.toObject().bill;
+  if (order.status !== "billed" || !saved) throw new HttpError(409, "A coupon can only be changed on an open order or an unpaid bill");
+  await assertDayOpen(ctx, order.billedAt, "change the coupon on");
+
+  const repo = new OrdersRepository(ctx.restaurantId);
+  const restaurant = await repo.findRestaurant();
+  if (!restaurant) throw new HttpError(404, "Restaurant not found");
+  const items = await repo.findItems(order._id);
+  const wanted = code ? code.trim().toUpperCase() : null;
+  const current = order.couponCode ?? null;
+  if (wanted === current) return { order, totals: totalsForOrder(order, items, restaurant) };
+
+  let couponId: IOrder["_id"] | null = null;
+  let couponDiscount = 0;
+  if (wanted) {
+    const subtotal = activeSubtotal(items);
+    const coupon = await findValidCoupon(ctx.restaurantId, wanted, subtotal, order.customerPhone);
+    couponDiscount = computeDiscountAmount(coupon, subtotal);
+    couponId = coupon._id;
+  }
+
+  const totals = computeInvoiceTotals(
+    items,
+    // The rates and service charge the bill was made with, not today's settings.
+    saved.taxLines.map(({ name, percent }) => ({ name, percent })),
+    { ...pricingFor(order, restaurant, items), couponDiscount, serviceChargePercent: saved.serviceChargePercent ?? 0 }
+  );
+  const bill = {
+    ...snapshotFromTotals(totals, restaurant, wanted ?? undefined, false),
+    sac: saved.sac,
+    placeOfSupply: saved.placeOfSupply,
+  };
+  const changes: Partial<IOrder> = { discountAmount: couponDiscount, bill, ...(wanted && { couponCode: wanted }) };
+
+  await withTransaction(async (session) => {
+    if (current) {
+      await repo.releaseCouponUse(current, session);
+      await repo.releaseCouponRedemption(order._id, session);
+    }
+    if (couponId) {
+      if (!(await repo.claimCouponUse(couponId, session))) {
+        throw new HttpError(409, `Coupon ${wanted} has reached its usage limit.`);
+      }
+      await repo.recordCouponRedemption(couponId, order._id, normalizePhone(order.customerPhone) ?? "", session);
+    }
+    if (!(await repo.transitionOrder(order._id, "billed", changes, session, wanted ? [] : ["couponCode"]))) {
+      throw new HttpError(409, CHANGED_ELSEWHERE);
+    }
+  });
+  order.set(changes);
+  if (!wanted) order.couponCode = undefined;
+
+  const was = saved.grandTotal;
+  await writeAudit(
+    ctx,
+    "order.coupon",
+    wanted
+      ? `${current ? `Changed coupon ${current} to` : "Applied coupon"} ${wanted} on bill ${order.invoiceNumber}: total ₹${was.toFixed(2)} to ₹${totals.grandTotal.toFixed(2)}`
+      : `Removed coupon ${current} from bill ${order.invoiceNumber}: total ₹${was.toFixed(2)} to ₹${totals.grandTotal.toFixed(2)}`
+  );
+  return { order, totals };
 }
 
 export async function generateBill(ctx: RequestContext, orderId: string, input: GenerateBillInput) {

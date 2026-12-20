@@ -151,6 +151,7 @@ export default function DayClose() {
                 ["Taxable value", rupees(r.totals.taxable)],
                 ["Tax", rupees(r.totals.tax)],
                 ["Round off", rupees(r.totals.roundOff)],
+                ...((r.totals.adjustment ?? 0) !== 0 ? [["Adjustments", rupees(r.totals.adjustment ?? 0)]] : []),
                 ["Net sales", rupees(r.totals.net)],
               ].map(([label, value]) => (
                 <div key={label}>

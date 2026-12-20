@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { shiftsApi, type ShiftRange } from "./api";
+import { shiftsApi, type CashHistoryRange, type ShiftRange } from "./api";
 
 export const shiftKeys = {
   all: ["shifts"] as const,
   current: ["shifts", "current"] as const,
   history: (range: ShiftRange = {}) => ["shifts", "history", range] as const,
+  cashHistory: (range: CashHistoryRange = {}) => ["shifts", "cashHistory", range] as const,
   today: ["shifts", "today"] as const,
   day: (date?: string) => ["shifts", "day", date ?? "today"] as const,
   dayHistory: ["shifts", "dayHistory"] as const,
@@ -21,6 +22,15 @@ export function useCurrentShift() {
 
 export function useShiftHistory(range: ShiftRange = {}) {
   return useQuery({ queryKey: shiftKeys.history(range), queryFn: () => shiftsApi.history(range) });
+}
+
+export function useCashHistory(range: CashHistoryRange = {}) {
+  return useQuery({
+    queryKey: shiftKeys.cashHistory(range),
+    queryFn: () => shiftsApi.cashHistory(range),
+    // Keep showing the rows while a filter change loads, so the table does not flash empty.
+    placeholderData: (previous) => previous,
+  });
 }
 
 /** Today's shifts, for the cashier. */

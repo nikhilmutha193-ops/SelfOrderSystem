@@ -40,6 +40,56 @@ export class ShiftsRepository {
     return Shift.find(this.scoped<IShift>(filter)).sort({ openedAt: -1 }).limit(limit).lean();
   }
 
+  /**
+   * Every cash in / out entry of every shift whose own time falls between `start` and `end`, newest first. The totals cover
+   * the whole filter (not just the rows returned) and `people` lists who made entries in the period, whatever the type or
+   * person filter, so the person pick keeps its choices.
+   */
+  async listCashMovements(
+    filter: { start: Date | null; end: Date | null; type?: "in" | "out"; person?: string },
+    limit: number
+  ) {
+    const at: Record<string, Date> = {};
+    if (filter.start) at.$gte = filter.start;
+    if (filter.end) at.$lt = filter.end;
+    const narrow: Record<string, unknown> = {};
+    if (filter.type) narrow["cashMovements.type"] = filter.type;
+    if (filter.person) narrow["cashMovements.byName"] = filter.person;
+    const [result] = await Shift.aggregate<{
+      rows: { shiftId: Types.ObjectId; shiftOpenedAt: Date; shiftOpenedByName?: string; movement: IShift["cashMovements"][number] }[];
+      totals: { _id: "in" | "out"; amount: number; count: number }[];
+      people: { _id: string | null }[];
+    }>([
+      { $match: { restaurantId: new Types.ObjectId(this.restaurantId), "cashMovements.0": { $exists: true } } },
+      { $unwind: "$cashMovements" },
+      ...(Object.keys(at).length ? [{ $match: { "cashMovements.at": at } }] : []),
+      {
+        $facet: {
+          people: [{ $group: { _id: "$cashMovements.byName" } }],
+          rows: [
+            { $match: narrow },
+            { $sort: { "cashMovements.at": -1, _id: -1 } },
+            { $limit: limit },
+            {
+              $project: {
+                _id: 0,
+                shiftId: "$_id",
+                shiftOpenedAt: "$openedAt",
+                shiftOpenedByName: "$openedByName",
+                movement: "$cashMovements",
+              },
+            },
+          ],
+          totals: [
+            { $match: narrow },
+            { $group: { _id: "$cashMovements.type", amount: { $sum: "$cashMovements.amount" }, count: { $sum: 1 } } },
+          ],
+        },
+      },
+    ]);
+    return result ?? { rows: [], totals: [], people: [] };
+  }
+
   findShiftsOverlapping(start: Date, end: Date) {
     return Shift.find(
       this.scoped<IShift>({ openedAt: { $lt: end }, $or: [{ closedAt: null }, { closedAt: { $gte: start } }] })

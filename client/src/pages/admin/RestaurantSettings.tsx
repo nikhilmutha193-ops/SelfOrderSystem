@@ -6,6 +6,7 @@ import {
   Copy,
   ImagePlus,
   ListChecks,
+  PackageCheck,
   Percent,
   Pipette,
   Plus,
@@ -42,6 +43,7 @@ import {
 } from "../../lib/types";
 import { PUBLIC_RESTAURANT_KEY } from "../../lib/useDineInPayment";
 import { PrintLayoutEditor } from "../../features/printing/components/PrintLayoutEditor";
+import { usePrinters, useStations } from "../../features/printing/queries";
 import { InvoiceFieldOrder } from "../../features/printing/components/InvoiceFieldOrder";
 import {
   INVOICE_FONTS,
@@ -119,6 +121,43 @@ const CAFE_POINTS = [
   "Guests can follow their order by token number without a table (Track my order).",
   "A paid order is locked: more food starts a new order with its own token. Refund an item from the paid bill if it was cancelled.",
 ];
+
+/**
+ * Dishes with no station (neither the dish nor its category has one) can skip the kitchen: no KOT, marked served as
+ * they are sent. Until the owner chooses, it follows the setup: on when there are stations and no printer takes the
+ * unrouted dishes ("Fallback KOTs"), because then nothing is expected to print them.
+ */
+function NoStationCard({ value, onChange }: { value: boolean | undefined; onChange: (v: boolean) => void }) {
+  const stations = useStations().data;
+  const printers = usePrinters().data;
+  const followed = (stations?.length ?? 0) > 0 && !(printers ?? []).some((p) => p.isActive && p.printsUnroutedKots);
+  const on = value ?? followed;
+  return (
+    <Card>
+      <CardHeader
+        icon={PackageCheck}
+        title="Dishes with no station"
+        description="Drinks, packaged items and anything the kitchen doesn't make. Put a dish or its category on a station (Printers & Stations) to send it to the kitchen."
+      />
+      <ToggleRow
+        id="kot-no-station-served"
+        checked={on}
+        onChange={onChange}
+        label="No KOT for dishes with no station: mark them served"
+        description="When the order is sent, these dishes make no kitchen ticket and show as served straight away. Stock is still used. A KOT is made only for dishes on a station."
+      />
+      <p className="mt-2 text-xs text-slate-500">
+        {value === undefined
+          ? followed
+            ? "Following your setup: on, because you have stations and no printer is set to take dishes without one."
+            : (stations?.length ?? 0) === 0
+              ? "Following your setup: off, because no station is set up yet (every dish would qualify)."
+              : "Following your setup: off, because a printer is set to take the KOTs of dishes without a station (Fallback KOTs)."
+          : "Press Save settings to apply."}
+      </p>
+    </Card>
+  );
+}
 
 function ToggleRow({
   id,
@@ -1222,6 +1261,11 @@ export default function RestaurantSettings() {
                   );
                 })()}
               </Card>
+
+              <NoStationCard
+                value={kotSettings.noStationServed}
+                onChange={(v) => setKotSettings((prev) => ({ ...prev, noStationServed: v }))}
+              />
 
               <Card>
                 <CardHeader

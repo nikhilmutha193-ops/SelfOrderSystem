@@ -27,8 +27,10 @@ import {
   uploadPaymentProof,
   printBill,
   removeCoupon,
+  removeAdjustment,
   removeDiscount,
   reopenBill,
+  setAdjustment,
   setDiscount,
   setExtraCharge,
   setPackagingWaived,
@@ -77,6 +79,8 @@ router.post("/:orderId/merge", requireAuth("admin"), requireModule("orders"), me
 router.post("/:orderId/transfer", requireAuth("admin"), requireModule("orders"), transferOrder);
 router.put("/:orderId/discount", requireAuth("admin"), requireModule("orders"), setDiscount);
 router.delete("/:orderId/discount", requireAuth("admin"), requireModule("orders"), removeDiscount);
+router.put("/:orderId/adjustment", requireAuth("admin"), requireModule("orders"), setAdjustment);
+router.delete("/:orderId/adjustment", requireAuth("admin"), requireModule("orders"), removeAdjustment);
 router.put("/:orderId/service-charge", requireAuth("admin"), requireModule("orders"), setServiceCharge);
 router.put("/:orderId/packaging", requireAuth("admin"), requireModule("orders"), setPackagingWaived);
 router.put("/:orderId/extra-charges", requireAuth("admin"), requireModule("orders"), setExtraCharge);

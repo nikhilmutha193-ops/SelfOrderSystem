@@ -12,6 +12,8 @@ staffRoutes.post("/", c.createStaff);
 staffRoutes.get("/attendance", c.listAttendance);
 staffRoutes.put("/attendance", c.markAttendance);
 staffRoutes.post("/attendance/clock", c.clock);
+staffRoutes.post("/attendance/import/preview", c.previewPunchImport);
+staffRoutes.post("/attendance/import/apply", c.applyPunchImport);
 staffRoutes.delete("/attendance", c.removeAttendance);
 
 staffRoutes.get("/adjustments", c.listAdjustments);

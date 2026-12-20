@@ -34,6 +34,8 @@ export interface CreatePosOrderResult {
   order: Order;
   items: OrderItem[];
   kot: { round: number; tokenNumber: number } | null;
+  /** Dishes with no station: no KOT, marked served as they were sent. */
+  servedDirect?: number;
 }
 
 export function toOrderLines(lines: DraftLine[]): NewOrderLine[] {

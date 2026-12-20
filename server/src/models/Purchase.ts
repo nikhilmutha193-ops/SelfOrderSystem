@@ -1,5 +1,7 @@
 import { model, Schema, Types } from "mongoose";
 
+import { STOCK_STORES, StockStore } from "./StockMovement";
+
 export interface IPurchaseLine {
   stockItemId: Types.ObjectId;
   name: string;
@@ -18,6 +20,8 @@ export interface IPurchase {
   purchasedAt: Date;
   lines: IPurchaseLine[];
   total: number;
+  /** Where the goods were put: the kitchen (default) or the godown. */
+  store?: StockStore;
   byName?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -47,6 +51,7 @@ const purchaseSchema = new Schema<IPurchase>(
       default: [],
     },
     total: { type: Number, required: true },
+    store: { type: String, enum: STOCK_STORES, default: "kitchen" },
     byName: { type: String },
   },
   { timestamps: true }

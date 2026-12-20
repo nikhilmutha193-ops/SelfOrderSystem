@@ -19,6 +19,7 @@ import {
   generateBillSchema,
   invoiceRegisterQuery,
   itemIdParams,
+  adjustmentSchema,
   manualDiscountSchema,
   mergeSchema,
   orderFilterQuery,
@@ -231,6 +232,17 @@ export const setDiscount = asyncHandler(async (req: Request, res: Response) => {
   const { orderId } = parse(orderIdParams, req.params);
   const input = parse(manualDiscountSchema, req.body);
   res.json(await operations.setManualDiscount(getContext(req), orderId, input));
+});
+
+export const setAdjustment = asyncHandler(async (req: Request, res: Response) => {
+  const { orderId } = parse(orderIdParams, req.params);
+  const input = parse(adjustmentSchema, req.body);
+  res.json(await operations.setAdjustment(getContext(req), orderId, input));
+});
+
+export const removeAdjustment = asyncHandler(async (req: Request, res: Response) => {
+  const { orderId } = parse(orderIdParams, req.params);
+  res.json(await operations.removeAdjustment(getContext(req), orderId));
 });
 
 export const removeDiscount = asyncHandler(async (req: Request, res: Response) => {

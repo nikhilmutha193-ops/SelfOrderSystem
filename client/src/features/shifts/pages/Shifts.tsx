@@ -8,6 +8,7 @@ import type { Shift } from "../../../lib/types";
 import { MONEY, sheet } from "../../../shared/export/excel";
 import { ExcelButton } from "../../../shared/ui/ExcelButton";
 import { Badge, Button, Card, ErrorText, Input, PageHeader, Select, TableWrap } from "../../../shared/ui/ui";
+import { CashHistoryCard } from "../components/CashHistoryCard";
 import { AmountChips } from "../components/shiftBits";
 import { CASH_MOVEMENT_PRESETS, OPENING_FLOAT_PRESETS, rupees, when } from "../format";
 import { useCashMovement, useCloseShift, useCurrentShift, useOpenShift, useShiftHistory } from "../queries";
@@ -104,6 +105,12 @@ export default function Shifts() {
                 ]
               : []),
           ]),
+      {
+        target: "shift-cash-history",
+        title: "Cash in / out history",
+        description:
+          "Every cash in or out entry across shifts with its date, reason and who made it. Pick a period, type or person; the totals follow.",
+      },
       {
         target: "shift-history",
         title: "Recent shifts",
@@ -346,6 +353,8 @@ export default function Shifts() {
           )}
         </>
       )}
+
+      <CashHistoryCard />
 
       <Card data-tour="shift-history">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-3">

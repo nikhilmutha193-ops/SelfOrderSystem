@@ -1,5 +1,6 @@
 import app from "./app";
 import { connectDb } from "./config/db";
+import { initAuditArchiveScheduler } from "./modules/audit/audit.scheduler";
 import { initBackupScheduler } from "./utils/backupScheduler";
 import { initBirthdaySmsScheduler } from "./utils/birthdaySmsScheduler";
 import { describeError, logger } from "./utils/logger";
@@ -12,6 +13,7 @@ connectDb()
   .then(() => {
     app.listen(PORT, () => logger.info("API listening", { port: PORT }));
     initBackupScheduler();
+    initAuditArchiveScheduler();
     initTableReleaseScheduler();
     initBirthdaySmsScheduler();
     // Makes sure this restaurant's folders exist in storage (best effort, and safe to repeat).

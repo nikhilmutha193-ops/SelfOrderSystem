@@ -13,9 +13,41 @@ interface BillLine {
   modifiers?: { label: string; priceDelta?: number }[];
   complimentary?: boolean;
   freeQty?: number;
+  status?: string;
+  cancelReason?: string;
+  /** Plates already given back by refunds (a line refunded in full is cancelled with the reason "refunded"). */
+  refundedQty?: number;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * The dishes that were on the bill. A dish refunded in full is cancelled with the reason "refunded" so the kitchen and
+ * stock let go of it, but it was billed and its price is still in the invoice total, so it stays on the invoice (marked
+ * with `refundLabel`). Dishes cancelled for any other reason were never charged and stay off.
+ */
+export function billedItems<T extends { status?: string; cancelReason?: string }>(items: T[]): T[] {
+  return items.filter((i) => i.status !== "cancelled" || i.cancelReason === "refunded");
+}
+
+/** How many plates of a line have been refunded: all of them once the line was refunded in full. */
+export function refundedUnitsOf(item: {
+  quantity?: number;
+  status?: string;
+  cancelReason?: string;
+  refundedQty?: number;
+}): number {
+  const quantity = item.quantity ?? 0;
+  if (item.status === "cancelled" && item.cancelReason === "refunded") return quantity;
+  return Math.min(quantity, Math.max(0, item.refundedQty ?? 0));
+}
+
+/** The mark after a dish name on invoices: "(Refunded)", or "(1 Refunded)" when only some plates were given back. */
+export function refundLabel(item: { quantity?: number; refundedQty?: number }): string {
+  const refunded = item.refundedQty ?? 0;
+  if (refunded <= 0) return "";
+  return refunded >= (item.quantity ?? 0) ? " (Refunded)" : ` (${refunded} Refunded)`;
+}
 
 /**
  * One line per dish and KOT on an invoice: the same dish at the same price (and Jain mark) in the same KOT comes out as
@@ -36,16 +68,18 @@ export function mergeBillLines<T extends BillLine>(items: T[]): T[] {
       ? (item as unknown as { toObject: () => T }).toObject()
       : { ...item };
     if (!same) {
-      merged.set(key, { ...copy, freeQty: freeQtyOf(item) });
+      merged.set(key, { ...copy, freeQty: freeQtyOf(item), refundedQty: refundedUnitsOf(item) });
       continue;
     }
     same.quantity += item.quantity;
     same.total = round2(same.total + item.total);
     same.freeQty = (same.freeQty ?? 0) + freeQtyOf(item);
+    same.refundedQty = (same.refundedQty ?? 0) + refundedUnitsOf(item);
   }
   return [...merged.values()].map((line) => ({
     ...line,
     complimentary: (line.freeQty ?? 0) > 0 && (line.freeQty ?? 0) >= line.quantity,
+    refundedQty: Math.min(line.quantity, line.refundedQty ?? 0),
   }));
 }
 

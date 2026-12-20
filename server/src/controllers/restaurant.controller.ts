@@ -357,6 +357,9 @@ export const updateRestaurantSettings = asyncHandler(async (req: Request, res: R
         throw new HttpError(400, "Keep the Ready or the Served step on, or a dish would never finish");
       }
     }
+    if (kotSettings.noStationServed !== undefined && typeof kotSettings.noStationServed !== "boolean") {
+      throw new HttpError(400, "Dishes with no station must be on or off");
+    }
     if (kotSettings.prepMeasuredTo !== undefined && kotSettings.prepMeasuredTo !== "ready" && kotSettings.prepMeasuredTo !== "served") {
       throw new HttpError(400, "Preparation time can be measured until Ready or until Served");
     }

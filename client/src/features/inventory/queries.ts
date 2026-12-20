@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { inventoryApi, type DateRange } from "./api";
 
@@ -10,7 +10,10 @@ export const inventoryKeys = {
   vendors: ["inventory", "vendors"] as const,
   purchases: (range: DateRange) => ["inventory", "purchases", range] as const,
   counts: ["inventory", "counts"] as const,
+  countList: (limit: number) => ["inventory", "counts", "list", limit] as const,
+  lastCounts: ["inventory", "counts", "latest"] as const,
   disposals: (range: DateRange) => ["inventory", "disposals", range] as const,
+  transfers: (range: DateRange) => ["inventory", "transfers", range] as const,
   usage: (range: DateRange) => ["inventory", "usage", range] as const,
   settings: ["inventory", "settings"] as const,
   disposableRules: ["inventory", "disposable-rules"] as const,
@@ -28,7 +31,10 @@ export const useVendors = () => useQuery({ queryKey: inventoryKeys.vendors, quer
 export const usePurchases = (range: DateRange) =>
   useQuery({ queryKey: inventoryKeys.purchases(range), queryFn: () => inventoryApi.purchases(range) });
 
-export const useCounts = () => useQuery({ queryKey: inventoryKeys.counts, queryFn: inventoryApi.counts });
+export const useCounts = (limit = 30) =>
+  useQuery({ queryKey: inventoryKeys.countList(limit), queryFn: () => inventoryApi.counts(limit), placeholderData: keepPreviousData });
+
+export const useLastCounts = () => useQuery({ queryKey: inventoryKeys.lastCounts, queryFn: inventoryApi.lastCounts });
 
 export const useUsage = (range: DateRange) =>
   useQuery({ queryKey: inventoryKeys.usage(range), queryFn: () => inventoryApi.usage(range) });
@@ -41,6 +47,19 @@ export const useDisposableRules = () =>
 
 export const useInventorySettings = () =>
   useQuery({ queryKey: inventoryKeys.settings, queryFn: inventoryApi.settings });
+
+export const useTransfers = (range: DateRange) =>
+  useQuery({ queryKey: inventoryKeys.transfers(range), queryFn: () => inventoryApi.transfers(range) });
+
+/**
+ * Whether the godown (backup store) shows up. It does once it is switched on, and also while any stock is left in it,
+ * so switching it off can never hide stock that is still there.
+ */
+export function useGodownOn() {
+  const enabled = useInventorySettings().data?.godown ?? false;
+  const items = useStockItems().data;
+  return enabled || !!items?.some((i) => i.godownOnHand !== 0);
+}
 
 function useInventoryMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
   const queryClient = useQueryClient();
@@ -60,10 +79,13 @@ export const useUpdateStockItem = () => useInventoryMutation(inventoryApi.update
 export const useDeleteStockItem = () => useInventoryMutation(inventoryApi.deleteItem);
 export const useMoveStock = () => useInventoryMutation(inventoryApi.move);
 export const useSaveRecipe = () => useInventoryMutation(inventoryApi.saveRecipe);
+export const useSetDishCost = () => useInventoryMutation(inventoryApi.setDishCost);
 export const useCreateVendor = () => useInventoryMutation(inventoryApi.createVendor);
 export const useCreatePurchase = () => useInventoryMutation(inventoryApi.createPurchase);
+export const useDeletePurchase = () => useInventoryMutation(inventoryApi.deletePurchase);
 export const useSyncStock = () => useInventoryMutation(inventoryApi.syncStock);
 export const useSaveDisposableRules = () => useInventoryMutation(inventoryApi.saveDisposableRules);
 export const useCreateDisposal = () => useInventoryMutation(inventoryApi.createDisposal);
 export const useCreateCount = () => useInventoryMutation(inventoryApi.createCount);
 export const useSaveInventorySettings = () => useInventoryMutation(inventoryApi.saveSettings);
+export const useCreateTransfer = () => useInventoryMutation(inventoryApi.createTransfer);

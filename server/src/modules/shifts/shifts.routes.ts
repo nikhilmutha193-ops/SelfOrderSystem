@@ -7,6 +7,7 @@ import {
   closeShift,
   getCurrentShift,
   getDayClose,
+  listCashMovements,
   listDayCloses,
   listShifts,
   openShift,
@@ -18,6 +19,7 @@ export const shiftRoutes = Router();
 shiftRoutes.use(requireAuth("admin"), requireModule("dayClose"));
 shiftRoutes.get("/current", getCurrentShift);
 shiftRoutes.get("/", listShifts);
+shiftRoutes.get("/cash-movements", listCashMovements);
 shiftRoutes.post("/open", openShift);
 shiftRoutes.post("/current/cash", addCashMovement);
 shiftRoutes.post("/current/close", closeShift);

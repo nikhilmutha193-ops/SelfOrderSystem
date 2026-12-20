@@ -238,6 +238,17 @@ export const manualDiscountSchema = z.object({
   reason,
 });
 
+export const adjustmentSchema = z.object({
+  /** Whole rupees: positive adds to the bill, negative takes off. */
+  amount: z
+    .number({ error: "Enter the amount to add or subtract" })
+    .int({ error: "Enter a whole number of rupees" })
+    .min(-100000, { error: "That amount is too large" })
+    .max(100000, { error: "That amount is too large" })
+    .refine((n) => n !== 0, { error: "Enter the amount to add or subtract" }),
+  reason,
+});
+
 export const extraChargeSchema = z.object({
   key: z.string({ error: "Choose a charge" }).min(1, "Choose a charge").max(40),
   applied: z.boolean({ error: "applied must be true or false" }),
@@ -247,3 +258,4 @@ export const serviceChargeSchema = z.object({ waived: z.boolean({ error: "waived
 
 export type SplitInput = z.output<typeof splitSchema>;
 export type ManualDiscountInput = z.output<typeof manualDiscountSchema>;
+export type AdjustmentInput = z.output<typeof adjustmentSchema>;

@@ -32,6 +32,17 @@ export function unitShort(unit: StockUnit | string): string {
   return STOCK_UNIT_OPTIONS.find((u) => u.value === unit)?.short ?? String(unit);
 }
 
+/**
+ * Whether every word typed in the Inventory search box appears in at least one of the texts (any case, any order), so
+ * "rice basmati" finds "Basmati rice" and an empty box matches everything.
+ */
+export function matchesSearch(search: string, ...texts: (string | null | undefined)[]) {
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return true;
+  const haystack = texts.filter(Boolean).join(" ").toLowerCase();
+  return words.every((word) => haystack.includes(word));
+}
+
 export function qty(n: number, unit: StockUnit) {
   return `${Number(n.toFixed(3)).toLocaleString()} ${unitShort(unit)}`;
 }
@@ -70,7 +81,10 @@ export const MOVEMENT_LABEL = {
   wastage: "Wastage",
   adjustment: "Adjustment",
   disposal: "Disposal",
+  transfer: "Moved between stores",
 } as const;
+
+export const STORE_LABEL = { kitchen: "Kitchen", godown: "Godown" } as const;
 
 export const DISPOSAL_REASON_LABEL = {
   expired: "Expired",

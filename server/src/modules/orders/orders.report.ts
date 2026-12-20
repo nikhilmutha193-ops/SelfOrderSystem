@@ -5,6 +5,7 @@ import { IOrder } from "../../models/Order";
 import { IOrderItem } from "../../models/OrderItem";
 import { getBusinessDayRangeForDate } from "../../utils/businessDay";
 import { HttpError } from "../../utils/httpError";
+import { refundInfoOf } from "../../utils/refundInfo";
 import { totalsForOrder } from "./orders.billing";
 import { OrdersRepository } from "./orders.repository";
 import { InvoiceRegisterInput, OrderFilterInput } from "./orders.schema";
@@ -155,25 +156,33 @@ export async function listInvoices(ctx: RequestContext, query: InvoiceRegisterIn
   if (query.amount !== undefined) conditions.push({ "bill.grandTotal": query.amount });
 
   const orders = await repo.findInvoices({ $and: conditions });
-  return orders.map((order) => ({
-    orderId: order._id,
-    invoiceNumber: order.invoiceNumber ?? null,
-    legacy: !order.invoiceNumber && !!order.bill?.legacy,
-    billedAt: order.billedAt ?? order.checkoutTime ?? null,
-    customerName: order.customerName,
-    customerGstin: order.customerGstin ?? "",
-    // The restaurant's own GST number, so a downloaded register says whose invoices these are.
-    sellerGstin: restaurant?.gstin ?? "",
-    orderType: order.orderType,
-    status: invoiceStatus(order),
-    paymentMethod: order.paymentMethod,
-    grandTotal: order.bill?.grandTotal ?? null,
-    taxableAmount: order.bill?.taxableAmount ?? null,
-    taxLines: (order.bill?.taxLines ?? []).map((t) => ({ name: t.name, percent: t.percent, amount: t.amount })),
-    // The total GST on the bill, and the SAC and place of supply saved on it.
-    gst: order.bill ? Math.round((order.bill.taxLines ?? []).reduce((sum, t) => sum + t.amount, 0) * 100) / 100 : null,
-    sac: order.bill?.sac ?? "",
-    placeOfSupply: order.bill?.placeOfSupply ?? "",
-    reason: order.voidReason || order.cancelReason || "",
-  }));
+  return orders.map((order) => {
+    // A refund does not change the invoice (number, totals): it is reported next to it.
+    const refund = refundInfoOf(order);
+    return {
+      orderId: order._id,
+      invoiceNumber: order.invoiceNumber ?? null,
+      legacy: !order.invoiceNumber && !!order.bill?.legacy,
+      billedAt: order.billedAt ?? order.checkoutTime ?? null,
+      customerName: order.customerName,
+      customerGstin: order.customerGstin ?? "",
+      // The restaurant's own GST number, so a downloaded register says whose invoices these are.
+      sellerGstin: restaurant?.gstin ?? "",
+      orderType: order.orderType,
+      status: invoiceStatus(order),
+      paymentMethod: order.paymentMethod,
+      grandTotal: order.bill?.grandTotal ?? null,
+      taxableAmount: order.bill?.taxableAmount ?? null,
+      taxLines: (order.bill?.taxLines ?? []).map((t) => ({ name: t.name, percent: t.percent, amount: t.amount })),
+      // The total GST on the bill, and the SAC and place of supply saved on it.
+      gst: order.bill ? Math.round((order.bill.taxLines ?? []).reduce((sum, t) => sum + t.amount, 0) * 100) / 100 : null,
+      sac: order.bill?.sac ?? "",
+      placeOfSupply: order.bill?.placeOfSupply ?? "",
+      reason: order.voidReason || order.cancelReason || "",
+      // Refunded since it was paid: the invoice itself keeps its number and total.
+      refunded: refund?.refunded ?? 0,
+      refundStatus: refund?.state ?? null,
+      netReceived: refund?.net ?? null,
+    };
+  });
 }

@@ -51,6 +51,12 @@ const staffFields = {
     .optional()
     .transform((v) => v || undefined)
     .refine((v) => !v || /^[0-9+\-\s]{7,20}$/.test(v), { error: "Enter a valid emergency contact number" }),
+  biometricId: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => v || undefined)
+    .refine((v) => !v || /^[A-Za-z0-9._-]{1,20}$/.test(v), { error: "Use letters, numbers, dot, dash or underscore, up to 20 characters, for the machine ID" }),
   joiningDate: date("Enter the joining date").optional(),
   active: z.boolean().optional(),
   salaryType: z.enum(SALARY_TYPES, { error: "Choose monthly or daily pay" }).optional(),
@@ -105,6 +111,21 @@ export const createAdjustmentSchema = z.object({
   note: text(200, "Keep the note under 200 characters"),
 });
 
+/** A time of day, HH:mm. */
+const timeOfDay = (msg: string) => z.string({ error: msg }).regex(/^([01]\d|2[0-3]):[0-5]\d$/, { error: msg });
+
+/** The cells of a biometric machine's punch file, row by row (the header row first when there is one). */
+export const punchImportSchema = z.object({
+  rows: z
+    .array(z.array(z.union([z.string(), z.number(), z.boolean(), z.null()])).max(60), { error: "The file has no rows to import" })
+    .min(1, { error: "The file has no rows to import" })
+    .max(150_000, { error: "That file has too many rows. Import one month at a time." }),
+  /** Punches before this time count to the day before (night shifts). 00:00 = calendar days. */
+  nightCutoff: timeOfDay("Enter the time as hours and minutes").default("04:00"),
+  /** Link machine ids the staff don't have yet to the person whose name matches exactly. */
+  linkByName: z.boolean().default(true),
+});
+
 export const payrollQuery = z.object({ month });
 export const generatePayslipSchema = z.object({ staffId: objectId("Choose a person"), month });
 export const markPaidSchema = z.object({
@@ -115,4 +136,5 @@ export const markPaidSchema = z.object({
 export type CreateStaffInput = z.infer<typeof createStaffSchema>;
 export type UpdateStaffInput = z.infer<typeof updateStaffSchema>;
 export type MarkAttendanceInput = z.infer<typeof markAttendanceSchema>;
+export type PunchImportInput = z.infer<typeof punchImportSchema>;
 export type CreateAdjustmentInput = z.infer<typeof createAdjustmentSchema>;

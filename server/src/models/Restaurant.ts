@@ -133,6 +133,11 @@ export interface IKotSettings {
   prepMeasuredTo?: "ready" | "served";
   /** Where that clock starts: when the KOT is generated (default) or when the kitchen starts cooking. */
   prepMeasuredFrom?: "kot" | "cooking";
+  /**
+   * A dish with no station (neither it nor its category has one) makes no KOT and is marked served when sent. While
+   * unset this follows the stations: on when the restaurant has any, off when it has none (then every dish is unrouted).
+   */
+  noStationServed?: boolean;
 }
 
 export interface IInvoiceSettings {
@@ -248,6 +253,8 @@ export interface IDisposableRule {
 
 export interface IInventorySettings {
   autoSoldOut: boolean;
+  /** Keep a second store, the godown, for bulk stock that is moved to the kitchen as needed. */
+  godown?: boolean;
   disposableRules?: IDisposableRule[];
 }
 
@@ -436,6 +443,7 @@ const kotSettingsSchema = new Schema<IKotSettings>(
     },
     prepMeasuredTo: { type: String, enum: ["ready", "served"], default: "ready" },
     prepMeasuredFrom: { type: String, enum: ["kot", "cooking"], default: "kot" },
+    noStationServed: { type: Boolean },
   },
   { _id: false }
 );
@@ -606,6 +614,7 @@ const restaurantSchema = new Schema<IRestaurant>(
       type: new Schema<IInventorySettings>(
         {
           autoSoldOut: { type: Boolean, default: false },
+          godown: { type: Boolean, default: false },
           disposableRules: {
             type: [
               new Schema(

@@ -129,7 +129,7 @@ describe("generating a bill", () => {
 });
 
 describe("billed orders are locked", () => {
-  it("blocks new items, coupon changes and item cancellation until reopened", async () => {
+  it("blocks new items and item cancellation until reopened (a coupon can still be changed, see billedCoupon.test.ts)", async () => {
     const orderId = await takeaway([{ foodItemId: world.food.dosa, quantity: 1 }]);
     const billed = await bill(orderId);
     const itemId = (await invoice(orderId)).body.items[0]._id;
@@ -141,8 +141,11 @@ describe("billed orders are locked", () => {
     expect(add.status).toBe(409);
     const cancelItem = await api().patch(`/api/orders/items/${itemId}/cancel`).set(bearer(owner)).send({});
     expect(cancelItem.body.message).toBe("This order has been billed. Reopen the bill to change it.");
+    // A coupon is the one change an unpaid bill takes: it keeps its invoice number.
     const coupon = await api().post(`/api/orders/${orderId}/coupon`).set(bearer(owner)).send({ code: "SAVE10" });
-    expect(coupon.status).toBe(409);
+    expect(coupon.status).toBe(200);
+    expect(coupon.body.order).toMatchObject({ status: "billed", invoiceNumber: billed.body.invoiceNumber });
+    expect((await api().delete(`/api/orders/${orderId}/coupon`).set(bearer(owner))).status).toBe(200);
 
     const noReason = await api().post(`/api/orders/${orderId}/reopen`).set(bearer(manager)).send({});
     expect(noReason.body.message).toBe("A reason is required");

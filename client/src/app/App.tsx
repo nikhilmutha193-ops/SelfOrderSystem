@@ -69,7 +69,7 @@ const Backup = lazy(() => import("../pages/admin/Backup"));
 const Maintenance = lazy(() => import("../pages/admin/Maintenance"));
 const Admins = lazy(() => import("../pages/admin/Admins"));
 const Analytics = lazy(() => import("../pages/admin/Analytics"));
-const AuditLog = lazy(() => import("../pages/admin/AuditLog"));
+const AuditLog = lazy(() => import("../features/audit/pages/AuditLog"));
 const LandingPageEditor = lazy(() => import("../pages/admin/LandingPage"));
 const NoAccess = lazy(() => import("../pages/admin/NoAccess"));
 

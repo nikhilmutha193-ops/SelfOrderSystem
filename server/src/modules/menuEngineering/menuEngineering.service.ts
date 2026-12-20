@@ -1,5 +1,6 @@
 import { resolvePeriod, withinPeriod } from "../../utils/dateRange";
 import { chargedQtyOf } from "../../utils/complimentaryLimits";
+import { chooseDishCost } from "../../utils/dishCost";
 import { RequestContext } from "../../core/context";
 import { MenuEngineeringRepository } from "./menuEngineering.repository";
 
@@ -80,10 +81,14 @@ export async function menuEngineering(
   const recipeOf = new Map(recipes.map((r) => [r.foodItemId.toString(), r]));
 
   const comboOf = new Map(foods.map((f) => [f._id.toString(), f.comboItems ?? []]));
+  const costSettingOf = new Map(foods.map((f) => [f._id.toString(), { mode: f.costMode, manual: f.costPrice }]));
+  // A dish's own cost: its recipe at today's average cost or the cost the owner typed, whichever the dish is set to use.
   const recipeCost = (foodId: string): number | null => {
     const recipe = recipeOf.get(foodId);
-    if (!recipe) return null;
-    return recipe.lines.reduce((sum, line) => sum + line.quantity * (avgCost.get(line.stockItemId.toString()) ?? 0), 0);
+    const fromRecipe = recipe
+      ? recipe.lines.reduce((sum, line) => sum + line.quantity * (avgCost.get(line.stockItemId.toString()) ?? 0), 0)
+      : null;
+    return chooseDishCost({ ...costSettingOf.get(foodId), recipe: fromRecipe })?.cost ?? null;
   };
   const dishCost = (foodId: string): number | null => {
     const own = recipeCost(foodId);

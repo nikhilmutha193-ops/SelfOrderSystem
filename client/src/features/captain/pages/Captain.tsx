@@ -389,14 +389,16 @@ function CaptainApp() {
 
   function sendKot() {
     void run(async () => {
-      const { kot } = await cart.save(!cafe, target());
+      const { kot, servedDirect = 0 } = await cart.save(!cafe, target());
       setMessage({
         tone: "ok",
         text: cafe
           ? `${placeLabel}: order sent to the counter. The kitchen gets it once it is paid.`
           : kot
-            ? `${placeLabel}: KOT T${kot.tokenNumber ?? ""} sent`
-            : "Order saved",
+            ? `${placeLabel}: KOT T${kot.tokenNumber ?? ""} sent${servedDirect > 0 ? ` · ${servedDirect} served without a KOT` : ""}`
+            : servedDirect > 0
+              ? `${placeLabel}: ${servedDirect} dish${servedDirect === 1 ? "" : "es"} with no station marked served`
+              : "Order saved",
       });
       backToTables();
     });

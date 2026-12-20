@@ -4,6 +4,7 @@ import { getContext } from "../../core/context";
 import { parse } from "../../core/validate";
 import { asyncHandler } from "../../middleware/errorHandler";
 import {
+  cashMovementListQuery,
   cashMovementSchema,
   closeDaySchema,
   closeShiftSchema,
@@ -20,6 +21,10 @@ export const getCurrentShift = asyncHandler(async (req: Request, res: Response) 
 
 export const listShifts = asyncHandler(async (req: Request, res: Response) => {
   res.json(await shifts.listShifts(getContext(req), parse(shiftListQuery, req.query)));
+});
+
+export const listCashMovements = asyncHandler(async (req: Request, res: Response) => {
+  res.json(await shifts.listCashMovements(getContext(req), parse(cashMovementListQuery, req.query)));
 });
 
 export const openShift = asyncHandler(async (req: Request, res: Response) => {

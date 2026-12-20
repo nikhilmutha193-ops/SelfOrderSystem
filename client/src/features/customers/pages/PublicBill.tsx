@@ -120,6 +120,11 @@ export default function PublicBill() {
                 {!item.complimentary && !!item.freeQty && (
                   <span className="text-green-700"> ({item.freeQty} Complimentary)</span>
                 )}
+                {!!item.refundedQty && (
+                  <span className="text-red-700">
+                    {item.refundedQty >= item.quantity ? " (Refunded)" : ` (${item.refundedQty} Refunded)`}
+                  </span>
+                )}
               </span>
               <span className="tabular-nums">{rupees(item.total)}</span>
               </div>
@@ -158,6 +163,9 @@ export default function PublicBill() {
             <Row key={t.name} label={`${t.name} ${t.percent}%`} value={rupees(t.amount)} />
           ))}
           {totals.roundOff !== 0 && <Row label="Round off" value={rupees(totals.roundOff)} />}
+          {(totals.adjustment ?? 0) !== 0 && (
+            <Row label="Adjustment" value={`${totals.adjustment! > 0 ? "+" : ""}${rupees(totals.adjustment!)}`} />
+          )}
           <Row label="Total" value={rupees(totals.grandTotal)} strong />
         </div>
         {order.payments.length > 0 && (
@@ -172,8 +180,25 @@ export default function PublicBill() {
             ))}
           </div>
         )}
+        {order.refund && (
+          <div className="mt-2 flex flex-col gap-0.5 border-t border-dashed border-slate-200 pt-2">
+            <div className="flex justify-between text-sm font-semibold tabular-nums text-red-700">
+              <span>{order.refund.state === "full" ? "Refunded (all)" : "Refunded"}</span>
+              <span>−{rupees(order.refund.refunded)}</span>
+            </div>
+            <Row label="Net amount received" value={rupees(order.refund.net)} />
+          </div>
+        )}
         <p className="mt-3 text-center text-sm font-medium text-slate-600">
-          {order.status === "closed" ? "Paid, thank you!" : order.status === "billed" ? "Awaiting payment" : ""}
+          {order.status === "closed"
+            ? order.refund
+              ? order.refund.state === "full"
+                ? "Refunded"
+                : "Paid, partly refunded"
+              : "Paid, thank you!"
+            : order.status === "billed"
+              ? "Awaiting payment"
+              : ""}
         </p>
         {display.termsText && <p className="mt-4 whitespace-pre-line text-xs text-slate-500">{display.termsText}</p>}
         <p className="mt-3 text-center text-sm text-slate-600">{display.footerNote}</p>

@@ -1,13 +1,19 @@
+import { Printer, UserRound } from "lucide-react";
 import { useState } from "react";
 
+import { guestAlias, isPlaceholderName } from "../../../lib/guestName";
 import type { Order, OrderCoupon } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { Dialog } from "../../../shared/ui/Dialog";
-import { Badge, Button, ErrorText, Input } from "../../../shared/ui/ui";
-import { useApplyCoupon, useOrderCoupons, useRemoveCoupon } from "../../orders/queries";
+import { Badge, Button, ErrorText, Field, Input } from "../../../shared/ui/ui";
+import { customersApi } from "../../customers/api";
+import { useApplyCoupon, useOrderCoupons, useRemoveCoupon, useUpdateOrderCustomer } from "../../orders/queries";
 
 const rupees = (n: number) => `₹${n.toFixed(2)}`;
 const NO_COUPONS: OrderCoupon[] = [];
+
+/** A coupon needs the guest's mobile number on the order (the same test the server makes). */
+const hasMobile = (phone: string | undefined) => (phone ?? "").replace(/\D/g, "").length >= 8;
 
 function offerText(c: OrderCoupon) {
   const off = c.type === "percent" ? `${c.value}% off` : `${rupees(c.value)} off`;
@@ -16,23 +22,36 @@ function offerText(c: OrderCoupon) {
   return `${off}${cap}${min}`;
 }
 
-/** Coupons the open order can use: pick one to apply it, or take the applied one off. */
+/**
+ * Coupons the order can use: pick one to apply it, or take the applied one off. On a bill that was already made (not
+ * paid yet) the invoice is made again with its own number and the dialog offers to print the updated invoice.
+ */
 export function CouponDialog({
   open,
   onClose,
   order,
   subtotal,
+  onPrintInvoice,
 }: {
   open: boolean;
   onClose: () => void;
   order: Order;
   subtotal: number;
+  /** Prints (or opens) the invoice again; given for a bill that was made, so the new total can be handed over. */
+  onPrintInvoice?: () => void;
 }) {
+  const billed = order.status === "billed";
+  const [changed, setChanged] = useState(false);
   const offers = useOrderCoupons(open ? order._id : undefined, subtotal);
   const apply = useApplyCoupon();
   const remove = useRemoveCoupon();
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // The guest's mobile number and name, asked while the order has no number (a coupon needs one).
+  const updateCustomer = useUpdateOrderCustomer();
+  const [phone, setPhone] = useState("");
+  const [name, setName] = useState("");
+  const needsMobile = !hasMobile(order.customerPhone);
   const coupons = offers.data ?? NO_COUPONS;
   const busy = apply.isPending || remove.isPending;
 
@@ -40,6 +59,7 @@ export function CouponDialog({
     setError(null);
     try {
       await action();
+      if (billed) setChanged(true);
       done?.();
     } catch (err) {
       setError(extractErrorMessage(err));
@@ -51,25 +71,128 @@ export function CouponDialog({
       () => apply.mutateAsync({ orderId: order._id, code: value.trim().toUpperCase() }),
       () => {
         setCode("");
-        onClose();
+        // An open order is simply updated; a bill that was made stays open for printing the new invoice.
+        if (!billed) onClose();
       },
     );
+
+  function close() {
+    setChanged(false);
+    setPhone("");
+    setName("");
+    onClose();
+  }
+
+  /**
+   * Puts the typed mobile number on the order. A name left empty is filled in: the order's own name when it has a real
+   * one, else the name of the customer this number already belongs to, else a short guest name like "Guest K7M2" (the
+   * customer is then not added to the customer list, which needs a real name).
+   */
+  async function saveDetails() {
+    setError(null);
+    const typed = name.trim();
+    try {
+      // The lookup also checks the number is a real one (the server answers 400 for one that is not).
+      const known = (await customersApi.lookup(phone.trim())).customer;
+      const customerName =
+        typed ||
+        (!isPlaceholderName(order.customerName) ? order.customerName : known?.name || guestAlias());
+      await updateCustomer.mutateAsync({
+        orderId: order._id,
+        input: { customerPhone: phone.trim(), customerName },
+      });
+      setPhone("");
+      setName("");
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
+  }
 
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={close}
       size="md"
       title="Coupons"
-      description={`Bill so far ${rupees(subtotal)}. A coupon needs the customer's mobile number on the order.`}
+      description={
+        billed
+          ? `The invoice ${order.invoiceNumber ?? ""} is made. A coupon changes its total; it keeps its number. A coupon needs the customer's mobile number on the order.`
+          : `Bill so far ${rupees(subtotal)}. A coupon needs the customer's mobile number on the order.`
+      }
       footer={
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="secondary" onClick={close}>
           Close
         </Button>
       }
     >
       <div className="flex flex-col gap-3 text-sm">
         <ErrorText>{error}</ErrorText>
+
+        {needsMobile && (
+          <form
+            className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (phone.trim()) void saveDetails();
+            }}
+          >
+            <span className="flex items-center gap-2 font-semibold text-amber-900">
+              <UserRound className="size-4" aria-hidden /> Add the guest's mobile number
+            </span>
+            <span className="text-xs text-amber-800">A coupon can only be used with a mobile number on the order.</span>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Field label="Mobile number" htmlFor="coupon-phone">
+                <Input
+                  id="coupon-phone"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="off"
+                  placeholder="10-digit mobile"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                />
+              </Field>
+              <Field label="Name (optional)" htmlFor="coupon-name">
+                <Input
+                  id="coupon-name"
+                  autoComplete="off"
+                  placeholder={isPlaceholderName(order.customerName) ? "Empty: a guest name is added" : order.customerName}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </Field>
+            </div>
+            <Button
+              type="submit"
+              size="sm"
+              className="self-start"
+              loading={updateCustomer.isPending}
+              disabled={!hasMobile(phone) || updateCustomer.isPending}
+            >
+              Save number
+            </Button>
+          </form>
+        )}
+
+        {billed && changed && (
+          <div className="flex flex-col gap-2 rounded-lg border border-green-200 bg-green-50 px-3 py-2" role="status">
+            <span className="font-medium text-green-800">
+              Invoice updated: {order.couponCode ? `coupon ${order.couponCode} applied` : "coupon removed"}.
+            </span>
+            {onPrintInvoice && (
+              <Button
+                size="sm"
+                icon={Printer}
+                onClick={() => {
+                  onPrintInvoice();
+                  close();
+                }}
+              >
+                Print updated invoice
+              </Button>
+            )}
+          </div>
+        )}
 
         {order.couponCode && (
           <div className="flex items-center justify-between gap-3 rounded-lg border border-green-200 bg-green-50 px-3 py-2">
@@ -142,7 +265,17 @@ export function CouponDialog({
 }
 
 /** One line in the order panel's totals: the coupon on the order, or a button to pick one. */
-export function CouponRow({ order, subtotal, discount }: { order: Order; subtotal: number; discount: number }) {
+export function CouponRow({
+  order,
+  subtotal,
+  discount,
+  onPrintInvoice,
+}: {
+  order: Order;
+  subtotal: number;
+  discount: number;
+  onPrintInvoice?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const offers = useOrderCoupons(order._id, subtotal);
   const usable = (offers.data ?? NO_COUPONS).filter((c) => c.eligible).length;
@@ -163,7 +296,13 @@ export function CouponRow({ order, subtotal, discount }: { order: Order; subtota
           </button>
         </span>
       </div>
-      <CouponDialog open={open} onClose={() => setOpen(false)} order={order} subtotal={subtotal} />
+      <CouponDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        order={order}
+        subtotal={subtotal}
+        onPrintInvoice={onPrintInvoice}
+      />
     </>
   );
 }

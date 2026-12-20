@@ -46,6 +46,14 @@ export interface IBillTaxLine {
   amount: number;
 }
 
+/** A manual correction to the amount to pay, in whole rupees: positive adds to the bill, negative takes off. */
+export interface IOrderAdjustment {
+  amount: number;
+  reason: string;
+  by?: string;
+  at?: Date;
+}
+
 export interface IBillSnapshot {
   subtotal: number;
   couponDiscount?: number;
@@ -61,6 +69,8 @@ export interface IBillSnapshot {
   taxableAmount: number;
   taxLines: IBillTaxLine[];
   roundOff: number;
+  /** Manual correction added after tax and round off (see IOrderAdjustment); already inside grandTotal. */
+  adjustment?: number;
   grandTotal: number;
   sac: string;
   placeOfSupply: string;
@@ -109,6 +119,7 @@ export interface IOrder {
   voidReason?: string;
   payments: IPayment[];
   manualDiscount?: IManualDiscount | null;
+  adjustment?: IOrderAdjustment | null;
   customerId?: Types.ObjectId | null;
   loyaltyRedeem?: { points: number; amount: number } | null;
   serviceChargeWaived?: boolean;
@@ -171,6 +182,16 @@ const manualDiscountSchema = new Schema<IManualDiscount>(
   { _id: false }
 );
 
+const adjustmentSchema = new Schema<IOrderAdjustment>(
+  {
+    amount: { type: Number, required: true },
+    reason: { type: String, required: true, trim: true },
+    by: { type: String },
+    at: { type: Date },
+  },
+  { _id: false }
+);
+
 const billSnapshotSchema = new Schema<IBillSnapshot>(
   {
     subtotal: { type: Number, required: true },
@@ -192,6 +213,7 @@ const billSnapshotSchema = new Schema<IBillSnapshot>(
       default: [],
     },
     roundOff: { type: Number, default: 0 },
+    adjustment: { type: Number, default: 0 },
     grandTotal: { type: Number, required: true },
     sac: { type: String, default: "" },
     placeOfSupply: { type: String, default: "" },
@@ -240,6 +262,7 @@ const orderSchema = new Schema<IOrder>(
     voidReason: { type: String, trim: true },
     payments: { type: [paymentSchema], default: [] },
     manualDiscount: { type: manualDiscountSchema, default: null },
+    adjustment: { type: adjustmentSchema, default: null },
     customerId: { type: Schema.Types.ObjectId, ref: "Customer", default: null },
     loyaltyRedeem: {
       type: new Schema(

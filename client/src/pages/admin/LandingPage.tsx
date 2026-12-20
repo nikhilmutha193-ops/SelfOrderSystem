@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { InstagramReelsPanel } from "../../features/landing/components/InstagramReelsPanel";
 import { useCanEdit } from "../../lib/adminAuth";
 import type { LandingContent } from "../../lib/types";
 import { api, extractErrorMessage, uploadImage } from "../../shared/api/client";
@@ -1235,6 +1236,7 @@ export default function LandingPageEditor() {
           </div>
           <p className="mb-3 text-xs text-slate-500">Off by default - turn it on once you have clips to link to.</p>
           <div className="flex flex-col gap-3">
+            <InstagramReelsPanel canEdit={canEdit} />
             <Field label="Title" value={reels.title} onChange={(v) => patch("reels", { title: v })} />
             <Field label="Intro" multiline value={reels.lead} onChange={(v) => patch("reels", { lead: v })} />
             <div className="grid gap-3 sm:grid-cols-2">

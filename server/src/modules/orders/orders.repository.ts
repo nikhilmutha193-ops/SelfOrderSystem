@@ -37,11 +37,13 @@ export class OrdersRepository {
     orderId: Types.ObjectId,
     fromStatus: IOrder["status"],
     changes: Partial<IOrder>,
-    session?: ClientSession
+    session?: ClientSession,
+    /** Fields to remove from the order (an `undefined` value in `changes` is ignored by Mongoose). */
+    unset: (keyof IOrder)[] = []
   ): Promise<boolean> {
     const result = await Order.updateOne(
       this.scoped<IOrder>({ _id: orderId, status: fromStatus }),
-      { $set: changes },
+      { $set: changes, ...(unset.length > 0 && { $unset: Object.fromEntries(unset.map((field) => [field, ""])) }) },
       { session }
     );
     return result.modifiedCount === 1;
@@ -72,9 +74,12 @@ export class OrdersRepository {
   }
 
   findOrderIdsWithSentItems(orderIds: Types.ObjectId[]) {
-    return OrderItem.find(this.scoped<IOrderItem>({ orderId: { $in: orderIds }, kotRound: { $ne: null } })).distinct(
-      "orderId"
-    );
+    return OrderItem.find(
+      this.scoped<IOrderItem>({
+        orderId: { $in: orderIds },
+        $or: [{ kotRound: { $ne: null } }, { servedDirect: true }],
+      })
+    ).distinct("orderId");
   }
 
   findOrdersWithTable(filter: FilterQuery<IOrder>) {

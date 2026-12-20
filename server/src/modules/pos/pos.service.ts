@@ -248,6 +248,8 @@ export async function createOrder(ctx: RequestContext, input: CreatePosOrderInpu
     order,
     items,
     kot: kot?.round ? { round: kot.round, tokenNumber: kot.tokenNumber } : null,
+    // Dishes with no station: no KOT, marked served as they were sent.
+    servedDirect: kot?.servedDirect ?? 0,
   };
 }
 
@@ -296,7 +298,7 @@ export async function getToday(ctx: RequestContext) {
         name: d.foodName,
         quantity: d.quantity,
         status: d.status,
-        sent: d.kotRound != null,
+        sent: d.kotRound != null || !!d.servedDirect,
         token: d.tokenNumber ?? null,
         jain: !!d.isJain,
         serve: d.serveWhen ?? null,

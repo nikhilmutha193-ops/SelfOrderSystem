@@ -47,6 +47,10 @@ export interface IFoodItem {
   pairsWith: Types.ObjectId[];
   priceRules: IPriceRules;
   packagingCharge: number;
+  /** The owner's own cost of one plate, typed by hand. Unset = not given (0 is a real cost). See `utils/dishCost.ts`. */
+  costPrice?: number;
+  /** Which cost counts when a dish has both a recipe and its own cost; unset = the recipe. */
+  costMode?: "recipe" | "manual";
   comboItems: IComboItem[];
   reviewSum: number;
   reviewCount: number;
@@ -137,6 +141,8 @@ const foodItemSchema = new Schema<IFoodItem>(
     pairsWith: { type: [{ type: Schema.Types.ObjectId, ref: "FoodItem" }], default: [] },
     priceRules: { type: priceRulesSchema, default: () => ({}) },
     packagingCharge: { type: Number, default: 0, min: 0 },
+    costPrice: { type: Number, min: 0 },
+    costMode: { type: String, enum: ["recipe", "manual"] },
     comboItems: { type: [comboItemSchema], default: [] },
     reviewSum: { type: Number, default: 0 },
     reviewCount: { type: Number, default: 0 },

@@ -4,6 +4,7 @@ import { RequestContext } from "../../core/context";
 import { emit } from "../../core/events";
 import { IOrder } from "../../models/Order";
 import { writeAudit } from "../../utils/audit";
+import { assertDayOpen } from "../../utils/dayLock";
 import { getBusinessDayRangeForDate, getBusinessDayStart } from "../../utils/businessDay";
 import { computeDiscountAmount, findValidCoupon } from "../../utils/coupon";
 import { paysUpfront, restaurantPaysUpfront } from "../../utils/dineInPayment";
@@ -14,7 +15,7 @@ import { computeInvoiceTotals } from "../../utils/invoice";
 import { signToken } from "../../utils/jwt";
 import { normalizePhone } from "../../utils/phone";
 import { getOwnedOrder, requireOwner } from "./orders.access";
-import { extraChargesFor, refreshCouponDiscount, totalsForOrder } from "./orders.billing";
+import { changeCouponOnBill, extraChargesFor, refreshCouponDiscount, totalsForOrder } from "./orders.billing";
 import { OrdersRepository } from "./orders.repository";
 import {
   AddItemsInput,
@@ -149,7 +150,11 @@ export async function startDineInOrder(ctx: RequestContext, input: StartDineInIn
  */
 export async function updateOrderCustomer(ctx: RequestContext, orderId: string, input: UpdateOrderCustomerInput) {
   const order = await getOwnedOrder(ctx, orderId);
-  if (order.status !== "open") throw new HttpError(409, "This order is no longer open");
+  // Staff can also fill in the guest on a bill that is made but not paid (a coupon needs the guest's mobile number),
+  // which the invoice shows when it is printed again; a guest can't change a bill the staff made.
+  const billedByStaff = order.status === "billed" && ctx.auth.role === "admin";
+  if (order.status !== "open" && !billedByStaff) throw new HttpError(409, "This order is no longer open");
+  if (billedByStaff) await assertDayOpen(ctx, order.billedAt, "change the guest details on");
 
   if (input.customerName !== undefined) order.customerName = input.customerName;
   if (input.customerPhone !== undefined) order.customerPhone = input.customerPhone;
@@ -357,7 +362,7 @@ export async function cancelOrderItem(ctx: RequestContext, itemId: string, input
   if (order.status === "billed") throw new HttpError(409, "This order has been billed. Reopen the bill to change it.");
   if (order.status === "closed") throw new HttpError(409, "This bill is already paid. Void it instead.");
   if (order.status !== "open") throw new HttpError(409, "This order is no longer open");
-  if (item.kotRound != null && !input.reason) {
+  if ((item.kotRound != null || item.servedDirect) && !input.reason) {
     throw new HttpError(400, "Choose a reason to cancel an item that was already sent to the kitchen");
   }
 
@@ -597,7 +602,9 @@ export async function listOrderCoupons(ctx: RequestContext, orderId: string) {
 
 export async function applyCoupon(ctx: RequestContext, orderId: string, code: string) {
   const order = await getOwnedOrder(ctx, orderId);
-  if (order.status !== "open") throw new HttpError(409, "A coupon can only be applied to an open order");
+  // A bill that was made but is not paid yet takes a coupon too (the till fixes the amount before settling).
+  if (order.status === "billed") return changeCouponOnBill(ctx, order, code);
+  if (order.status !== "open") throw new HttpError(409, "A coupon can only be applied to an open order or an unpaid bill");
 
   const repo = new OrdersRepository(ctx.restaurantId);
   const items = await repo.findItems(order._id);
@@ -617,7 +624,8 @@ export async function applyCoupon(ctx: RequestContext, orderId: string, code: st
 
 export async function removeCoupon(ctx: RequestContext, orderId: string) {
   const order = await getOwnedOrder(ctx, orderId);
-  if (order.status !== "open") throw new HttpError(409, "A coupon can only be changed on an open order");
+  if (order.status === "billed") return changeCouponOnBill(ctx, order, null);
+  if (order.status !== "open") throw new HttpError(409, "A coupon can only be changed on an open order or an unpaid bill");
 
   const repo = new OrdersRepository(ctx.restaurantId);
   order.couponCode = undefined;

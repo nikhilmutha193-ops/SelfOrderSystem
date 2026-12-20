@@ -157,7 +157,8 @@ export class PosRepository {
           _id: "$orderId",
           subtotal: { $sum: { $cond: [live, "$total", 0] } },
           total: count(live),
-          unsent: count({ $and: [live, { $eq: ["$kotRound", null] }] }),
+          // Waiting to be sent: a dish with no station was served when it was sent, so it is not "unsent".
+          unsent: count({ $and: [live, { $eq: ["$kotRound", null] }, { $eq: ["$status", "pending"] }] }),
           waiting: count({ $and: [{ $eq: ["$status", "pending"] }, sent] }),
           preparing: count({ $eq: ["$status", "preparing"] }),
           ready: count({ $eq: ["$status", "ready"] }),
@@ -173,7 +174,7 @@ export class PosRepository {
   itemLines(orderIds: Types.ObjectId[]) {
     return OrderItem.find({ restaurantId: this.restaurantId, orderId: { $in: orderIds } })
       .select(
-        "orderId foodName quantity isJain serveWhen isPacked modifiers note status kotRound tokenNumber complimentary freeQty components"
+        "orderId foodName quantity isJain serveWhen isPacked modifiers note status kotRound servedDirect tokenNumber complimentary freeQty components"
       )
       .sort({ createdAt: 1 })
       .lean();
@@ -239,7 +240,8 @@ export class PosRepository {
     const ids = (await OrderItem.distinct("orderId", {
       restaurantId: this.restaurantId,
       orderId: { $in: orderIds },
-      kotRound: { $ne: null },
+      // A dish with no station was served directly: the kitchen did not need a ticket, but it did have the dish.
+      $or: [{ kotRound: { $ne: null } }, { servedDirect: true }],
     })) as Types.ObjectId[];
     return new Set(ids.map((id) => id.toString()));
   }
@@ -298,7 +300,7 @@ export class PosRepository {
           _id: "$orderId",
           itemCount: { $sum: "$quantity" },
           subtotal: { $sum: "$total" },
-          unsent: { $sum: { $cond: [{ $eq: ["$kotRound", null] }, 1, 0] } },
+          unsent: { $sum: { $cond: [{ $and: [{ $eq: ["$kotRound", null] }, { $eq: ["$status", "pending"] }] }, 1, 0] } },
           ready: { $sum: { $cond: [{ $eq: ["$status", "ready"] }, 1, 0] } },
         },
       },
