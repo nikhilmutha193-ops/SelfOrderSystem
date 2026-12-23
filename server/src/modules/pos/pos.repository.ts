@@ -9,6 +9,7 @@ import PrintJob from "../../models/PrintJob";
 import Restaurant from "../../models/Restaurant";
 import Subcategory, { ISubcategory } from "../../models/Subcategory";
 import TableModel, { ITable } from "../../models/Table";
+import { ORDER_CANCELLED_REASON } from "../../utils/billLines";
 
 export interface ItemSummary {
   _id: Types.ObjectId;
@@ -198,14 +199,17 @@ export class PosRepository {
       .lean();
   }
 
-  /** Dishes the kitchen already had that were cancelled since `since` (a refund is not a cancellation). */
+  /**
+   * Dishes the kitchen already had that were cancelled since `since` (a refund is not a cancellation, and the dishes of
+   * a whole cancelled order are told as that order, not one by one).
+   */
   cancelledItems(since: Date) {
     return OrderItem.find({
       restaurantId: this.restaurantId,
       status: "cancelled",
       kotRound: { $ne: null },
       cancelledAt: { $gte: since },
-      cancelReason: { $ne: "refunded" },
+      cancelReason: { $nin: ["refunded", ORDER_CANCELLED_REASON] },
     })
       .select("orderId foodName quantity cancelReason cancelledAt")
       .sort({ cancelledAt: -1 })

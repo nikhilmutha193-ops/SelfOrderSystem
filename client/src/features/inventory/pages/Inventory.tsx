@@ -1,6 +1,7 @@
 import {
   ChartColumn,
   ChevronDown,
+  Carrot,
   ClipboardCheck,
   Info,
   Package,
@@ -28,6 +29,7 @@ import { useGodownAccess, useGodownOn } from "../queries";
 const TABS = [
   { value: "stock", label: "Stock", icon: Package },
   { value: "godown", label: "Godown", icon: Warehouse },
+  { value: "vegetables", label: "Vegetables", icon: Carrot },
   { value: "recipes", label: "Recipes", icon: ScrollText },
   { value: "purchases", label: "Purchases", icon: ReceiptText },
   { value: "counts", label: "Stock count", icon: ClipboardCheck },
@@ -41,6 +43,7 @@ type TabKey = (typeof TABS)[number]["value"];
 const SEARCH_HINT: Record<TabKey, string> = {
   stock: "Search stock items",
   godown: "Search items in the godown",
+  vegetables: "Search vegetables",
   recipes: "Search dishes or ingredients",
   purchases: "Search vendor, invoice or item",
   counts: "Search items or past counts",
@@ -79,6 +82,13 @@ function GuideCard({
           <b>Stock</b>: add the ingredients you buy. Setting the "Bought in" unit is optional - it just labels how
           much you get for the money, the app always tracks the actual count.
         </li>
+        <li>
+          <b>Vegetables</b>: the vegetables and herbs you buy often (onion, tomato, coriander...), kept apart from the other
+          ingredients. Use <b>Quick add</b> or <b>Add vegetable</b>, then <b>Add stock</b> on a vegetable to enter how much
+          you bought and what one kg cost: the cost follows the latest price. Recipes use them like any ingredient, and
+          the <b>Category</b> pick (when adding a stock item, or on <b>Edit</b>) puts an item on Stock, Vegetables or
+          Disposables.
+        </li>
         {godown && (
         <li>
           <b>Godown</b>: a backup store for bulk stock (switch on <i>Keep a godown</i> on the Stock tab). Purchases go into
@@ -112,7 +122,7 @@ function GuideCard({
           time with the Save button on its row. Each item shows when it was last counted, and the list can be sorted.
         </li>
         <li>
-          <b>Search</b>: the box under the tabs narrows the list on every tab (Stock, {godown ? "Godown, " : ""}Recipes,
+          <b>Search</b>: the box under the tabs narrows the list on every tab (Stock, {godown ? "Godown, " : ""}Vegetables, Recipes,
           Purchases, Stock count, Disposables and Reports); what you type stays when you change tab.
         </li>
         <li>
@@ -134,6 +144,7 @@ function GuideCard({
 export default function Inventory() {
   const canEdit = useCanEdit("inventory");
   const [params, setParams] = useSearchParams();
+  const openTab = (key: TabKey) => setParams({ tab: key }, { replace: true });
   // The Godown tab only shows once a godown is kept (or while stock is still in it).
   const godownOn = useGodownOn();
   // Changing the godown needs its own access (Admin Users → Godown); a login that only views it can look.
@@ -171,7 +182,7 @@ export default function Inventory() {
         target: "inventory-tabs",
         title: "The tabs",
         description:
-          `Stock: your ingredients and updating what's on the shelf. ${godownVisible ? "Godown (when you keep one): a backup store for bulk stock that you move to the kitchen as needed. " : ""}Recipes: give each dish its ingredients and its cost (from the recipe, or your own cost per plate). Purchases: record what you bought and at what price. Stock count: a full physical count at once, or one item at a time. Disposables: plates, plastic cups and cutlery, used up by your order rules, plus a record of stock thrown away. Reports: usage, purchases and food cost.`,
+          `Stock: your ingredients and updating what's on the shelf. ${godownVisible ? "Godown (when you keep one): a backup store for bulk stock that you move to the kitchen as needed. " : ""}Vegetables: the vegetables and herbs you buy often, with Quick add and a price for each purchase. Recipes: give each dish its ingredients and its cost (from the recipe, or your own cost per plate). Purchases: record what you bought and at what price. Stock count: a full physical count at once, or one item at a time. Disposables: plates, plastic cups and cutlery, used up by your order rules, plus a record of stock thrown away. Reports: usage, purchases and food cost.`,
       },
       {
         target: "inventory-search",
@@ -204,7 +215,7 @@ export default function Inventory() {
       <div data-tour="inventory-tabs">
         <Tabs<TabKey>
           value={tab}
-          onChange={(key) => setParams({ tab: key }, { replace: true })}
+          onChange={openTab}
           items={tabs.map((t) => ({ ...t }))}
         />
       </div>
@@ -216,14 +227,15 @@ export default function Inventory() {
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
-      {tab === "stock" && <StockTab canEdit={canEdit} search={search} />}
+      {tab === "stock" && <StockTab canEdit={canEdit} search={search} onOpenTab={openTab} />}
       {tab === "godown" && <GodownTab canEdit={canEditGodown} search={search} />}
+      {tab === "vegetables" && <StockTab canEdit={canEdit} category="vegetable" search={search} onOpenTab={openTab} />}
       {tab === "recipes" && <RecipesTab canEdit={canEdit} search={search} />}
       {tab === "purchases" && <PurchasesTab canEdit={canEdit} search={search} />}
       {tab === "counts" && <CountsTab canEdit={canEdit} search={search} />}
       {tab === "disposal" && (
         <>
-          <StockTab canEdit={canEdit} category="disposable" search={search} />
+          <StockTab canEdit={canEdit} category="disposable" search={search} onOpenTab={openTab} />
           <DisposableRules canEdit={canEdit} />
           <DisposalTab canEdit={canEdit} search={search} />
         </>

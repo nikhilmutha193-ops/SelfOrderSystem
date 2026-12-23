@@ -47,6 +47,37 @@ describe("sign-in pages by role", () => {
     expect((await signIn("cash1", "Cashier@1", "admin")).status).toBe(403);
   });
 
+  it("lets an inventory login in only on the inventory page, and only with Inventory access", async () => {
+    const made = await create({
+      username: "store1",
+      password: "Store@123",
+      loginArea: "inventory",
+      permissions: { inventory: "edit" },
+    });
+    expect(made.status).toBe(201);
+    expect(made.body.loginArea).toBe("inventory");
+
+    const ok = await signIn("store1", "Store@123", "inventory");
+    expect(ok.status).toBe(200);
+    expect(ok.body.admin.loginArea).toBe("inventory");
+    expect(ok.body.admin.permissions.inventory).toBe("edit");
+
+    const admin = await signIn("store1", "Store@123", "admin");
+    expect(admin.status).toBe(403);
+    expect(admin.body.message).toBe("This login is for the Inventory sign-in page. Please use that page.");
+    expect((await signIn("store1", "Store@123")).status).toBe(403);
+    expect((await signIn("store1", "Store@123", "cashier")).status).toBe(403);
+
+    // The owner and admin logins may use the inventory page, if they have Inventory access.
+    expect((await signIn("owner", "Owner@123", "inventory")).status).toBe(200);
+    await create({ username: "mgr3", password: "Manager@3", permissions: { inventory: "view" } });
+    expect((await signIn("mgr3", "Manager@3", "inventory")).status).toBe(200);
+    await create({ username: "mgr4", password: "Manager@4", permissions: { kot: "view" } });
+    const noInventory = await signIn("mgr4", "Manager@4", "inventory");
+    expect(noInventory.status).toBe(403);
+    expect(noInventory.body.message).toBe("This login does not have access to the Inventory.");
+  });
+
   it("lets admins and the owner use any page, as long as they have its access", async () => {
     expect((await signIn("owner", "Owner@123", "cashier")).status).toBe(200);
     expect((await signIn("owner", "Owner@123", "captain")).status).toBe(200);

@@ -6,6 +6,7 @@ import Admin, { IAdmin, LOGIN_AREAS, LoginArea } from "../models/Admin";
 import TableModel from "../models/Table";
 import { HttpError } from "../utils/httpError";
 import { writeAudit } from "../utils/audit";
+import { codesAreOn, forgetLogin } from "../modules/otp/otp.service";
 import { hashPassword } from "../utils/password";
 import { CURRENT_MODULES_VERSION, effectivePermissions, MODULES, sanitizePermissions } from "../utils/permissions";
 
@@ -16,6 +17,7 @@ function toDto(admin: IAdmin) {
     isOwner: admin.isOwner,
     loginArea: admin.loginArea ?? "admin",
     permissions: effectivePermissions(admin),
+    otpEnabled: codesAreOn(admin),
     createdAt: admin.createdAt,
   };
 }
@@ -108,6 +110,7 @@ export const deleteAdmin = asyncHandler(async (req: Request, res: Response) => {
   if (admin._id.toString() === req.auth!.id) throw new HttpError(400, "You cannot delete your own account");
 
   await Admin.deleteOne({ _id: admin._id });
+  await forgetLogin(req.restaurantId!, "admin", admin._id);
   await TableModel.updateMany({ restaurantId: req.restaurantId, captainId: admin._id }, { $set: { captainId: null } });
   res.json({ message: "Admin deleted" });
 });

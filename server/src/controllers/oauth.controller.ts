@@ -4,8 +4,16 @@ import { Request, Response } from "express";
 import { asyncHandler } from "../middleware/errorHandler";
 import Admin from "../models/Admin";
 import OAuthAuthCode from "../models/OAuthAuthCode";
+import {
+  claimSecondStep,
+  recordSecondStep,
+  recordWrongCode,
+  requiresTwoStep,
+  sendSignInCode,
+} from "../modules/otp/otp.service";
 import { HttpError } from "../utils/httpError";
 import { nowSeconds, signToken } from "../utils/jwt";
+import { assertSecondStepOpen, noteWrongSecondStep } from "../utils/otp";
 import { comparePassword } from "../utils/password";
 
 interface AuthorizeParams {
@@ -52,8 +60,11 @@ function renderLoginPage(opts: {
   codeChallengeMethod: string;
   scope: string;
   error?: string;
+  /** Good news for the person signing in: a code was texted to them. */
+  notice?: string;
+  username?: string;
 }): string {
-  const { clientId, redirectUri, state, codeChallenge, codeChallengeMethod, scope, error } = opts;
+  const { clientId, redirectUri, state, codeChallenge, codeChallengeMethod, scope, error, notice, username } = opts;
   return `<!doctype html>
 <html>
 <head>
@@ -68,6 +79,7 @@ function renderLoginPage(opts: {
     label { display: block; font-size: 13px; font-weight: 600; color: #334155; margin-bottom: 4px; }
     input[type=text], input[type=password] { width: 100%; box-sizing: border-box; padding: 9px 10px; margin-bottom: 14px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; }
     button { width: 100%; padding: 10px; background: #ea580c; color: #fff; border: none; border-radius: 8px; font-weight: 600; font-size: 14px; cursor: pointer; }
+    .notice { background: #f0fdf4; color: #166534; font-size: 13px; padding: 8px 10px; border-radius: 8px; margin-bottom: 14px; }
     .error { background: #fef2f2; color: #b91c1c; font-size: 13px; padding: 8px 10px; border-radius: 8px; margin-bottom: 14px; }
     .client { font-size: 12px; color: #94a3b8; margin-top: 16px; text-align: center; }
   </style>
@@ -77,10 +89,13 @@ function renderLoginPage(opts: {
     <h1>Authorize access</h1>
     <p class="sub">Sign in with your admin account to let this application act with your permissions.</p>
     ${error ? `<div class="error">${escapeHtml(error)}</div>` : ""}
+    ${notice ? `<div class="notice">${escapeHtml(notice)}</div>` : ""}
     <label for="username">Username</label>
-    <input type="text" id="username" name="username" autocomplete="username" required autofocus />
+    <input type="text" id="username" name="username" autocomplete="username" value="${escapeHtml(username ?? "")}" required ${username ? "" : "autofocus"} />
     <label for="password">Password</label>
     <input type="password" id="password" name="password" autocomplete="current-password" required />
+    <label for="otp">Sign-in code <span style="font-weight:400;color:#64748b">(only if your login uses one)</span></label>
+    <input type="text" id="otp" name="otp" autocomplete="one-time-code" autocapitalize="characters" maxlength="7" placeholder="ABC-123" />
     <input type="hidden" name="client_id" value="${escapeHtml(clientId)}" />
     <input type="hidden" name="redirect_uri" value="${escapeHtml(redirectUri)}" />
     <input type="hidden" name="state" value="${escapeHtml(state)}" />
@@ -149,6 +164,63 @@ export const oauthAuthorize = asyncHandler(async (req: Request, res: Response) =
         })
       );
     return;
+  }
+
+  // A login that was given sign-in codes needs one here too, or this page would be a way round the second step.
+  if (requiresTwoStep(admin)) {
+    assertSecondStepOpen(admin._id.toString());
+    const typed = typeof req.body?.otp === "string" ? req.body.otp.trim() : "";
+    if (!typed) {
+      // Nothing typed yet: text the code if a mobile number is set, and ask for the password again with it.
+      const texted = await sendSignInCode(req.restaurantId!, "admin", admin, "two-step");
+      if (texted.status !== "none") {
+        const failed = texted.status === "failed";
+        res
+          .status(failed ? 401 : 200)
+          .type("html")
+          .send(
+            renderLoginPage({
+              clientId,
+              redirectUri,
+              state,
+              codeChallenge,
+              codeChallengeMethod,
+              scope,
+              username: admin.username,
+              ...(failed
+                ? { error: "The code could not be sent. Ask the person who authorises your sign-ins for a code, or use the owner's master key." }
+                : {
+                    notice:
+                      texted.status === "sent"
+                        ? `A code was ${texted.channel === "whatsapp" ? "sent on WhatsApp" : texted.channel === "mixed" ? "sent" : "texted"} to ${texted.sentTo}. Enter your password again with the code.`
+                        : `A code was sent to ${texted.sentTo} a moment ago. Enter your password again with the code.`,
+                  }),
+            })
+          );
+        return;
+      }
+    }
+    const used = typed ? await claimSecondStep(req.restaurantId!, admin, typed) : null;
+    if (!used) {
+      noteWrongSecondStep(admin._id.toString());
+      await recordWrongCode(req.restaurantId!, admin);
+      res
+        .status(401)
+        .type("html")
+        .send(
+          renderLoginPage({
+            clientId,
+            redirectUri,
+            state,
+            codeChallenge,
+            codeChallengeMethod,
+            scope,
+            error: "Enter a valid sign-in code. Ask the person who authorises your sign-ins for one.",
+          })
+        );
+      return;
+    }
+    await recordSecondStep(req.restaurantId!, { name: admin.username, adminId: admin._id.toString() }, used);
   }
 
   const code = randomBytes(32).toString("base64url");

@@ -3,6 +3,7 @@ import { Router } from "express";
 import { getLandingContent, updateLandingContent } from "../controllers/landingContent.controller";
 import { listLandingMenu, setLandingMenuItem } from "../controllers/landingMenu.controller";
 import {
+  getLogoStatus,
   getRestaurantLogo,
   getRestaurantPublic,
   getRestaurantSettings,
@@ -20,6 +21,7 @@ const router = Router();
 router.get("/public", getRestaurantPublic);
 // Any signed-in admin can pull the logo for the QR card, regardless of module access.
 router.get("/logo", requireAuth("admin"), getRestaurantLogo);
+router.get("/logo-status", requireAuth("admin"), requireModule("settings"), getLogoStatus);
 router.get("/settings", requireAuth("admin"), requireModule("settings"), getRestaurantSettings);
 router.put("/settings", requireAuth("admin"), requireModule("settings"), updateRestaurantSettings);
 router.post("/kot-preview", requireAuth("admin"), requireModule("settings"), previewKotPdf);

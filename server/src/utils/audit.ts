@@ -21,3 +21,26 @@ export async function writeAudit(req: AuditActor, action: string, summary: strin
     logger.error("audit: failed to record", { action, ...describeError(err) });
   }
 }
+
+/**
+ * Records something done by someone who is not signed in through a token (a sign-in itself), or by a kitchen account:
+ * the actor is named directly. `actorId` is only kept for an admin account. Best-effort like `writeAudit`.
+ */
+export async function writeAuditAs(
+  restaurantId: string,
+  actor: { name: string; adminId?: string },
+  action: string,
+  summary: string
+): Promise<void> {
+  try {
+    await AuditLog.create({
+      restaurantId,
+      actorName: actor.name,
+      ...(actor.adminId ? { actorId: actor.adminId } : {}),
+      action,
+      summary,
+    });
+  } catch (err) {
+    logger.error("audit: failed to record", { action, ...describeError(err) });
+  }
+}

@@ -129,7 +129,7 @@ describe("generating a bill", () => {
 });
 
 describe("billed orders are locked", () => {
-  it("blocks new items and item cancellation until reopened (a coupon can still be changed, see billedCoupon.test.ts)", async () => {
+  it("blocks new items until reopened, and won't cancel the only dish on a bill (a coupon can still be changed, see billedCoupon.test.ts)", async () => {
     const orderId = await takeaway([{ foodItemId: world.food.dosa, quantity: 1 }]);
     const billed = await bill(orderId);
     const itemId = (await invoice(orderId)).body.items[0]._id;
@@ -139,8 +139,10 @@ describe("billed orders are locked", () => {
       .set(bearer(owner))
       .send({ items: [{ foodItemId: world.food.vada, quantity: 1 }] });
     expect(add.status).toBe(409);
-    const cancelItem = await api().patch(`/api/orders/items/${itemId}/cancel`).set(bearer(owner)).send({});
-    expect(cancelItem.body.message).toBe("This order has been billed. Reopen the bill to change it.");
+    // A dish can be cancelled on a bill (billedCorrection.test.ts), but not the only one: that is cancelling the bill.
+    const cancelItem = await api().patch(`/api/orders/items/${itemId}/cancel`).set(bearer(owner)).send({ reason: "wrong_item" });
+    expect(cancelItem.status).toBe(409);
+    expect(cancelItem.body.message).toContain("This is the only dish on the bill");
     // A coupon is the one change an unpaid bill takes: it keeps its invoice number.
     const coupon = await api().post(`/api/orders/${orderId}/coupon`).set(bearer(owner)).send({ code: "SAVE10" });
     expect(coupon.status).toBe(200);

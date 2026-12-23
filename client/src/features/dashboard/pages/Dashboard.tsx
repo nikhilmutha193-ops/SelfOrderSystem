@@ -250,6 +250,13 @@ export default function Dashboard() {
               value={`₹${summary.salesToday.toFixed(2)}`}
               icon={IndianRupee}
               tone="green"
+              hint={
+                (summary.cancelledOrdersToday ?? 0) > 0
+                  ? `Not counted: ${summary.cancelledOrdersToday} cancelled${
+                      (summary.cancelledAmountToday ?? 0) > 0 ? ` (₹${summary.cancelledAmountToday!.toFixed(2)})` : ""
+                    }`
+                  : undefined
+              }
             />
             <StatCard
               label="Open orders"

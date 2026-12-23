@@ -84,6 +84,9 @@ services:
       R2_PUBLIC_BASE_URL: ${R2_PUBLIC_BASE_URL:-}
       R2_PRIVATE_BUCKET: ${R2_PRIVATE_BUCKET:-}
       FAST2SMS_API_KEY: ${FAST2SMS_API_KEY:-}
+      FAST2SMS_OTP_ID: ${FAST2SMS_OTP_ID:-}
+      # Emergency switch: 1 = nobody is asked for a sign-in code (OTP) and no code signs anyone in.
+      OTP_DISABLED: ${OTP_DISABLED:-}
     volumes:
       - uploads_data:/app/uploads
       - backups_data:/app/backups

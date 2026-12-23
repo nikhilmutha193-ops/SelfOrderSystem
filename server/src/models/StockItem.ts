@@ -17,8 +17,11 @@ export interface IStockItem {
   reorderLevel: number;
   avgCost: number;
   isActive: boolean;
-  /** `disposable` items (plates, plastic cups, cutlery) are listed on the Disposables tab and used up by order rules. */
-  category?: "ingredient" | "disposable";
+  /**
+   * `disposable` items (plates, plastic cups, cutlery) are listed on the Disposables tab and used up by order rules;
+   * `vegetable` items (onion, tomato...) are listed on the Vegetables tab. Both can still be used in recipes.
+   */
+  category?: "ingredient" | "disposable" | "vegetable";
   createdAt: Date;
   updatedAt: Date;
 }
@@ -33,7 +36,7 @@ const stockItemSchema = new Schema<IStockItem>(
     reorderLevel: { type: Number, default: 0, min: 0 },
     avgCost: { type: Number, default: 0, min: 0 },
     isActive: { type: Boolean, default: true },
-    category: { type: String, enum: ["ingredient", "disposable"], default: "ingredient" },
+    category: { type: String, enum: ["ingredient", "disposable", "vegetable"], default: "ingredient" },
   },
   { timestamps: true }
 );

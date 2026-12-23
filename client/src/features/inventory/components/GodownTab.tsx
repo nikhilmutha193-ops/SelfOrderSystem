@@ -324,6 +324,7 @@ export function GodownTab({ canEdit, search = "" }: { canEdit: boolean; search?:
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium text-slate-800">{item.name}</span>
                   {item.category === "disposable" && <Badge tone="gray">Disposable</Badge>}
+                  {item.category === "vegetable" && <Badge tone="green">Vegetable</Badge>}
                   {item.low && <Badge tone="red">Low in kitchen</Badge>}
                 </div>
                 <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
@@ -364,6 +365,7 @@ export function GodownTab({ canEdit, search = "" }: { canEdit: boolean; search?:
                       <td>
                         <span className="font-medium text-slate-800">{item.name}</span>{" "}
                         {item.category === "disposable" && <Badge tone="gray">Disposable</Badge>}{" "}
+                        {item.category === "vegetable" && <Badge tone="green">Vegetable</Badge>}{" "}
                         {item.low && <Badge tone="red">Low in kitchen</Badge>}
                       </td>
                       <td className="text-right font-medium tabular-nums">{qty(item.godownOnHand, item.unit)}</td>

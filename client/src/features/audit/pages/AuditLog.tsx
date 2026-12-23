@@ -26,6 +26,17 @@ const ACTION_TONE: Record<string, "gray" | "amber" | "red" | "green"> = {
   "order.clear": "red",
   "orderItem.cancel": "amber",
   "data.reset": "red",
+  "auth.otp.login": "green",
+  "auth.otp.twostep": "green",
+  "auth.otp.issue": "amber",
+  "auth.otp.enable": "amber",
+  "auth.otp.disable": "amber",
+  "auth.otp.revoke": "amber",
+  "auth.otp.failed": "red",
+  "auth.otp.masterkey": "red",
+  "auth.otp.masterkey.make": "amber",
+  "auth.otp.masterkey.setting": "amber",
+  "auth.otp.masterkey.remove": "amber",
 };
 
 const STATUS: Record<DayStatus, { tone: "green" | "amber" | "red" | "gray"; label: string }> = {

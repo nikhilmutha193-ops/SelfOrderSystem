@@ -90,6 +90,7 @@ const TENANT_MODELS: { key: string; model: Model<any> }[] = [
   { key: "smsCampaigns", model: SmsCampaign },
   { key: "paymentAttempts", model: PaymentAttempt },
   // PaymentGateway is left out on purpose: backups never carry payment gateway secrets.
+  // SignInCode and OtpMasterKey are left out on purpose too: a restored backup must not bring old sign-in codes or an old master key back.
   // AuditLog (and AuditArchive) are left out on purpose too: the audit log is a permanent record with its own day-by-day
   // backup (modules/audit), so it is never replaced by a restore, never listed for Reset data and not pruned with these.
   { key: "refunds", model: Refund },

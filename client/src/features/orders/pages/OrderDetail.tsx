@@ -60,6 +60,8 @@ import { usePrintKot } from "../../kitchen/queries";
 import { usePrintingStatus } from "../../printing/queries";
 import { ordersApi } from "../api";
 import BillActions from "../components/BillActions";
+import { cancelDishMessage } from "../cancelDish";
+import { CancelDishDialog } from "../components/CancelDishDialog";
 import { EditOrderCustomerDialog } from "../components/EditOrderCustomerDialog";
 import SettleDialog from "../components/SettleDialog";
 import {
@@ -115,6 +117,8 @@ export default function OrderDetail({
   } | null>(null);
   const [customerGstin, setCustomerGstin] = useState("");
   const [billDialog, setBillDialog] = useState<BillDialog>(null);
+  // The dish being cancelled: asks for a reason, and on a bill that is made but not paid updates the invoice.
+  const [cancellingDish, setCancellingDish] = useState<OrderItem | null>(null);
   const { profile } = useAdmin();
   const [couponCode, setCouponCode] = useState("");
   const [couponError, setCouponError] = useState<string | null>(null);
@@ -193,7 +197,20 @@ export default function OrderDetail({
   async function addCartToOrder() {
     if (!orderId || cartCount === 0) return;
     setActionError(null);
+    setNotice(null);
     try {
+      // The invoice is already made: more dishes reopen it (it keeps its number) and it is updated again afterwards.
+      if (data?.order.status === "billed") {
+        const ok = await confirmDialog({
+          title: "The invoice is already made",
+          message: `Adding dishes reopens invoice ${data.order.invoiceNumber ?? ""}. It keeps its number. Send the new dishes to the kitchen, then press Update invoice.`,
+          confirmLabel: "Reopen and add dishes",
+          cancelLabel: "Keep as it is",
+          tone: "primary",
+        });
+        if (!ok) return;
+        await reopenBill.mutateAsync({ orderId, reason: "More dishes added" });
+      }
       await addItems.mutateAsync({
         orderId,
         items: [
@@ -210,6 +227,11 @@ export default function OrderDetail({
       });
       setCart({});
       setCustom([]);
+      if (data?.order.status === "billed") {
+        setNotice(
+          `Invoice ${data.order.invoiceNumber ?? ""} is reopened with the new dishes. Send them to the kitchen, then press Update invoice.`
+        );
+      }
     } catch (err) {
       setActionError(extractErrorMessage(err));
     }
@@ -498,6 +520,18 @@ export default function OrderDetail({
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1">
                   <span className="font-semibold text-slate-900 tabular-nums">₹{item.total.toFixed(2)}</span>
+                  {(order.status === "open" || order.status === "billed") && item.status !== "cancelled" && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={Ban}
+                      className="!text-red-600 hover:!bg-red-50"
+                      aria-label={`Cancel ${item.foodName}`}
+                      onClick={() => setCancellingDish(item)}
+                    >
+                      Cancel
+                    </Button>
+                  )}
                   {order.status === "open" && item.status !== "cancelled" && !item.complimentary && (
                     <Button
                       size="sm"
@@ -521,8 +555,13 @@ export default function OrderDetail({
         </ul>
       )}
 
-      {order.status === "open" && (
+      {(order.status === "open" || order.status === "billed") && (
         <Collapsible title="Add items" badge={cartCount > 0 ? `${cartCount} picked` : undefined} className="mt-5">
+          {order.status === "billed" && (
+            <p className="text-sm text-slate-500">
+              The invoice is already made. Adding a dish reopens it (it keeps its number); press Update invoice afterwards.
+            </p>
+          )}
           {menu.length > 0 && (
             <Tabs
               size="sm"
@@ -725,6 +764,22 @@ export default function OrderDetail({
           <ErrorText>{couponError}</ErrorText>
         </div>
       )}
+      {order.status === "cancelled" ? (
+        // A cancelled order is no sale: nothing is owed and nothing counts in the day's sales. The bill it had (if one was
+        // made) keeps its number in the invoice register, so say what it was.
+        <div data-testid="cancelled-amount" className="flex flex-col gap-1.5 text-sm">
+          <div className="flex items-baseline justify-between">
+            <span className="text-base font-semibold text-slate-900">Amount</span>
+            <span className="text-2xl font-bold text-slate-900 tabular-nums">₹0.00</span>
+          </div>
+          <p className="text-red-700">
+            {order.voidedAt ? "Bill voided" : "Order cancelled"}
+            {(order.bill?.grandTotal ?? 0) > 0
+              ? `. The bill was ₹${order.bill!.grandTotal.toFixed(2)}; it is not counted in sales.`
+              : ". Nothing is counted in sales."}
+          </p>
+        </div>
+      ) : (
       <dl className="flex flex-col gap-1.5 text-sm">
         <div className="flex justify-between text-slate-600">
           <dt>Subtotal</dt>
@@ -820,6 +875,7 @@ export default function OrderDetail({
           <dd className="text-2xl font-bold text-slate-900 tabular-nums">₹{totals.grandTotal.toFixed(2)}</dd>
         </div>
       </dl>
+      )}
       {(order.payments ?? []).length > 0 && (
         <div className="mt-3 flex flex-col gap-1 border-t border-slate-100 pt-3 text-sm text-slate-600">
           {order.payments!.map((p, i) => (
@@ -865,10 +921,18 @@ export default function OrderDetail({
             />
           </Field>
           <Button variant="secondary" icon={FileText} onClick={makeBill} loading={generateBill.isPending}>
-            {generateBill.isPending ? "Generating..." : "Generate bill"}
+            {generateBill.isPending
+              ? order.invoiceNumber
+                ? "Updating..."
+                : "Generating..."
+              : order.invoiceNumber
+                ? "Update invoice"
+                : "Generate bill"}
           </Button>
           <p className="text-xs text-slate-500">
-            Gives the bill the next invoice number and locks the order. Reopen it if something changes.
+            {order.invoiceNumber
+              ? `Makes invoice ${order.invoiceNumber} again with what is on the order now. It keeps its number.`
+              : "Gives the bill the next invoice number and locks the order. Reopen it if something changes."}
           </p>
         </div>
       )}
@@ -1037,6 +1101,21 @@ export default function OrderDetail({
       />
 
       <EditOrderCustomerDialog order={order} open={editCustomerOpen} onClose={() => setEditCustomerOpen(false)} />
+
+      {cancellingDish && (
+        <CancelDishDialog
+          key={cancellingDish._id}
+          item={cancellingDish}
+          billed={order.status === "billed"}
+          invoiceNumber={order.invoiceNumber}
+          onClose={() => setCancellingDish(null)}
+          onDone={(done) => {
+            setCancellingDish(null);
+            setActionError(null);
+            setNotice(cancelDishMessage(done));
+          }}
+        />
+      )}
 
       <ReasonDialog
         open={complimentaryItem !== null}

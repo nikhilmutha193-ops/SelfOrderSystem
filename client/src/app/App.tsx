@@ -49,6 +49,7 @@ const MenuCard = lazy(() => import("../pages/MenuCard"));
 const NewOrder = lazy(() => import("../features/orders/pages/NewOrder"));
 const Pos = lazy(() => import("../features/pos/pages/Pos"));
 const Captain = lazy(() => import("../features/captain/pages/Captain"));
+const InventoryApp = lazy(() => import("../features/inventory/pages/InventoryApp"));
 const Kiosk = lazy(() => import("../features/kiosk/pages/Kiosk"));
 const PickupBoard = lazy(() => import("../features/kiosk/pages/PickupBoard"));
 const KioskAdmin = lazy(() => import("../features/kiosk/pages/KioskAdmin"));
@@ -70,6 +71,7 @@ const Maintenance = lazy(() => import("../pages/admin/Maintenance"));
 const Admins = lazy(() => import("../pages/admin/Admins"));
 const Analytics = lazy(() => import("../pages/admin/Analytics"));
 const AuditLog = lazy(() => import("../features/audit/pages/AuditLog"));
+const SignInCodes = lazy(() => import("../features/otp/pages/SignInCodes"));
 const LandingPageEditor = lazy(() => import("../pages/admin/LandingPage"));
 const NoAccess = lazy(() => import("../pages/admin/NoAccess"));
 
@@ -128,6 +130,22 @@ export default function App() {
               <Route
                 path="/captain/login"
                 element={<StaffLogin kind="captain" />}
+              />
+              <Route
+                path="/inventory/login"
+                element={<StaffLogin kind="inventory" />}
+              />
+              <Route
+                path="/inventory"
+                element={
+                  <ProtectedRoute role="admin" redirectTo="/inventory/login">
+                    <AdminProfileProvider>
+                      <RequireModule module="inventory">
+                        <InventoryApp />
+                      </RequireModule>
+                    </AdminProfileProvider>
+                  </ProtectedRoute>
+                }
               />
               <Route
                 path="/pos"
@@ -429,6 +447,14 @@ export default function App() {
                   element={
                     <RequireModule module="admins">
                       <Admins />
+                    </RequireModule>
+                  }
+                />
+                <Route
+                  path="sign-in-codes"
+                  element={
+                    <RequireModule module="admins">
+                      <SignInCodes />
                     </RequireModule>
                   }
                 />

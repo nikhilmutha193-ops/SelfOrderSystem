@@ -10,6 +10,7 @@ import Order, { IOrder } from "../../models/Order";
 import OrderItem, { IOrderItem } from "../../models/OrderItem";
 import Restaurant from "../../models/Restaurant";
 import TableModel from "../../models/Table";
+import { ORDER_CANCELLED_REASON } from "../../utils/billLines";
 
 export type NewOrder = Omit<Partial<IOrder>, "_id" | "restaurantId" | "createdAt" | "updatedAt">;
 export type NewOrderItem = Omit<Partial<IOrderItem>, "_id" | "restaurantId" | "createdAt" | "updatedAt">;
@@ -96,8 +97,9 @@ export class OrdersRepository {
     await Order.deleteMany(this.scoped<IOrder>({ _id: { $in: orderIds } }));
   }
 
-  findItems(orderId: Types.ObjectId, options: { sorted?: boolean } = {}) {
+  findItems(orderId: Types.ObjectId, options: { sorted?: boolean; session?: ClientSession } = {}) {
     const query = OrderItem.find(this.scoped<IOrderItem>({ orderId }));
+    if (options.session) query.session(options.session);
     return options.sorted ? query.sort({ kotRound: 1, createdAt: 1 }) : query;
   }
 
@@ -153,11 +155,11 @@ export class OrdersRepository {
     return OrderItem.create({ ...data, restaurantId: this.restaurantId });
   }
 
-  cancelItem(itemId: string, reason?: string, note?: string) {
+  cancelItem(itemId: string, reason?: string, note?: string, session?: ClientSession) {
     return OrderItem.findOneAndUpdate(
       this.scoped<IOrderItem>({ _id: itemId, status: { $ne: "cancelled" } }),
       { $set: { status: "cancelled", cancelReason: reason, cancelNote: note, cancelledAt: new Date() } },
-      { new: true }
+      { new: true, session }
     );
   }
 
@@ -210,10 +212,20 @@ export class OrdersRepository {
     return cancelled;
   }
 
-  cancelPendingItems(orderId: Types.ObjectId) {
-    return OrderItem.updateMany(this.scoped<IOrderItem>({ orderId, status: "pending" }), {
-      $set: { status: "cancelled" },
+  /**
+   * Marks every dish of an order that is being cancelled (or whose paid bill is voided) as cancelled, whatever the
+   * kitchen had done with it, so nothing of the order counts as a dish any more. A dish already cancelled keeps its own
+   * reason. Returns the dishes the kitchen had started (anything past `pending`), which the stock handler writes off.
+   */
+  async cancelAllItems(orderId: Types.ObjectId): Promise<{ cookedIds: string[] }> {
+    const live = await OrderItem.find(this.scoped<IOrderItem>({ orderId, status: { $ne: "cancelled" } }))
+      .select("_id status")
+      .lean();
+    if (live.length === 0) return { cookedIds: [] };
+    await OrderItem.updateMany(this.scoped<IOrderItem>({ _id: { $in: live.map((i) => i._id) } }), {
+      $set: { status: "cancelled", cancelReason: ORDER_CANCELLED_REASON, cancelledAt: new Date() },
     });
+    return { cookedIds: live.filter((i) => i.status !== "pending").map((i) => i._id.toString()) };
   }
 
   serveReadyItems(orderId: Types.ObjectId) {

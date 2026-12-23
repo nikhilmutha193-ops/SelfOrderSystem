@@ -1,5 +1,6 @@
 import { KeyRound, Pencil, ShieldCheck, Trash2, UserPlus, Wand2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
 import {
   MODULE_KEYS,
@@ -14,6 +15,7 @@ import {
 import { api, extractErrorMessage } from "../../shared/api/client";
 import { confirmDialog } from "../../shared/ui/confirm";
 import { usePageTour, type TourStep } from "../../shared/ui/PageTour";
+import { buttonClass } from "../../shared/ui/styles";
 import {
   Alert,
   Badge,
@@ -55,13 +57,13 @@ const PRESETS: { label: string; hint: string; permissions: Permissions; area: Lo
   },
   {
     label: "Inventory manager",
-    area: "admin",
-    hint: "Looks after stock, recipes, purchases and counts, and sees and moves the godown (backup store).",
+    area: "inventory",
+    hint: "Signs in on the Inventory page (/inventory/login) and sees only Inventory: stock, vegetables, recipes, purchases and counts, and the godown (backup store).",
     permissions: { inventory: "edit", godown: "edit" },
   },
   {
     label: "Inventory staff (no godown)",
-    area: "admin",
+    area: "inventory",
     hint: "Same Inventory access, but the godown (its stock, history and moves) is hidden from this login.",
     permissions: { inventory: "edit" },
   },
@@ -307,7 +309,7 @@ export default function Admins() {
           <Field
             label="Sign-in page"
             htmlFor="new-admin-area"
-            hint="A cashier or captain login can only sign in on its own page. Admin logins can use any page."
+            hint="A cashier, captain or inventory login can only sign in on its own page. Admin logins can use any page."
           >
             <Select id="new-admin-area" value={newArea} onChange={(e) => setNewArea(e.target.value as LoginArea)}>
               {(Object.keys(LOGIN_AREA_LABELS) as LoginArea[]).map((a) => (
@@ -324,7 +326,16 @@ export default function Admins() {
       </Card>
 
       <Card data-tour="admin-list">
-        <CardHeader title="Staff logins" description={`${admins.length} account${admins.length === 1 ? "" : "s"}`} />
+        <CardHeader
+          title="Staff logins"
+          description={`${admins.length} account${admins.length === 1 ? "" : "s"}`}
+          actions={
+            <Link to="/admin/sign-in-codes" className={buttonClass("outline", "sm")}>
+              <KeyRound size={14} aria-hidden="true" />
+              Sign-in codes
+            </Link>
+          }
+        />
         <div className="flex flex-col gap-3">
           {admins.map((admin) => {
             const granted = MODULE_KEYS.filter((k) => admin.permissions?.[k]);
@@ -343,9 +354,14 @@ export default function Admins() {
                       </Badge>
                     )}
                     {admin.id === profile?.id && <Badge tone="gray">You</Badge>}
+                    {admin.otpEnabled && <Badge tone="green">Sign-in codes on</Badge>}
                     {!admin.isOwner && admin.loginArea && admin.loginArea !== "admin" && (
                       <Badge tone="violet">
-                        {admin.loginArea === "cashier" ? "Cashier sign-in" : "Captain sign-in"}
+                        {admin.loginArea === "cashier"
+                          ? "Cashier sign-in"
+                          : admin.loginArea === "inventory"
+                            ? "Inventory sign-in"
+                            : "Captain sign-in"}
                       </Badge>
                     )}
                   </div>

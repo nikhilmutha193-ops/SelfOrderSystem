@@ -31,6 +31,10 @@ interface Props {
   previewBody: () => Record<string, unknown>;
   /** Which paper to start on (from the paper size chosen above). */
   initialPaper: PaperKey;
+  /** The paper real printouts use (the paper size above, or the printer's roll); a note shows on any other tab. */
+  printPaper?: PaperKey;
+  /** Shown under the title, for example why the logo can't be printed. */
+  notice?: React.ReactNode;
 }
 
 /**
@@ -48,6 +52,8 @@ export function PrintLayoutEditor({
   previewPath,
   previewBody,
   initialPaper,
+  printPaper,
+  notice,
 }: Props) {
   const [paper, setPaper] = useState<PaperKey>(initialPaper);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -121,12 +127,19 @@ export function PrintLayoutEditor({
           Preview with sample data
         </Button>
       </div>
+      {notice}
 
       <div className="mt-3">
         <Tabs size="sm" value={paper} onChange={(v) => choosePaper(v as PaperKey)} items={PAPERS} />
         <p className="mt-2 text-xs text-slate-500">
           Each paper keeps its own choices, so a 58 mm roll can drop details an 80 mm roll has room for.
         </p>
+        {printPaper && printPaper !== "page" && paper !== printPaper && (
+          <Alert tone="info" className="mt-2">
+            Printouts use the {PAPERS.find((p) => p.value === printPaper)?.label ?? printPaper} (the paper size above), so
+            what you change on the {PAPERS.find((p) => p.value === paper)?.label ?? paper} tab does not show on them.
+          </Alert>
+        )}
       </div>
 
       <div className="mt-4 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">

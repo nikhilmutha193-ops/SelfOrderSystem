@@ -29,7 +29,7 @@ import { renderBill, renderKot } from "../modules/printing/printing.render";
 import { charsPerLine } from "../utils/escpos";
 import { toBitmap } from "../utils/escposImage";
 import { decodeEscPos } from "../utils/escposPreview";
-import { resolveLogoBuffer, streamInvoicePdf, streamKotPdf } from "../utils/pdf";
+import { loadLogo, resolveLogoBuffer, streamInvoicePdf, streamKotPdf } from "../utils/pdf";
 import { cleanLayouts, INVOICE_FONTS, INVOICE_SHOW, KOT_FONTS, KOT_SHOW, PaperKey } from "../utils/printLayout";
 
 const SAMPLE_ITEMS: Partial<IOrderItem>[] = [
@@ -150,6 +150,15 @@ export const getRestaurantSettings = asyncHandler(async (req: Request, res: Resp
   const restaurant = await Restaurant.findById(req.restaurantId);
   if (!restaurant) throw new HttpError(404, "Restaurant not found");
   res.json(restaurant);
+});
+
+/** Whether the saved logo can be printed on invoices and kitchen tickets, and if not, why (Settings -> Invoice). */
+export const getLogoStatus = asyncHandler(async (req: Request, res: Response) => {
+  const restaurant = await Restaurant.findById(req.restaurantId).select("logoUrl");
+  const logoUrl = restaurant?.logoUrl || "";
+  if (!logoUrl) return void res.json({ hasLogo: false, ok: false, problem: null });
+  const { buffer, problem } = await loadLogo(logoUrl);
+  res.json({ hasLogo: true, ok: !!buffer, problem });
 });
 
 export const getRestaurantLogo = asyncHandler(async (req: Request, res: Response) => {

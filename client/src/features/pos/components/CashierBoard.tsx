@@ -306,7 +306,12 @@ function TodayOrders({
                       {[place, o.customerName].filter(Boolean).join(" · ")} · {timeOf(o.at)}
                     </p>
                   </div>
-                  <p className="shrink-0 text-lg font-bold text-slate-900 tabular-nums">{rupees(o.total)}</p>
+                  <div className="shrink-0 text-right">
+                    <p className="text-lg font-bold text-slate-900 tabular-nums">{rupees(o.total)}</p>
+                    {o.status === "cancelled" && (o.cancelledAmount ?? 0) > 0 && (
+                      <p className="text-[11px] text-slate-500 tabular-nums">Bill was {rupees(o.cancelledAmount ?? 0)}</p>
+                    )}
+                  </div>
                 </div>
 
                 <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
@@ -332,7 +337,11 @@ function TodayOrders({
 
                 {(it.total > 0 || it.cancelled > 0) && (
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold" aria-label="Dish status">
-                    <span className="text-slate-500">{it.total} dish{it.total === 1 ? "" : "es"}{it.cancelled > 0 || it.total > 0 ? ":" : ""}</span>
+                    {it.total > 0 && (
+                      <span className="text-slate-500">
+                        {it.total} dish{it.total === 1 ? "" : "es"}:
+                      </span>
+                    )}
                     {it.unsent > 0 && <Chip className="bg-slate-700 text-white">{it.unsent} not sent</Chip>}
                     {it.waiting > 0 && <Chip className="bg-amber-100 text-amber-900">{it.waiting} waiting</Chip>}
                     {it.preparing > 0 && <Chip className="bg-orange-100 text-orange-800">{it.preparing} cooking</Chip>}

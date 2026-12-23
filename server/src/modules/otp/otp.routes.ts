@@ -1,0 +1,39 @@
+import { Router } from "express";
+
+import { requireAuth, requireModule } from "../../middleware/auth";
+import {
+  addMobile,
+  issueCodes,
+  listCodes,
+  listUsers,
+  makeMasterKey,
+  masterKeyStatus,
+  removeMasterKey,
+  removeMobile,
+  revokeCode,
+  setEnabled,
+  setMasterKeyScope,
+  testSend,
+} from "./otp.controller";
+
+const otpRoutes = Router();
+
+// Whoever has the Admin Users page manages who may sign in with codes and issues them (view to look, edit to change).
+// The sign-in itself (`/api/auth/admin/otp`, `/api/auth/otp/login`) is public and lives with the other sign-in routes.
+otpRoutes.use(requireAuth("admin"), requireModule("admins"));
+otpRoutes.get("/users", listUsers);
+otpRoutes.put("/users/:kind/:id/enabled", setEnabled);
+otpRoutes.post("/users/:kind/:id/mobiles", addMobile);
+otpRoutes.delete("/users/:kind/:id/mobiles/:contactId", removeMobile);
+otpRoutes.get("/users/:kind/:id/codes", listCodes);
+otpRoutes.post("/users/:kind/:id/codes", issueCodes);
+otpRoutes.delete("/codes/:id", revokeCode);
+// The master key is the owner's alone (checked in the service): the way past the second step when a text can't be sent.
+otpRoutes.get("/master-key", masterKeyStatus);
+// Owner only (checked in the service): one test message by WhatsApp or text, to see what Fast2SMS answers.
+otpRoutes.post("/test-send", testSend);
+otpRoutes.post("/master-key", makeMasterKey);
+otpRoutes.put("/master-key", setMasterKeyScope);
+otpRoutes.delete("/master-key", removeMasterKey);
+
+export default otpRoutes;

@@ -35,6 +35,6 @@ export function registerInventoryHandlers(): void {
   });
 
   on("order.cancelled", async (event) => {
-    if (!event.voided) await settleCancelledOrder(event.restaurantId, event.orderId);
+    if (!event.voided) await settleCancelledOrder(event.restaurantId, event.orderId, event.cookedItemIds);
   });
 }

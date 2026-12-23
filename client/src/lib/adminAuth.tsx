@@ -8,13 +8,14 @@ export type ModuleKey = keyof typeof MODULES;
 
 export type PermissionLevel = "view" | "edit";
 
-/** Which sign-in page a login belongs to: admins use any page, a cashier or captain only their own. */
-export type LoginArea = "admin" | "cashier" | "captain";
+/** Which sign-in page a login belongs to: admins use any page, a cashier, captain or inventory manager only their own. */
+export type LoginArea = "admin" | "cashier" | "captain" | "inventory";
 
 export const LOGIN_AREA_LABELS: Record<LoginArea, string> = {
   admin: "Admin portal (any page)",
   cashier: "Cashier page (POS only)",
   captain: "Captain app only",
+  inventory: "Inventory page only",
 };
 
 export interface AdminProfile {
@@ -22,6 +23,8 @@ export interface AdminProfile {
   username: string;
   isOwner: boolean;
   loginArea?: LoginArea;
+  /** Sign-in codes (OTP) are allowed for this login; only the Admin Users list returns it. */
+  otpEnabled?: boolean;
   permissions: Partial<Record<ModuleKey, PermissionLevel>>;
 }
 
@@ -152,11 +155,13 @@ const HOME_ROUTES: { module: ModuleKey; to: string }[] = [
   { module: "admins", to: "/admin/admins" },
 ];
 
-/** Where a cashier or captain login belongs: it never uses the admin pages. Admin logins have no such home. */
+/** Where a cashier, captain or inventory login belongs: it never uses the admin pages. Admin logins have no such home. */
 export function staffHome(profile: AdminProfile | null): string | null {
   if (!profile || profile.isOwner) return null;
   if (profile.loginArea === "cashier") return "/pos";
   if (profile.loginArea === "captain") return "/captain";
+  // Without Inventory access there is no app to go to (that would bounce back and forth), so it stays in the admin pages.
+  if (profile.loginArea === "inventory") return can(profile, "inventory") ? "/inventory" : null;
   return null;
 }
 

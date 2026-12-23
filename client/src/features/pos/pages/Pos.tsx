@@ -7,7 +7,6 @@ import DishDialog from "../../../components/DishDialog";
 import type { InvoiceTotals, OrderItem, PosMenu, PosMenuItem, PosOrderSummary, PosTable, StaffAlert } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { confirmDialog } from "../../../shared/ui/confirm";
-import { ITEM_CANCEL_REASON_LABELS, type ItemCancelReason } from "../../../lib/types";
 import { useStaffTheme } from "../../../shared/theme";
 import { StaffSignOut } from "../../../components/StaffSignOut";
 import { can, useAdmin } from "../../../lib/adminAuth";
@@ -15,7 +14,8 @@ import { useTodayShifts } from "../../shifts/queries";
 import { CashDrawerDialog } from "../components/CashDrawerDialog";
 import { ShortcutsDialog } from "../components/ShortcutsDialog";
 import ReasonDialog from "../../../shared/ui/ReasonDialog";
-import { CancelQuantity } from "../../orders/components/CancelQuantity";
+import { cancelDishMessage } from "../../orders/cancelDish";
+import { CancelDishDialog } from "../../orders/components/CancelDishDialog";
 import { ThemeToggleButton } from "../../../shared/ui/ThemeToggle";
 import { AlertBell } from "../../alerts/components/AlertBell";
 import { CustomerPanel } from "../../customers/components/CustomerPanel";
@@ -71,11 +71,6 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
     </button>
   );
 }
-
-const ITEM_CANCEL_OPTIONS = (Object.keys(ITEM_CANCEL_REASON_LABELS) as ItemCancelReason[]).map((value) => ({
-  value,
-  label: ITEM_CANCEL_REASON_LABELS[value],
-}));
 
 export default function Pos() {
   useStaffTheme();
@@ -180,7 +175,6 @@ export default function Pos() {
   const [cancellingItem, setCancellingItem] = useState<OrderItem | null>(null);
   const [cancellingParts, setCancellingParts] = useState<OrderItem[]>([]);
   // How many plates of that line to cancel (a line of 3 can lose 1 or 2).
-  const [cancelQty, setCancelQty] = useState(1);
   // One plate of a saved dish made complimentary (after the KOT too), with a reason.
   const [freeingItem, setFreeingItem] = useState<OrderItem | null>(null);
   const makeComplimentary = useComplimentary();
@@ -386,7 +380,7 @@ export default function Pos() {
     const tab = printing?.printersConfigured ? null : window.open("", "_blank");
     void run(async () => {
       try {
-        const { id, kot, servedDirect = 0 } = await save(true);
+        const { id, kot, servedDirect = 0, invoice } = await save(true);
         if (kot && id && tab) await openPdfInTab(tab, () => kitchenApi.kotPdf(id, kot.round));
         else tab?.close();
         // Dishes with no station make no KOT: they are served as they are sent.
@@ -394,7 +388,11 @@ export default function Pos() {
         if (kot || direct)
           setMessage({
             tone: "ok",
-            text: [kot ? `KOT${kot.tokenNumber ? ` T${kot.tokenNumber}` : ""} sent to the kitchen` : "No kitchen ticket needed", direct]
+            text: [
+              kot ? `KOT${kot.tokenNumber ? ` T${kot.tokenNumber}` : ""} sent to the kitchen` : "No kitchen ticket needed",
+              direct,
+              invoice ? `Invoice${invoice.number ? ` ${invoice.number}` : ""} updated: ₹${invoice.total.toFixed(2)}` : "",
+            ]
               .filter(Boolean)
               .join(" · "),
           });
@@ -976,7 +974,6 @@ export default function Pos() {
             }
             onCancelSent={() => orderId && setCancellingSent(orderId)}
             onCancelSentItem={(item, parts) => {
-              setCancelQty(item.quantity);
               setCancellingParts(parts);
               setCancellingItem(item);
             }}
@@ -1085,38 +1082,20 @@ export default function Pos() {
         }}
       />
 
-      <ReasonDialog
-        open={cancellingItem !== null}
-        title={cancellingItem ? `Cancel ${cancellingItem.foodName}?` : ""}
-        extra={
-          cancellingItem ? (
-            <CancelQuantity total={cancellingItem.quantity} value={cancelQty} onChange={setCancelQty} />
-          ) : null
-        }
-        description="The kitchen already has this dish. It comes off the bill, and what was cooked is written off."
-        confirmLabel="Cancel dish"
-        danger
-        options={ITEM_CANCEL_OPTIONS}
-        onCancel={() => setCancellingItem(null)}
-        onConfirm={async ({ option, note }) => {
-          // Plates that are not cooked yet go first, then cooking, ready and served ones.
-          const rank: Record<string, number> = { pending: 0, preparing: 1, ready: 2, served: 3 };
-          let left = cancelQty;
-          for (const part of [...cancellingParts].sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9))) {
-            if (left <= 0) break;
-            const take = Math.min(left, part.quantity);
-            await cancelItem.mutateAsync({
-              itemId: part._id,
-              reason: option,
-              note: note || undefined,
-              quantity: take < part.quantity ? take : undefined,
-            });
-            left -= take;
-          }
-          setCancellingItem(null);
-          setMessage({ tone: "ok", text: "Dish cancelled" });
-        }}
-      />
+      {cancellingItem && (
+        <CancelDishDialog
+          key={cancellingItem._id}
+          item={cancellingItem}
+          parts={cancellingParts}
+          billed={activeDetail?.order.status === "billed"}
+          invoiceNumber={activeDetail?.order.invoiceNumber}
+          onClose={() => setCancellingItem(null)}
+          onDone={(done) => {
+            setCancellingItem(null);
+            setMessage({ tone: "ok", text: cancelDishMessage(done) });
+          }}
+        />
+      )}
 
       <ReasonDialog
         open={cancellingSent !== null}

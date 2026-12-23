@@ -318,7 +318,9 @@ export async function getToday(ctx: RequestContext) {
       status: o.status,
       invoiceNumber: o.invoiceNumber ?? null,
       at: o.billedAt ?? o.checkinTime,
-      total: o.bill?.grandTotal ?? round2(state?.subtotal ?? 0),
+      // A cancelled order is no sale: it shows nothing to collect, and `cancelledAmount` keeps what its bill was.
+      total: o.status === "cancelled" ? 0 : (o.bill?.grandTotal ?? round2(state?.subtotal ?? 0)),
+      cancelledAmount: o.status === "cancelled" ? round2(o.bill?.grandTotal ?? 0) : 0,
       paymentMethod: o.paymentMethod,
       payAtCounter: !!o.payAtCounter,
       source: o.source,

@@ -175,6 +175,16 @@ export async function updateStockItem(ctx: RequestContext, id: string, input: St
   if (item.unit !== input.unit && (await repo.onHand([item._id], undefined, "all")).get(id)) {
     throw new HttpError(409, "The unit can't change while the item has stock. Adjust it to zero first.");
   }
+  // A disposable that an order rule still takes off stock stays on the Disposables tab until the rule is removed.
+  if (item.category === "disposable" && input.category && input.category !== "disposable") {
+    const { rules } = await getDisposableRules(ctx);
+    if (rules.some((r) => r.stockItemId.toString() === id)) {
+      throw new HttpError(
+        409,
+        `${item.name} is used in "What an order uses" on the Disposables tab. Remove that rule before moving it to another tab.`
+      );
+    }
+  }
   item.set(input);
   try {
     await item.save();
@@ -1177,10 +1187,19 @@ export async function settleCancelledItems(restaurantId: string, entries: { item
   await refreshSoldOut(restaurantId);
 }
 
-export async function settleCancelledOrder(restaurantId: string, orderId: string) {
+/**
+ * Puts back (or writes off) the stock of every dish of a cancelled order. `cookedItemIds` are the dishes the kitchen had
+ * started before the order was cancelled; every dish of the order is marked cancelled by then, so its status no longer
+ * says. Without the list (an older caller) any dish not cancelled is treated as cooked.
+ */
+export async function settleCancelledOrder(restaurantId: string, orderId: string, cookedItemIds?: string[]) {
   const items = await new InventoryRepository(restaurantId).findItemsOfOrder(orderId);
+  const cooked = cookedItemIds ? new Set(cookedItemIds) : null;
   await settleCancelledItems(
     restaurantId,
-    items.map((item) => ({ itemId: item._id.toString(), cooked: item.status !== "cancelled" }))
+    items.map((item) => ({
+      itemId: item._id.toString(),
+      cooked: cooked ? cooked.has(item._id.toString()) : item.status !== "cancelled",
+    }))
   );
 }

@@ -263,7 +263,7 @@ export function OrderPanel({
   onCancelOrder?: () => void;
   /** Cancel an order whose dishes already went to the kitchen (asks for a reason); open or billed orders only. */
   onCancelSent?: () => void;
-  /** Cancel one dish the kitchen already has (asks for a reason); open orders only. */
+  /** Cancel one dish the kitchen already has (asks for a reason); open orders and bills that are made but not paid (the invoice is updated). */
   onCancelSentItem?: (item: OrderItem, parts: OrderItem[]) => void;
   /** Make one plate of a saved dish (already sent or not) complimentary; asks for a reason. Open orders, staff only. */
   onSavedComplimentary?: (item: OrderItem) => void;
@@ -318,6 +318,8 @@ export function OrderPanel({
   // Waiting to be sent: a dish with no station is served as it is sent, so it never counts as unsent.
   const unsent = savedItems.filter((i) => i.kotRound == null && i.status === "pending").length;
   const isOpen = !order || order.status === "open";
+  // A dish the kitchen has can still be cancelled on a bill that is made but not paid: the invoice is updated at once.
+  const canCancelSent = isOpen || (order?.status === "billed" && !paid);
   // A coupon can be put on or taken off an open order and a bill that was made but is not paid yet.
   const couponEditable = !!order && (order.status === "open" || order.status === "billed") && !offline && !paid;
   // Leaving an order at the counter to be paid there (captain, cafe flow): also fine when it was already billed and the
@@ -464,7 +466,7 @@ export function OrderPanel({
                         {item.quantity > 1 || freeQtyOf(item) > 0 ? "+1 complimentary…" : "Complimentary…"}
                       </button>
                     )}
-                  {onCancelSentItem && order && isOpen && !offline && item.status !== "cancelled" && (item.kotRound != null || item.servedDirect) && (
+                  {onCancelSentItem && order && canCancelSent && !offline && item.status !== "cancelled" && (item.kotRound != null || item.servedDirect) && (
                     <button
                       type="button"
                       className="text-xs text-red-600 hover:underline"

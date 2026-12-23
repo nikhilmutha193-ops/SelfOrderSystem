@@ -42,6 +42,7 @@ import {
   type TaxRate,
 } from "../../lib/types";
 import { PUBLIC_RESTAURANT_KEY } from "../../lib/useDineInPayment";
+import { LogoPrintStatus } from "../../features/printing/components/LogoPrintStatus";
 import { PrintLayoutEditor } from "../../features/printing/components/PrintLayoutEditor";
 import { usePrinters, useStations } from "../../features/printing/queries";
 import { InvoiceFieldOrder } from "../../features/printing/components/InvoiceFieldOrder";
@@ -1462,6 +1463,8 @@ export default function RestaurantSettings() {
                   previewPath="/restaurant/kot-preview"
                   previewBody={() => ({ name, logoUrl, kotSettings })}
                   initialPaper={paperKeyOf(kotSettings.paperSize)}
+                  printPaper={paperKeyOf(kotSettings.paperSize)}
+                  notice={<LogoPrintStatus savedLogoUrl={savedLogoUrl} />}
                 />
               </Card>
             </>
@@ -1898,6 +1901,8 @@ export default function RestaurantSettings() {
                 previewPath="/restaurant/invoice-preview"
                 previewBody={() => ({ name, logoUrl, address, gstin, fssaiLicense, taxRates, invoiceSettings })}
                 initialPaper={paperKeyOf(invoiceSettings.paperSize)}
+                printPaper={paperKeyOf(invoiceSettings.paperSize)}
+                notice={<LogoPrintStatus savedLogoUrl={savedLogoUrl} />}
               />
             </Card>
           )}

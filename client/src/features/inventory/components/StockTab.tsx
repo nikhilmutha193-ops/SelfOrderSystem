@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import type { StockItem, StockItemInput, StockStore, StockUnit } from "../../../lib/types";
+import type { StockCategory, StockItem, StockItemInput, StockStore, StockUnit } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { confirmDialog } from "../../../shared/ui/confirm";
 import { Download, FileUp, RefreshCw } from "lucide-react";
@@ -44,6 +44,14 @@ const BLANK: StockItemInput = {
   reorderLevel: 0,
   isActive: true,
 };
+/** The tab each category is listed on, for the "Added to ..." note and the button that opens it. */
+const CATEGORY_TAB: Record<StockCategory, { tab: "stock" | "vegetables" | "disposal"; label: string }> = {
+  ingredient: { tab: "stock", label: "Stock" },
+  vegetable: { tab: "vegetables", label: "Vegetables" },
+  disposable: { tab: "disposal", label: "Disposables" },
+};
+/** What a new item of each category is usually counted in, so picking the category also picks a sensible unit. */
+const CATEGORY_UNIT: Record<StockCategory, StockUnit> = { ingredient: "g", vegetable: "kg", disposable: "pcs" };
 const UNIT_PRESETS = Object.fromEntries(
   STOCK_UNIT_OPTIONS.map((u) => [u.value, { purchaseUnit: u.purchaseUnit, purchaseFactor: u.purchaseFactor }])
 ) as Record<StockUnit, Pick<StockItemInput, "purchaseUnit" | "purchaseFactor">>;
@@ -53,11 +61,17 @@ function ItemForm({
   saving,
   onSave,
   onCancel,
+  showCategory = false,
+  isNew = false,
 }: {
   initial: StockItemInput;
   saving: boolean;
   onSave: (input: StockItemInput) => void;
   onCancel?: () => void;
+  /** Offer the category (Stock, Vegetables or Disposables), which decides the tab the item is listed on. */
+  showCategory?: boolean;
+  /** A new item: choosing a category also picks the unit that category usually uses (unless it was changed already). */
+  isNew?: boolean;
 }) {
   const [form, setForm] = useState(initial);
   // Most items fit the g→kg / ml→L presets fine, so the purchase-unit conversion stays tucked
@@ -113,6 +127,31 @@ function ItemForm({
           onChange={(e) => set({ reorderLevel: Number(e.target.value) || 0 })}
         />
       </label>
+      {showCategory && (
+        <label className="text-sm font-medium text-slate-700">
+          Category
+          <Select
+            id="stock-category"
+            className="mt-1"
+            value={form.category ?? "ingredient"}
+            onChange={(e) => {
+              const next = e.target.value as StockCategory;
+              const before = form.category ?? "ingredient";
+              // A new item that is still counted the way its old category usually is switches to the new one's usual unit.
+              if (isNew && form.unit === CATEGORY_UNIT[before]) {
+                const unit = CATEGORY_UNIT[next];
+                set({ category: next, unit, ...UNIT_PRESETS[unit] });
+              } else {
+                set({ category: next });
+              }
+            }}
+          >
+            <option value="ingredient">Ingredient (Stock tab)</option>
+            <option value="vegetable">Vegetable (Vegetables tab)</option>
+            <option value="disposable">Disposable (Disposables tab)</option>
+          </Select>
+        </label>
+      )}
       {advanced ? (
         <>
           <label className="text-sm font-medium text-slate-700">
@@ -436,18 +475,42 @@ function DishesUsing({ item }: { item: StockItem }) {
 /** Quick starts on the Disposables tab: the usual things a restaurant hands out and throws away. */
 const DISPOSABLE_PRESETS = ["Plate", "Plastic cup", "Cutlery set", "Spoon", "Paper napkin", "Carry bag"];
 
+/** Quick starts on the Vegetables tab: the vegetables and herbs a kitchen buys most, with how each is usually counted. */
+const VEGETABLE_PRESETS: { name: string; unit: StockUnit }[] = [
+  { name: "Onion", unit: "kg" },
+  { name: "Tomato", unit: "kg" },
+  { name: "Potato", unit: "kg" },
+  { name: "Green chilli", unit: "kg" },
+  { name: "Ginger", unit: "kg" },
+  { name: "Garlic", unit: "kg" },
+  { name: "Capsicum", unit: "kg" },
+  { name: "Carrot", unit: "kg" },
+  { name: "Cabbage", unit: "kg" },
+  { name: "Cauliflower", unit: "kg" },
+  { name: "Spinach", unit: "bunch" },
+  { name: "Coriander", unit: "bunch" },
+  { name: "Mint", unit: "bunch" },
+  { name: "Lemon", unit: "pcs" },
+];
+
 export function StockTab({
   canEdit,
   category = "ingredient",
   search = "",
+  onOpenTab,
 }: {
   canEdit: boolean;
+  /** Opens another Inventory tab (the note after adding an item to a different category offers it). */
+  onOpenTab?: (tab: "stock" | "vegetables" | "disposal") => void;
   /** What the Inventory search box holds: only the matching items are listed (export and Sync stock keep every item). */
   search?: string;
-  /** `disposable` lists only plates, cups and cutlery; the Stock tab lists the ingredients only. */
-  category?: "ingredient" | "disposable";
+  /** `disposable` lists only plates, cups and cutlery and `vegetable` only vegetables; the Stock tab lists the other ingredients. */
+  category?: StockCategory;
 }) {
   const disposables = category === "disposable";
+  const vegetables = category === "vegetable";
+  // The godown, the sold-out switch and the Excel import belong to the Stock tab; the other tabs are simpler lists.
+  const stockTab = category === "ingredient";
   const items = useStockItems();
   const godownOn = useGodownOn();
   const godownAccess = useGodownAccess();
@@ -466,6 +529,8 @@ export function StockTab({
     panel: "update" | "history" | "dishes" | "buy";
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // After an item is saved on another tab's category, say where it went (it is not in this list any more).
+  const [movedTo, setMovedTo] = useState<{ name: string; category: StockCategory; verb: "Added" | "Moved" } | null>(null);
   const [showInactive, setShowInactive] = useState(false);
   const allItems = (items.data ?? NO_ITEMS).filter((i) => (i.category ?? "ingredient") === category);
   const inactiveCount = allItems.filter((i) => !i.isActive).length;
@@ -499,7 +564,7 @@ export function StockTab({
                 </span>
               )}
             </p>
-            {!disposables && (
+            {stockTab && (
             <div className="mt-3 flex items-center gap-3">
               <Switch
                 id="auto-sold-out"
@@ -517,7 +582,7 @@ export function StockTab({
               </label>
             </div>
             )}
-            {!disposables && godownAccess !== "none" && (
+            {stockTab && godownAccess !== "none" && (
               <div className="mt-2 flex items-center gap-3" data-tour="godown-switch">
                 <Switch
                   id="godown-on"
@@ -547,7 +612,7 @@ export function StockTab({
             <Button variant="secondary" icon={Download} onClick={() => void downloadCurrentStock(list, godownOn)}>
               Export Excel
             </Button>
-            {!disposables && (
+            {stockTab && (
               <Button variant="secondary" icon={Download} onClick={() => void downloadStockSample()}>
                 Sample Excel
               </Button>
@@ -557,13 +622,15 @@ export function StockTab({
                 Sync stock
               </Button>
             )}
-            {canEdit && !disposables && (
+            {canEdit && stockTab && (
               <Button variant="secondary" icon={FileUp} onClick={() => setImporting(true)}>
                 Import Excel
               </Button>
             )}
             {canEdit && !adding && (
-              <Button onClick={() => setAdding(true)}>{disposables ? "Add disposable item" : "Add stock item"}</Button>
+              <Button onClick={() => setAdding(true)}>
+                {disposables ? "Add disposable item" : vegetables ? "Add vegetable" : "Add stock item"}
+              </Button>
             )}
           </div>
         </div>
@@ -600,20 +667,76 @@ export function StockTab({
             )}
           </div>
         )}
+        {canEdit && vegetables && !adding && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="text-sm text-slate-500">Quick add:</span>
+            {VEGETABLE_PRESETS.filter((p) => !allItems.some((i) => i.name.toLowerCase() === p.name.toLowerCase())).map(
+              (preset) => (
+                <Button
+                  key={preset.name}
+                  size="sm"
+                  variant="secondary"
+                  disabled={create.isPending}
+                  onClick={() =>
+                    run(
+                      () =>
+                        create.mutateAsync({
+                          ...BLANK,
+                          name: preset.name,
+                          unit: preset.unit,
+                          ...UNIT_PRESETS[preset.unit],
+                          category: "vegetable",
+                        }),
+                      () => {}
+                    )
+                  }
+                >
+                  + {preset.name}
+                </Button>
+              )
+            )}
+          </div>
+        )}
         {adding && (
           <div className="mt-4">
             <ItemForm
-              initial={disposables ? { ...BLANK, unit: "pcs", purchaseUnit: "pcs", purchaseFactor: 1, category } : BLANK}
+              initial={
+                disposables
+                  ? { ...BLANK, unit: "pcs", purchaseUnit: "pcs", purchaseFactor: 1, category }
+                  : vegetables
+                    ? { ...BLANK, unit: "kg", ...UNIT_PRESETS.kg, category }
+                    : BLANK
+              }
               saving={create.isPending}
               onCancel={() => setAdding(false)}
-              onSave={(input) =>
+              showCategory
+              isNew
+              onSave={(input) => {
+                const chosen = input.category ?? category;
                 run(
-                  () => create.mutateAsync({ ...input, category }),
-                  () => setAdding(false)
-                )
-              }
+                  () => create.mutateAsync({ ...input, category: chosen }),
+                  () => {
+                    setAdding(false);
+                    setMovedTo(chosen === category ? null : { name: input.name.trim(), category: chosen, verb: "Added" });
+                  }
+                );
+              }}
             />
           </div>
+        )}
+        {movedTo && (
+          <p role="status" className="mt-3 flex flex-wrap items-center gap-2 text-sm text-emerald-700">
+            {movedTo.verb} {movedTo.name} to the {CATEGORY_TAB[movedTo.category].label} tab.
+            {onOpenTab && (
+              <button
+                type="button"
+                className="font-medium underline"
+                onClick={() => onOpenTab(CATEGORY_TAB[movedTo.category].tab)}
+              >
+                Open {CATEGORY_TAB[movedTo.category].label}
+              </button>
+            )}
+          </p>
         )}
       </Card>
       <ErrorText>{error ?? (items.error ? extractErrorMessage(items.error) : null)}</ErrorText>
@@ -648,7 +771,11 @@ export function StockTab({
                   onSave={(input) =>
                     run(
                       () => update.mutateAsync({ id: item._id, input }),
-                      () => setEditing(null)
+                      () => {
+                        setEditing(null);
+                        const chosen = input.category ?? category;
+                        setMovedTo(chosen === category ? null : { name: input.name.trim(), category: chosen, verb: "Moved" });
+                      }
                     )
                   }
                   saving={update.isPending}
@@ -671,7 +798,9 @@ export function StockTab({
                   <td colSpan={columns} className="py-6 text-center text-slate-400">
                     {disposables
                       ? "Add the plates, cups and cutlery you buy, then set how many an order uses below."
-                      : "Add the ingredients you buy, then give each dish a recipe."}
+                      : vegetables
+                        ? "Add the vegetables you buy (or use Quick add), record each purchase with Add stock, then use them in the recipes."
+                        : "Add the ingredients you buy, then give each dish a recipe."}
                   </td>
                 </tr>
               )}
@@ -755,7 +884,7 @@ function StockRow({
           <div className="flex flex-wrap justify-end gap-x-3 gap-y-1 text-xs font-medium">
             {canEdit && (
               <>
-                {item.category === "disposable" && (
+                {(item.category === "disposable" || item.category === "vegetable") && (
                   <button
                     type="button"
                     className="rounded-md px-2 py-1 text-sm font-medium transition-colors text-emerald-700 hover:bg-emerald-50"
@@ -801,7 +930,13 @@ function StockRow({
         <tr>
           <td colSpan={columns} className="pb-3">
             {editing ? (
-              <ItemForm initial={item} saving={saving} onSave={onSave} onCancel={() => onEdit(false)} />
+              <ItemForm
+                initial={item}
+                saving={saving}
+                onSave={onSave}
+                onCancel={() => onEdit(false)}
+                showCategory
+              />
             ) : open === "history" ? (
               <Ledger item={item} />
             ) : open === "dishes" ? (

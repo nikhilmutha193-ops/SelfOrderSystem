@@ -3,8 +3,26 @@ import { Request, Response } from "express";
 
 import { asyncHandler } from "../middleware/errorHandler";
 import { findActiveReservationForTable } from "../modules/bookings/bookings.service";
+import {
+  claimLoginCode,
+  claimSecondStep,
+  findLoginCode,
+  findLoginTarget,
+  recordCodeSignIn,
+  NOTHING_TO_SEND,
+  claimLoginMasterKey,
+  codesAreOn,
+  findCodeLogin,
+  recordMasterKeyLogin,
+  recordSecondStep,
+  recordWrongCode,
+  requestLoginCode,
+  requiresTwoStep,
+  sendSignInCode,
+  waitText,
+} from "../modules/otp/otp.service";
 import Admin, { IAdmin, LoginArea } from "../models/Admin";
-import Chef from "../models/Chef";
+import Chef, { IChef } from "../models/Chef";
 import Order from "../models/Order";
 import OrderItem from "../models/OrderItem";
 import Restaurant from "../models/Restaurant";
@@ -18,6 +36,16 @@ import {
   staffSessionMaxSeconds,
 } from "../utils/jwt";
 import { tokenLoginAllowed } from "./restaurant.controller";
+import {
+  assertCodeLoginOpen,
+  assertSecondStepOpen,
+  noteWrongCodeLogin,
+  noteWrongSecondStep,
+  normalizeMasterKey,
+  openChallenge,
+  otpDisabled,
+  signChallenge,
+} from "../utils/otp";
 import { comparePassword, hashPassword } from "../utils/password";
 import { effectivePermissions } from "../utils/permissions";
 import { cancelUnsentOrdersForTables } from "../utils/tableRelease";
@@ -30,18 +58,20 @@ function requireString(value: unknown, field: string): string {
   return value;
 }
 
+/** Page names, for the messages that send a login to the right sign-in page. */
 const AREA_NAMES: Record<LoginArea | "chef", string> = {
   admin: "admin portal",
   cashier: "Cashier (POS)",
   captain: "Captain app",
+  inventory: "Inventory",
   chef: "kitchen screen",
 };
 
 /**
- * Each sign-in page lets in only the logins that belong there: a cashier or captain login uses its own page,
+ * Each sign-in page lets in only the logins that belong there: a cashier, captain or inventory login uses its own page,
  * while admin logins (and the owner) can use any page they have access to.
  */
-function assertMayUseSignIn(admin: IAdmin, area: LoginArea | "chef") {
+export function assertMayUseSignIn(admin: IAdmin, area: LoginArea | "chef") {
   if (admin.isOwner) return;
   const own = admin.loginArea ?? "admin";
   if (own !== "admin" && own !== area) {
@@ -55,9 +85,11 @@ function assertMayUseSignIn(admin: IAdmin, area: LoginArea | "chef") {
       ? "pos"
       : area === "captain"
         ? "captain"
-        : area === "chef"
-          ? "kot"
-          : null;
+        : area === "inventory"
+          ? "inventory"
+          : area === "chef"
+            ? "kot"
+            : null;
   if (needs && !effectivePermissions(admin)[needs]) {
     throw new HttpError(
       403,
@@ -77,7 +109,7 @@ export const adminLogin = asyncHandler(async (req: Request, res: Response) => {
   if (!admin || !(await comparePassword(password, admin.passwordHash))) {
     throw new HttpError(401, "Invalid username or password");
   }
-  const area = ["admin", "cashier", "captain", "chef"].includes(req.body?.area)
+  const area = ["admin", "cashier", "captain", "inventory", "chef"].includes(req.body?.area)
     ? req.body.area
     : "admin";
 
@@ -95,6 +127,37 @@ export const adminLogin = asyncHandler(async (req: Request, res: Response) => {
   }
   assertMayUseSignIn(admin, area);
 
+  // A login of the admin portal that was allowed sign-in codes needs one more step: the code someone authorised.
+  if (requiresTwoStep(admin)) {
+    // With a mobile number set for the login, the code is texted now, right after the password.
+    const texted = await sendSignInCode(req.restaurantId!, "admin", admin, "two-step");
+    res.json({
+      otpRequired: true,
+      username: admin.username,
+      challenge: signChallenge({
+        id: admin._id.toString(),
+        restaurantId: req.restaurantId!,
+        area,
+        keepSignedIn: false,
+      }),
+      /** A mobile number is set, so "Send the code again" works. */
+      canText: texted.status !== "none",
+      smsSent: texted.status === "sent",
+      smsFailed: texted.status === "failed",
+      /** How the code went out: `whatsapp`, `sms` or `mixed` (the page says "sent on WhatsApp" or "texted"). */
+      channel: texted.status === "sent" ? texted.channel : undefined,
+      sentTo: texted.sentTo,
+      waitSeconds: texted.status === "throttled" ? texted.waitSeconds : 0,
+      /** Nothing was sent because a limit held it back: `wait` (one every 30 seconds), `hourly` (5 an hour) or `restaurant`. */
+      throttled: texted.status === "throttled" ? texted.reason : undefined,
+    });
+    return;
+  }
+
+  res.json(startAdminSession(req, admin));
+});
+
+function startAdminSession(req: Request, admin: IAdmin) {
   const token = signToken({
     role: "admin",
     restaurantId: req.restaurantId!,
@@ -102,8 +165,178 @@ export const adminLogin = asyncHandler(async (req: Request, res: Response) => {
     tv: admin.tokenVersion ?? 0,
     sst: nowSeconds(),
   });
-  res.json({ token, admin: adminProfile(admin) });
+  return { token, admin: adminProfile(admin) };
+}
+
+const WRONG_CODE =
+  "That code is not valid. It may have expired or been used already. Ask the person who authorises your sign-ins for a new one.";
+
+/** Second step: the code that someone authorised for this login, after the password was right. */
+export const adminOtpVerify = asyncHandler(async (req: Request, res: Response) => {
+  const { data, wrong } = openChallenge(req.body?.challenge);
+  if (data.restaurantId !== req.restaurantId) throw new HttpError(401, "This sign-in is not valid. Please start again.");
+  const admin = await Admin.findOne({ _id: data.id, restaurantId: req.restaurantId });
+  if (!admin) throw new HttpError(401, "This sign-in is not valid. Please start again.");
+  // What the password step allowed is checked again: access may have changed in the last minutes.
+  assertMayUseSignIn(admin, data.area as LoginArea | "chef");
+
+  if (requiresTwoStep(admin)) {
+    assertSecondStepOpen(admin._id.toString());
+    const proof = await claimSecondStep(req.restaurantId!, admin, req.body?.code);
+    if (!proof) {
+      wrong();
+      noteWrongSecondStep(admin._id.toString());
+      await recordWrongCode(req.restaurantId!, admin);
+      throw new HttpError(401, WRONG_CODE);
+    }
+    await recordSecondStep(req.restaurantId!, { name: admin.username, adminId: admin._id.toString() }, proof);
+  }
+  res.json(startAdminSession(req, admin));
 });
+
+/** Texts a new code to the mobile set for this login, during the second step. */
+export const adminOtpResend = asyncHandler(async (req: Request, res: Response) => {
+  const { data } = openChallenge(req.body?.challenge);
+  if (data.restaurantId !== req.restaurantId) throw new HttpError(401, "This sign-in is not valid. Please start again.");
+  const admin = await Admin.findOne({ _id: data.id, restaurantId: req.restaurantId });
+  if (!admin || !requiresTwoStep(admin)) throw new HttpError(401, "This sign-in is not valid. Please start again.");
+  const texted = await sendSignInCode(req.restaurantId!, "admin", admin, "two-step");
+  if (texted.status === "none") {
+    throw new HttpError(
+      400,
+      "No mobile number is set for this login. Ask the person who authorises your sign-ins for a code."
+    );
+  }
+  if (texted.status === "throttled") {
+    throw new HttpError(
+      429,
+      texted.reason === "wait"
+        ? `Please wait ${waitText(texted.waitSeconds)} before asking for another code.`
+        : `Too many codes were asked for. Please try again in ${waitText(texted.waitSeconds)}.`
+    );
+  }
+  res.json({
+    sent: texted.status === "sent",
+    /** No phone could be reached: the sign-in page offers the owner's master key. */
+    failed: texted.status === "failed",
+    channel: texted.status === "sent" ? texted.channel : undefined,
+    sentTo: texted.sentTo,
+    message:
+      texted.status === "sent"
+        ? `A new code was ${texted.channel === "whatsapp" ? "sent on WhatsApp" : texted.channel === "mixed" ? "sent" : "texted"} to ${texted.sentTo}.`
+        : "The code could not be sent. Ask the person who authorises your sign-ins for a code.",
+  });
+});
+
+/** "Text me a code" for a cashier, captain, inventory or kitchen login. The answer never says whether the login exists. */
+export const otpRequest = asyncHandler(async (req: Request, res: Response) => {
+  if (otpDisabled()) throw new HttpError(403, "Signing in with a code is switched off on this server. Please use the password.");
+  const area = req.body?.area;
+  if (!["cashier", "captain", "inventory", "chef"].includes(area)) {
+    throw new HttpError(400, "Codes are texted for the cashier, captain, inventory and kitchen sign-in pages.");
+  }
+  const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+  if (!username) throw new HttpError(400, "Enter your username");
+  await requestLoginCode(req.restaurantId!, username, area);
+  res.json({ message: NOTHING_TO_SEND });
+});
+
+/**
+ * Signs a cashier, captain, inventory or kitchen login in with a code instead of the password. The code names its login
+ * (every code is different) and who issued it; it is used up by the sign-in, and a sign-in refused for the wrong page
+ * does not use it up.
+ */
+export const otpLogin = asyncHandler(async (req: Request, res: Response) => {
+  if (otpDisabled()) throw new HttpError(403, "Signing in with a code is switched off on this server. Please use the password.");
+  const area = req.body?.area;
+  if (!["cashier", "captain", "inventory", "chef"].includes(area)) {
+    throw new HttpError(400, "Signing in with a code is for the cashier, captain, inventory and kitchen pages. Use your password and code on the admin portal.");
+  }
+  const restaurantId = req.restaurantId!;
+  assertCodeLoginOpen(restaurantId);
+  // The owner's master key typed in place of the code, with the username it is for (the key names no login).
+  const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+  if (username && normalizeMasterKey(req.body?.code)) {
+    await otpLoginWithMasterKey(req, res, area, username);
+    return;
+  }
+  const code = await findLoginCode(restaurantId, req.body?.code);
+  const target = code ? await findLoginTarget(restaurantId, code) : null;
+  const allowed =
+    !!code &&
+    !!target &&
+    codesAreOn(target) &&
+    (code.targetKind === "chef" || ((target as IAdmin).loginArea ?? "admin") !== "admin");
+  if (!code || !target || !allowed) {
+    noteWrongCodeLogin(restaurantId);
+    throw new HttpError(401, "Invalid or expired code");
+  }
+
+  if (code.targetKind === "chef") {
+    if (area !== "chef") {
+      throw new HttpError(403, `This login is for the ${AREA_NAMES.chef} sign-in page. Please use that page.`);
+    }
+    if (!(await claimLoginCode(restaurantId, code._id))) throw new HttpError(401, "Invalid or expired code");
+    await recordCodeSignIn(restaurantId, { name: target.username }, "login", code);
+    res.json(startChefSession(req, target as IChef));
+    return;
+  }
+
+  const admin = target as IAdmin;
+  assertMayUseSignIn(admin, area);
+  if (!(await claimLoginCode(restaurantId, code._id))) throw new HttpError(401, "Invalid or expired code");
+  await recordCodeSignIn(restaurantId, { name: admin.username, adminId: admin._id.toString() }, "login", code);
+  res.json(startAdminSession(req, admin));
+});
+
+function startChefSession(req: Request, chef: IChef) {
+  const token = signToken({
+    role: "chef",
+    restaurantId: req.restaurantId!,
+    id: chef._id.toString(),
+    tv: chef.tokenVersion ?? 0,
+    dev: req.body?.keepSignedIn === true,
+    sst: nowSeconds(),
+  });
+  return { token, chef: { id: chef._id, username: chef.username } };
+}
+
+/**
+ * The owner's master key used on a cashier, captain, inventory or kitchen page: it stands in for the code, so it signs in
+ * a login that has codes on (see `claimLoginMasterKey`) with no password. Every refusal is the same 401 as a wrong code,
+ * so the page shows nothing about which usernames exist, and wrong tries count against the account and the restaurant
+ * like wrong codes do. The page access check comes first, so a key typed on the wrong page signs nobody in.
+ */
+async function otpLoginWithMasterKey(req: Request, res: Response, area: string, username: string) {
+  const restaurantId = req.restaurantId!;
+  const refuse = () => {
+    noteWrongCodeLogin(restaurantId);
+    throw new HttpError(401, "Invalid or expired code");
+  };
+  const login = await findCodeLogin(restaurantId, username, area);
+  if (!login || !codesAreOn(login.doc)) return refuse();
+  const id = login.doc._id.toString();
+  assertSecondStepOpen(id);
+  if (login.kind === "admin") {
+    try {
+      assertMayUseSignIn(login.doc, area as LoginArea | "chef");
+    } catch {
+      return refuse();
+    }
+  }
+  const proof = await claimLoginMasterKey(restaurantId, login, req.body?.code);
+  if (!proof) {
+    noteWrongSecondStep(id);
+    return refuse();
+  }
+  if (login.kind === "chef") {
+    await recordMasterKeyLogin(restaurantId, { name: login.doc.username }, proof);
+    res.json(startChefSession(req, login.doc));
+    return;
+  }
+  await recordMasterKeyLogin(restaurantId, { name: login.doc.username, adminId: id }, proof);
+  res.json(startAdminSession(req, login.doc));
+}
 
 function adminProfile(admin: IAdmin) {
   return {

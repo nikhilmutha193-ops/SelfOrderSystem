@@ -43,7 +43,7 @@ export const stockItemSchema = z.object({
     .default(0),
   isActive: z.boolean().default(true),
   /** Left out, it keeps what the item already is (new items are ingredients). */
-  category: z.enum(["ingredient", "disposable"]).optional(),
+  category: z.enum(["ingredient", "disposable", "vegetable"]).optional(),
 });
 
 export const movementSchema = z

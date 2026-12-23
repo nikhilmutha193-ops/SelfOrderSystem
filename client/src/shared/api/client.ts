@@ -74,16 +74,23 @@ const LOGIN_PATH: Record<Role, string> = {
   table: "/order",
 };
 
-const LOGIN_ENDPOINTS = ["/auth/admin/login", "/auth/chef/login", "/auth/table/login"];
+const LOGIN_ENDPOINTS = [
+  "/auth/admin/login",
+  "/auth/admin/otp",
+  "/auth/otp/login",
+  "/auth/chef/login",
+  "/auth/table/login",
+];
 
 const SELF_RELEASE_ENDPOINT = "/tables/session/release";
 
-// The counter and the captain app have their own sign-in pages, so an expired session returns there.
+// The counter, the captain app and the inventory manager have their own sign-in pages, so an expired session returns there.
 function loginPathFor(role: Role): string {
   if (role === "admin") {
     const path = window.location.pathname;
     if (path.startsWith("/pos")) return "/pos/login";
     if (path.startsWith("/captain")) return "/captain/login";
+    if (path.startsWith("/inventory")) return "/inventory/login";
   }
   return LOGIN_PATH[role];
 }

@@ -38,6 +38,7 @@ export async function loadMaintenance(restaurantId: string) {
 const OPEN_PREFIXES = [
   "/maintenance",
   "/auth/admin",
+  "/auth/otp",
   "/auth/refresh",
   "/restaurant/public",
   "/payments/razorpay/webhook",

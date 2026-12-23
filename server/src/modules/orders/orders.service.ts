@@ -15,7 +15,7 @@ import { computeInvoiceTotals } from "../../utils/invoice";
 import { signToken } from "../../utils/jwt";
 import { normalizePhone } from "../../utils/phone";
 import { getOwnedOrder, requireOwner } from "./orders.access";
-import { changeCouponOnBill, extraChargesFor, refreshCouponDiscount, totalsForOrder } from "./orders.billing";
+import { cancelDishOnBill, changeCouponOnBill, extraChargesFor, refreshCouponDiscount, totalsForOrder } from "./orders.billing";
 import { OrdersRepository } from "./orders.repository";
 import {
   AddItemsInput,
@@ -359,11 +359,18 @@ export async function cancelOrderItem(ctx: RequestContext, itemId: string, input
 
   const order = await repo.findOrder(item.orderId.toString());
   if (!order) throw new HttpError(404, "Order not found");
-  if (order.status === "billed") throw new HttpError(409, "This order has been billed. Reopen the bill to change it.");
   if (order.status === "closed") throw new HttpError(409, "This bill is already paid. Void it instead.");
-  if (order.status !== "open") throw new HttpError(409, "This order is no longer open");
+  if (order.status !== "open" && order.status !== "billed") throw new HttpError(409, "This order is no longer open");
+  // A bill that is made but not paid can still lose a wrong dish (a served one too): the invoice is made again at once.
+  const onBill = order.status === "billed";
+  if (onBill && ctx.auth.role !== "admin") throw new HttpError(403, "Ask the staff to change this bill.");
   if ((item.kotRound != null || item.servedDirect) && !input.reason) {
-    throw new HttpError(400, "Choose a reason to cancel an item that was already sent to the kitchen");
+    throw new HttpError(
+      400,
+      onBill
+        ? "Choose a reason to cancel a dish on a bill that is already made"
+        : "Choose a reason to cancel an item that was already sent to the kitchen"
+    );
   }
 
   // Some of the plates only: the line keeps the rest and the cancelled plates become their own cancelled item.
@@ -372,10 +379,19 @@ export async function cancelOrderItem(ctx: RequestContext, itemId: string, input
     throw new HttpError(400, `This line has only ${item.quantity}`);
   }
   let cancelled;
-  if (partial) {
+  let correction: Awaited<ReturnType<typeof cancelDishOnBill>> | null = null;
+  if (onBill) {
+    correction = await cancelDishOnBill(ctx, order, item, input);
+    cancelled = correction.cancelled;
+  } else if (partial) {
     cancelled = await withTransaction((session) =>
       repo.splitCancelledPlates(item, input.quantity!, freeQtyOf(item), input.reason, input.note, session)
     );
+  } else {
+    cancelled = await repo.cancelItem(itemId, input.reason, input.note);
+  }
+  if (!cancelled) throw new HttpError(404, "Order item not found");
+  if (partial) {
     await emit("order.itemSplit", {
       restaurantId: ctx.restaurantId,
       orderId: item.orderId.toString(),
@@ -383,17 +399,19 @@ export async function cancelOrderItem(ctx: RequestContext, itemId: string, input
       toItemId: cancelled._id.toString(),
       fraction: input.quantity! / item.quantity,
     });
-  } else {
-    cancelled = await repo.cancelItem(itemId, input.reason, input.note);
   }
-  if (!cancelled) throw new HttpError(404, "Order item not found");
   await refreshCouponDiscount(repo, order);
 
   const why = input.reason ? ` (${input.reason.replace(/_/g, " ")}${input.note ? `: ${input.note}` : ""})` : "";
+  const onInvoice = correction
+    ? ` on bill ${order.invoiceNumber}: total ₹${correction.was.toFixed(2)} to ₹${correction.now.toFixed(2)}${
+        correction.couponRemoved ? `, coupon ${correction.couponRemoved} taken off (the bill fell below its minimum)` : ""
+      }`
+    : "";
   await writeAudit(
     ctx,
     "orderItem.cancel",
-    `Cancelled item "${cancelled.foodName}" x${cancelled.quantity}${partial ? ` of ${item.quantity}` : ""}${why}`
+    `Cancelled item "${cancelled.foodName}" x${cancelled.quantity}${partial ? ` of ${item.quantity}` : ""}${onInvoice}${why}`
   );
   await emit("order.itemCancelled", {
     restaurantId: ctx.restaurantId,
@@ -401,7 +419,18 @@ export async function cancelOrderItem(ctx: RequestContext, itemId: string, input
     itemId: cancelled._id.toString(),
     previousStatus: item.status,
   });
-  return cancelled;
+  // On a bill the answer also says how the invoice changed, so the screen can show it.
+  return correction
+    ? {
+        ...cancelled.toJSON(),
+        invoice: {
+          number: order.invoiceNumber,
+          was: correction.was,
+          now: correction.now,
+          couponRemoved: correction.couponRemoved,
+        },
+      }
+    : cancelled;
 }
 
 export async function listOrders(ctx: RequestContext, query: OrderFilterInput) {

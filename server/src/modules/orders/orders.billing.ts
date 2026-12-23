@@ -8,6 +8,7 @@ import { IOrderItem } from "../../models/OrderItem";
 import { IRestaurant } from "../../models/Restaurant";
 import { writeAudit } from "../../utils/audit";
 import { computeDiscountAmount, findValidCoupon } from "../../utils/coupon";
+import { freeQtyOf } from "../../utils/complimentaryLimits";
 import { assertDayOpen } from "../../utils/dayLock";
 import { paidBeforeKitchen } from "../../utils/dineInPayment";
 import { HttpError } from "../../utils/httpError";
@@ -218,6 +219,8 @@ async function billOpenOrder(ctx: RequestContext, repo: OrdersRepository, order:
   });
   const prefix = restaurant.invoiceSettings?.invoicePrefix || "INV";
   const financialYear = order.financialYear ?? financialYearLabel(new Date(), restaurant.timezone);
+  // A reopened bill keeps its number, so billing it again updates that invoice rather than making a new one.
+  const reissued = !!order.invoiceNumber;
 
   const changes = await withTransaction(async (session) => {
     if (couponId && !(await repo.claimCouponUse(couponId, session))) {
@@ -243,7 +246,13 @@ async function billOpenOrder(ctx: RequestContext, repo: OrdersRepository, order:
   order.set(changes);
   await syncOrderTable(order);
 
-  await writeAudit(ctx, "order.bill", `Generated bill ${order.invoiceNumber} (₹${totals.grandTotal.toFixed(2)})`);
+  await writeAudit(
+    ctx,
+    "order.bill",
+    reissued
+      ? `Updated invoice ${order.invoiceNumber} after it was reopened: total ₹${totals.grandTotal.toFixed(2)}`
+      : `Generated bill ${order.invoiceNumber} (₹${totals.grandTotal.toFixed(2)})`
+  );
   await emit("order.billed", { restaurantId: ctx.restaurantId, orderId: order._id.toString() });
 }
 
@@ -320,6 +329,98 @@ export async function changeCouponOnBill(ctx: RequestContext, order: OrderDoc, c
   return { order, totals };
 }
 
+export interface BillCorrection {
+  /** The cancelled dish: the line itself, or the new cancelled line that carries the cancelled plates. */
+  cancelled: HydratedDocument<IOrderItem>;
+  /** Only some plates of the line were cancelled. */
+  split: boolean;
+  /** The amount to pay before and after the correction. */
+  was: number;
+  now: number;
+  /** A coupon that no longer applies (the bill fell below its minimum order) and was taken off. */
+  couponRemoved: string | null;
+}
+
+/**
+ * Cancels a dish (or some plates of it) on a bill that is made but not paid, whatever the kitchen did with it (a served
+ * dish too), and makes the invoice again in the same step: it keeps its number, the dish is cancelled and the saved
+ * `bill` is rewritten in one transaction, so nobody has to reopen the bill first. The tax rates, service charge percent,
+ * SAC and place of supply saved on the bill are kept; the coupon, manual discount, loyalty points and adjustment are
+ * worked out again on what is left (a coupon whose minimum order is no longer reached is taken off and its use given
+ * back). Stock follows the usual `order.itemCancelled` event, which the caller emits.
+ */
+export async function cancelDishOnBill(
+  ctx: RequestContext,
+  order: OrderDoc,
+  item: HydratedDocument<IOrderItem>,
+  input: { quantity?: number; reason?: string; note?: string }
+): Promise<BillCorrection> {
+  const saved = order.toObject().bill;
+  if (order.status !== "billed" || !saved) throw new HttpError(409, "This order is no longer open");
+  await assertDayOpen(ctx, order.billedAt, "cancel dishes on");
+
+  const repo = new OrdersRepository(ctx.restaurantId);
+  const restaurant = await repo.findRestaurant();
+  if (!restaurant) throw new HttpError(404, "Restaurant not found");
+
+  const split = input.quantity !== undefined && input.quantity < item.quantity;
+  if (!split) {
+    const others = (await repo.findItems(order._id)).filter(
+      (i) => i.status !== "cancelled" && !i._id.equals(item._id)
+    );
+    if (others.length === 0) {
+      throw new HttpError(
+        409,
+        "This is the only dish on the bill. Cancel the whole bill instead, or reopen it and add the right dish first."
+      );
+    }
+  }
+
+  let correction!: BillCorrection;
+  await withTransaction(async (session) => {
+    const cancelled = split
+      ? await repo.splitCancelledPlates(item, input.quantity!, freeQtyOf(item), input.reason, input.note, session)
+      : await repo.cancelItem(item._id.toString(), input.reason, input.note, session);
+    if (!cancelled) throw new HttpError(404, "Order item not found");
+
+    const items = await repo.findItems(order._id, { session });
+    const subtotal = activeSubtotal(items);
+    let couponDiscount = 0;
+    let couponRemoved: string | null = null;
+    if (order.couponCode) {
+      const coupon = await repo.findCoupon(order.couponCode);
+      if (!coupon || subtotal < coupon.minOrderValue) {
+        // The bill no longer qualifies: the coupon comes off and its use is given back.
+        couponRemoved = order.couponCode;
+        await repo.releaseCouponUse(order.couponCode, session);
+        await repo.releaseCouponRedemption(order._id, session);
+      } else {
+        couponDiscount = computeDiscountAmount(coupon, subtotal);
+      }
+    }
+
+    const totals = computeInvoiceTotals(
+      items,
+      // The rates and service charge the bill was made with, not today's settings.
+      saved.taxLines.map(({ name, percent }) => ({ name, percent })),
+      { ...pricingFor(order, restaurant, items), couponDiscount, serviceChargePercent: saved.serviceChargePercent ?? 0 }
+    );
+    const bill = {
+      ...snapshotFromTotals(totals, restaurant, couponRemoved ? undefined : order.couponCode, false),
+      sac: saved.sac,
+      placeOfSupply: saved.placeOfSupply,
+    };
+    const changes: Partial<IOrder> = { discountAmount: couponDiscount, bill };
+    if (!(await repo.transitionOrder(order._id, "billed", changes, session, couponRemoved ? ["couponCode"] : []))) {
+      throw new HttpError(409, CHANGED_ELSEWHERE);
+    }
+    order.set(changes);
+    if (couponRemoved) order.couponCode = undefined;
+    correction = { cancelled, split, was: saved.grandTotal, now: totals.grandTotal, couponRemoved };
+  });
+  return correction;
+}
+
 export async function generateBill(ctx: RequestContext, orderId: string, input: GenerateBillInput) {
   const order = await getOwnedOrder(ctx, orderId);
   await billOpenOrder(ctx, new OrdersRepository(ctx.restaurantId), order, input);
@@ -332,6 +433,7 @@ export async function reopenBill(ctx: RequestContext, orderId: string, reason: s
   await assertDayOpen(ctx, order.billedAt, "reopen");
 
   const repo = new OrdersRepository(ctx.restaurantId);
+  const was = order.bill?.grandTotal;
   const changes: Partial<IOrder> = { status: "open", bill: null, billedAt: null };
   await withTransaction(async (session) => {
     await transition(repo, order, "billed", changes, session);
@@ -343,7 +445,11 @@ export async function reopenBill(ctx: RequestContext, orderId: string, reason: s
   order.set(changes);
   await syncOrderTable(order);
 
-  await writeAudit(ctx, "order.reopen", `Reopened bill ${order.invoiceNumber}: ${reason}`);
+  await writeAudit(
+    ctx,
+    "order.reopen",
+    `Reopened bill ${order.invoiceNumber}${was !== undefined ? ` (was ₹${was.toFixed(2)})` : ""}: ${reason}`
+  );
   return order;
 }
 
@@ -467,12 +573,18 @@ export async function cancelOrder(ctx: RequestContext, orderId: string, reason: 
     }
   });
   order.set(changes);
-  await repo.cancelPendingItems(order._id);
+  // Every dish goes with the order, however far the kitchen got; the stock handler is told which ones were cooked.
+  const { cookedIds } = await repo.cancelAllItems(order._id);
   await syncOrderTable(order);
 
   const label = from === "billed" ? `bill ${order.invoiceNumber}` : `order for ${order.customerName || "guest"}`;
   await writeAudit(ctx, "order.cancel", `Cancelled ${label}${reason ? `: ${reason}` : ""}`);
-  await emit("order.cancelled", { restaurantId: ctx.restaurantId, orderId: order._id.toString(), voided: false });
+  await emit("order.cancelled", {
+    restaurantId: ctx.restaurantId,
+    orderId: order._id.toString(),
+    voided: false,
+    cookedItemIds: cookedIds,
+  });
   return order;
 }
 
@@ -491,6 +603,9 @@ export async function voidBill(ctx: RequestContext, orderId: string, reason: str
     }
   });
   order.set(changes);
+  // The sale is gone, so its dishes are marked cancelled too. The food was served and eaten, so stock is left alone
+  // (the stock handler ignores a void).
+  await repo.cancelAllItems(order._id);
 
   await writeAudit(ctx, "order.void", `Voided bill ${order.invoiceNumber}: ${reason}`);
   await emit("order.cancelled", { restaurantId: ctx.restaurantId, orderId: order._id.toString(), voided: true });

@@ -76,9 +76,20 @@ export const getDashboardSummary = asyncHandler(async (req: Request, res: Respon
     return sum + computeInvoiceTotals(items, restaurant?.taxRates || [], order.discountAmount).grandTotal;
   }, 0);
 
+  // Orders cancelled and paid bills voided today are no sale. They are counted here on their own so the day's figures add up.
+  const cancelledRows = await Order.find({
+    restaurantId: req.restaurantId,
+    status: "cancelled",
+    $or: [{ cancelledAt: { $gte: businessDayStart } }, { voidedAt: { $gte: businessDayStart } }],
+  }).select("bill.grandTotal");
+  const cancelledAmountToday =
+    Math.round(cancelledRows.reduce((sum, o) => sum + (o.bill?.grandTotal ?? 0), 0) * 100) / 100;
+
   res.json({
     openOrdersToday,
     closedOrdersToday: closedToday.length,
+    cancelledOrdersToday: cancelledRows.length,
+    cancelledAmountToday,
     // Net of refunds given back today.
     salesToday: Math.round((salesToday - refundsToday) * 100) / 100,
     refundsToday,

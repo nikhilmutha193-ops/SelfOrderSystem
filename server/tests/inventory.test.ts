@@ -147,6 +147,39 @@ describe("consumption follows the kitchen", () => {
     await api().put(inv(`/recipes/${world.food.hidden}`)).set(bearer(owner)).send({ lines: [], modifierLines: [] });
   });
 
+  it("keeps vegetables as their own category, which can move to and from the ingredients", async () => {
+    const made = await api()
+      .post(inv("/items"))
+      .set(bearer(owner))
+      .send({ name: "Onion", unit: "kg", purchaseUnit: "", purchaseFactor: 1, category: "vegetable" });
+    expect(made.status).toBe(201);
+    expect(made.body.category).toBe("vegetable");
+
+    const listed = await api().get(inv("/items")).set(bearer(owner));
+    expect(listed.body.find((i: { name: string }) => i.name === "Onion").category).toBe("vegetable");
+
+    // Vegetables take purchases like any item and can be used in a recipe.
+    const bought = await api()
+      .post(inv("/purchases"))
+      .set(bearer(owner))
+      .send({ lines: [{ stockItemId: made.body._id, quantity: 10, unitPrice: 30 }] });
+    expect(bought.status).toBe(201);
+
+    const moved = await api()
+      .put(inv(`/items/${made.body._id}`))
+      .set(bearer(owner))
+      .send({ name: "Onion", unit: "kg", purchaseUnit: "", purchaseFactor: 1, category: "ingredient" });
+    expect(moved.status).toBe(200);
+    expect(moved.body.category).toBe("ingredient");
+    expect(moved.body.onHand + moved.body.godownOnHand).toBe(10);
+
+    const bad = await api()
+      .post(inv("/items"))
+      .set(bearer(owner))
+      .send({ name: "Mystery", unit: "kg", category: "fruit" });
+    expect(bad.status).toBe(400);
+  });
+
   it("selling 10 filter coffees uses exactly the recipe amounts", async () => {
     await counterOrder(owner, [{ foodItemId: world.food.coffee, quantity: 10 }]);
     expect((await onHand("Milk")).onHand).toBe(8500);
@@ -459,6 +492,33 @@ describe("disposables used by orders", () => {
     expect((await onHand("Paper plate")).onHand).toBe(95);
     expect((await onHand("Carry bag")).onHand).toBe(99);
   });
+
+  it("moves an item between Stock, Vegetables and Disposables, but not a disposable that a rule still uses", async () => {
+    const made = await api()
+      .post(inv("/items"))
+      .set(bearer(owner))
+      .send({ name: "Foil box", unit: "pcs", category: "ingredient" });
+    const id = made.body._id as string;
+    const body = (category: string) => ({ name: "Foil box", unit: "pcs", purchaseUnit: "", purchaseFactor: 1, category });
+
+    const toDisposable = await api().put(inv(`/items/${id}`)).set(bearer(owner)).send(body("disposable"));
+    expect(toDisposable.status).toBe(200);
+    expect(toDisposable.body.category).toBe("disposable");
+
+    // Used by an order rule: it can't leave the Disposables tab.
+    const rule = { stockItemId: id, per: "order", quantity: 1, orderTypes: ["takeaway"] };
+    expect((await api().put(inv("/disposable-rules")).set(bearer(owner)).send({ rules: [rule] })).status).toBe(200);
+    const refused = await api().put(inv(`/items/${id}`)).set(bearer(owner)).send(body("vegetable"));
+    expect(refused.status).toBe(409);
+    expect(refused.body.message).toContain("What an order uses");
+    expect((await onHand("Foil box")).category).toBe("disposable");
+
+    // Once the rule is gone it can move.
+    await api().put(inv("/disposable-rules")).set(bearer(owner)).send({ rules: [] });
+    const moved = await api().put(inv(`/items/${id}`)).set(bearer(owner)).send(body("vegetable"));
+    expect(moved.status).toBe(200);
+    expect(moved.body.category).toBe("vegetable");
+  });
 });
 
 describe("sync stock by count and value", () => {
@@ -518,5 +578,28 @@ describe("cancelling some plates of a line", () => {
     // The last plate: no quantity cancels the whole line.
     expect((await api().patch(`/api/orders/items/${line._id}/cancel`).set(bearer(owner)).send({ reason: "quality" })).status).toBe(200);
     expect(((await onHand("Dosa batter")).onHand as number) - before).toBe(0);
+  });
+});
+
+describe("cancelling a whole order", () => {
+  it("puts back the stock of dishes still waiting when an order is cancelled, and writes off only the ones being cooked", async () => {
+    const id = await counterOrder(owner, [
+      { foodItemId: world.food.coffee, quantity: 1 },
+      { foodItemId: world.food.dosa, quantity: 1 },
+    ]);
+    const items = await OrderItem.find({ orderId: id });
+    const waiting = items.find((i) => i.foodName === "Filter Coffee")!;
+    const cooking = items.find((i) => i.foodName === "Masala Dosa")!;
+    await api().patch(`/api/orders/items/${cooking._id}/preparing`).set(bearer(owner));
+
+    expect((await api().patch(`/api/orders/${id}/cancel`).set(bearer(owner)).send({})).status).toBe(200);
+
+    // Every dish is cancelled now, so the handler had to be told which ones were already cooking.
+    expect((await OrderItem.find({ orderId: id })).every((i) => i.status === "cancelled")).toBe(true);
+    const count = (item: typeof waiting, type: string) => StockMovement.countDocuments({ orderItemId: item._id, type });
+    expect(await count(waiting, "reversal")).toBe(2);
+    expect(await count(waiting, "wastage")).toBe(0);
+    expect(await count(cooking, "reversal")).toBe(2);
+    expect(await count(cooking, "wastage")).toBe(2);
   });
 });

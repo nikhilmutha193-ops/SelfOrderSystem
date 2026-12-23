@@ -104,6 +104,55 @@ export async function putObject(
   return { key, url: PRIVATE_FOLDERS.has(folder) ? null : `/uploads/${key}` };
 }
 
+/**
+ * The storage key of a public file (logo, banner...) from the link it was saved with: `/uploads/<key>` on local disk,
+ * or `<R2_PUBLIC_BASE_URL>/<key>` on R2. Null for any other link (a picture on another site).
+ */
+export function publicKeyFromUrl(url: string): string | null {
+  const clean = url.split(/[?#]/)[0];
+  let key: string | null = null;
+  if (clean.startsWith("/uploads/")) key = clean.slice("/uploads/".length);
+  else {
+    const r2 = getR2();
+    if (r2 && clean.startsWith(`${r2.publicBaseUrl}/`)) key = clean.slice(r2.publicBaseUrl.length + 1);
+  }
+  if (!key) return null;
+  try {
+    key = key.split("/").map(decodeURIComponent).join("/");
+  } catch {
+    return null;
+  }
+  if (key.split("/").some((part) => part === ".." || part === "")) return null;
+  return key;
+}
+
+/**
+ * Reads a public file this server saved, by its link, straight from storage (the R2 bucket or local disk) instead of
+ * downloading it over the internet, so a slow or blocked public address can't keep it off a printout. Null when the
+ * link is not one of ours or the file is not there.
+ */
+export async function readPublicFile(url: string): Promise<Buffer | null> {
+  const key = publicKeyFromUrl(url);
+  if (!key) return null;
+  const r2 = getR2();
+  if (r2) {
+    try {
+      const res = await r2.client.send(new GetObjectCommand({ Bucket: r2.bucket, Key: key }));
+      return Buffer.from(await res.Body!.transformToByteArray());
+    } catch (err) {
+      if (!isMissing(err)) throw err;
+      // Not in the bucket: a file saved on disk before R2 was set up may still be there.
+    }
+  }
+  const full = path.join(UPLOADS_DIR, key);
+  if (path.relative(UPLOADS_DIR, full).startsWith("..")) return null;
+  try {
+    return await fs.promises.readFile(full);
+  } catch {
+    return null;
+  }
+}
+
 function isMissing(err: unknown): boolean {
   const e = err as { name?: string; Code?: string; $metadata?: { httpStatusCode?: number } };
   return e?.name === "NoSuchKey" || e?.Code === "NoSuchKey" || e?.$metadata?.httpStatusCode === 404;

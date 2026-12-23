@@ -581,6 +581,18 @@ export interface OrderItem {
   components?: ComboComponent[];
 }
 
+/** How a bill's invoice changed when a dish was cancelled on it (same invoice number, new amount to pay). */
+export interface InvoiceChange {
+  number?: string;
+  was: number;
+  now: number;
+  /** A coupon taken off because the bill fell below its minimum order. */
+  couponRemoved: string | null;
+}
+
+/** What cancelling a dish answers: the cancelled line, and on a bill that is made but not paid how the invoice changed. */
+export type CancelledItem = OrderItem & { invoice?: InvoiceChange };
+
 export interface InvoiceTaxLine {
   name: string;
   percent: number;
@@ -664,6 +676,9 @@ export interface DashboardSummary {
   /** Cafe flow: orders waiting to be paid before they go to the kitchen. */
   ordersAwaitingPayment?: number;
   refundsToday?: number;
+  /** Orders cancelled and paid bills voided today, with what their bills were: none of it is in `salesToday`. */
+  cancelledOrdersToday?: number;
+  cancelledAmountToday?: number;
   serviceFlow?: ServiceFlow;
   lowStockItems?: number;
   businessDayStart: string;
@@ -1199,7 +1214,10 @@ export interface PosTodayOrder {
   status: OrderStatus;
   invoiceNumber: string | null;
   at: string;
+  /** What is still to collect or was collected: 0 for a cancelled order. */
   total: number;
+  /** For a cancelled order, what its bill was (0 when no bill had been made). */
+  cancelledAmount?: number;
   paymentMethod: string;
   payAtCounter: boolean;
   source?: Order["source"];
@@ -1277,10 +1295,13 @@ export interface DisposableRule {
   quantity: number;
 }
 
+/** Where a stock item is listed in Inventory: the Stock tab (ingredient), Disposables or Vegetables. */
+export type StockCategory = "ingredient" | "disposable" | "vegetable";
+
 export interface StockItem {
   _id: string;
-  /** `disposable` items (plates, cups, cutlery) are on the Disposables tab. */
-  category?: "ingredient" | "disposable";
+  /** `disposable` items (plates, cups, cutlery) are on the Disposables tab, `vegetable` ones on the Vegetables tab. */
+  category?: StockCategory;
   name: string;
   unit: StockUnit;
   purchaseUnit: string;
@@ -1313,7 +1334,7 @@ export interface StockItem {
 export type StockItemInput = Pick<
   StockItem,
   "name" | "unit" | "purchaseUnit" | "purchaseFactor" | "reorderLevel" | "isActive"
-> & { category?: "ingredient" | "disposable" };
+> & { category?: StockCategory };
 
 export type StockMovementType =
   | "opening"

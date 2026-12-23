@@ -22,12 +22,22 @@ interface BillLine {
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
+ * The reason saved on every dish when its whole order is cancelled (or its paid bill is voided). The dishes are all
+ * marked cancelled so nothing of the order counts any more, but the invoice that was made for it keeps listing them.
+ */
+export const ORDER_CANCELLED_REASON = "order-cancelled";
+
+/**
  * The dishes that were on the bill. A dish refunded in full is cancelled with the reason "refunded" so the kitchen and
  * stock let go of it, but it was billed and its price is still in the invoice total, so it stays on the invoice (marked
- * with `refundLabel`). Dishes cancelled for any other reason were never charged and stay off.
+ * with `refundLabel`). The dishes of an order that was cancelled or voided after its invoice was made stay too, since
+ * the invoice (which keeps its number) still shows what it was for. Dishes cancelled for any other reason were never
+ * charged and stay off.
  */
 export function billedItems<T extends { status?: string; cancelReason?: string }>(items: T[]): T[] {
-  return items.filter((i) => i.status !== "cancelled" || i.cancelReason === "refunded");
+  return items.filter(
+    (i) => i.status !== "cancelled" || i.cancelReason === "refunded" || i.cancelReason === ORDER_CANCELLED_REASON
+  );
 }
 
 /** How many plates of a line have been refunded: all of them once the line was refunded in full. */

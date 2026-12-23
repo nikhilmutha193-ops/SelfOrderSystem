@@ -2,9 +2,7 @@ import { baseUnitPrice, mergeBillLines, priceBreakup, billedItems, refundLabel }
 import { freeLabel } from "./complimentaryLimits";
 import { refundInfoOf, refundTitleSuffix } from "./refundInfo";
 import dns from "dns/promises";
-import fs from "fs/promises";
 import net from "net";
-import path from "path";
 import { Response } from "express";
 import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
@@ -28,7 +26,7 @@ import {
   TextSize,
 } from "./printLayout";
 import { describeError, logger } from "./logger";
-import { putObject, UPLOADS_DIR } from "./objectStore";
+import { publicKeyFromUrl, putObject, readPublicFile } from "./objectStore";
 
 interface Column {
   text: string;
@@ -164,34 +162,75 @@ async function renderToPaper(
   res.end(pdf);
 }
 
-export async function resolveLogoBuffer(logoUrl?: string): Promise<Buffer | null> {
-  if (!logoUrl) return null;
+export interface LogoLoad {
+  buffer: Buffer | null;
+  /** Why there is no logo to print, in words the owner can act on; null when it loaded (or none is set). */
+  problem: string | null;
+}
+
+/** PNG and JPEG are the only pictures the PDF and the thermal printer can draw. */
+function imageKind(buffer: Buffer): "png" | "jpeg" | "webp" | "gif" | "svg" | "other" {
+  if (buffer.length > 8 && buffer.readUInt32BE(0) === 0x89504e47) return "png";
+  if (buffer.length > 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "jpeg";
+  const head = buffer.subarray(0, 16).toString("latin1");
+  if (head.startsWith("RIFF") && head.slice(8, 12) === "WEBP") return "webp";
+  if (head.startsWith("GIF8")) return "gif";
+  if (/<svg|<\?xml/i.test(buffer.subarray(0, 256).toString("utf8"))) return "svg";
+  return "other";
+}
+
+/**
+ * Loads the restaurant logo for invoices and kitchen tickets. A logo this server saved is read straight from storage
+ * (R2 or local disk); only a link to another site is downloaded. When it can't be used the reason is kept and logged,
+ * so a printout without its logo can be explained (Settings -> Invoice shows it).
+ */
+export async function loadLogo(logoUrl?: string): Promise<LogoLoad> {
+  if (!logoUrl) return { buffer: null, problem: null };
+  let buffer: Buffer | null = null;
+  let problem: string | null = null;
   try {
-    if (logoUrl.startsWith("/uploads/")) {
-      const filePath = path.join(UPLOADS_DIR, logoUrl.replace(/^\/uploads\//, ""));
-      if (path.relative(UPLOADS_DIR, filePath).startsWith("..")) return null;
-      return await fs.readFile(filePath);
-    }
-    if (/^https?:\/\//i.test(logoUrl)) {
-      if (!(await isPublicHttpUrl(logoUrl))) return null;
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5000);
-      try {
-        const response = await fetch(logoUrl, { signal: controller.signal, redirect: "error" });
-        if (!response.ok) return null;
-        const contentLength = Number(response.headers.get("content-length") || "0");
-        if (contentLength > MAX_LOGO_BYTES) return null;
-        const buffer = Buffer.from(await response.arrayBuffer());
-        if (buffer.byteLength > MAX_LOGO_BYTES) return null;
-        return buffer;
-      } finally {
-        clearTimeout(timeout);
+    buffer = await readPublicFile(logoUrl);
+    if (!buffer && publicKeyFromUrl(logoUrl)) problem = "the logo file is missing from storage: upload the logo again";
+    if (!buffer && !problem) {
+      if (!/^https?:\/\//i.test(logoUrl)) problem = "the logo link is not a picture address: upload the logo again";
+      else if (!(await isPublicHttpUrl(logoUrl))) problem = "the logo link points to a private or unknown address";
+      else {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 10000);
+        try {
+          const response = await fetch(logoUrl, { signal: controller.signal, redirect: "error" });
+          if (!response.ok) problem = `the logo link answered ${response.status}: upload the logo here instead`;
+          else {
+            const contentLength = Number(response.headers.get("content-length") || "0");
+            if (contentLength > MAX_LOGO_BYTES) problem = "the logo is larger than 5 MB";
+            else buffer = Buffer.from(await response.arrayBuffer());
+          }
+        } finally {
+          clearTimeout(timeout);
+        }
       }
     }
-  } catch {
-    // Logo failed to load (missing file, network error, unsupported format) - continue without it.
+  } catch (err) {
+    problem = `the logo could not be read (${err instanceof Error ? err.message : "unknown error"})`;
+    buffer = null;
   }
-  return null;
+  if (buffer && buffer.byteLength > MAX_LOGO_BYTES) {
+    problem = "the logo is larger than 5 MB";
+    buffer = null;
+  }
+  if (buffer) {
+    const kind = imageKind(buffer);
+    if (kind !== "png" && kind !== "jpeg") {
+      problem = `the logo is a ${kind === "other" ? "file type" : kind.toUpperCase()} picture that printers can't use: upload it as PNG or JPEG`;
+      buffer = null;
+    }
+  }
+  if (problem) logger.warn("logo: not printed", { logoUrl, problem });
+  return { buffer, problem };
+}
+
+export async function resolveLogoBuffer(logoUrl?: string): Promise<Buffer | null> {
+  return (await loadLogo(logoUrl)).buffer;
 }
 
 function drawLogo(doc: PDFKit.PDFDocument, logo: Buffer, x0: number, usableWidth: number): void {

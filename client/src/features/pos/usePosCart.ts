@@ -17,6 +17,8 @@ export interface SaveResult {
   kot: { round: number; tokenNumber?: number } | null;
   /** Dishes with no station: no KOT was made, they were marked served as the order was sent (plates). */
   servedDirect?: number;
+  /** The invoice of a bill that was reopened to take more dishes, made again (same number) once they were sent. */
+  invoice?: { number?: string; total: number };
 }
 
 const sameModifiers = (a: SelectedModifier[], b: SelectedModifier[]) =>
@@ -212,6 +214,8 @@ export function usePosCart() {
     let id = orderId;
     let kot: SaveResult["kot"] = null;
     let servedDirect = 0;
+    // Set when the bill had to be reopened for these dishes: it is made again after the kitchen has them.
+    let reopened = false;
     if (draft.length > 0) {
       const items = toOrderLines(draft);
       if (!id) {
@@ -237,13 +241,14 @@ export function usePosCart() {
       if (activeDetail?.order.status === "billed") {
         const ok = await confirmDialog({
           title: "The invoice is already made",
-          message: `Adding dishes reopens invoice ${activeDetail.order.invoiceNumber ?? ""}. It keeps its number and is made again when you bill.`,
+          message: `Adding dishes reopens invoice ${activeDetail.order.invoiceNumber ?? ""}. It keeps its number and is updated with the new dishes once the kitchen has them.`,
           confirmLabel: "Reopen and add dishes",
           cancelLabel: "Keep as it is",
           tone: "primary",
         });
         if (!ok) throw new Error("The dishes were not added: the invoice was left as it is.");
         await reopenBill.mutateAsync({ orderId: id, reason: "More dishes added at the counter" });
+        reopened = true;
       }
       await addItems.mutateAsync({ orderId: id, items });
       setDraft([]);
@@ -255,7 +260,17 @@ export function usePosCart() {
       if (result.round) kot = { round: result.round, tokenNumber: result.tokenNumber };
       servedDirect = result.servedDirect ?? 0;
     }
-    return { id, kot, servedDirect };
+    // The invoice is made again at once (same number, new total), so Settle and Print invoice use the new amount.
+    let invoice: SaveResult["invoice"];
+    if (reopened && send && id) {
+      try {
+        const billed = await generateBill.mutateAsync({ orderId: id });
+        if (billed.bill) invoice = { number: billed.invoiceNumber, total: billed.bill.grandTotal };
+      } catch {
+        // Still reopened: the cashier can press Bill, which says what is in the way.
+      }
+    }
+    return { id, kot, servedDirect, ...(invoice && { invoice }) };
   }
 
   async function bill(id: string): Promise<boolean> {

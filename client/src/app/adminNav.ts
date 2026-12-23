@@ -9,6 +9,7 @@ import {
   ClipboardPlus,
   Contact,
   IdCard,
+  KeyRound,
   CookingPot,
   DatabaseBackup,
   Globe,
@@ -334,6 +335,13 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         module: "admins",
         icon: UserCog,
         keywords: "staff permissions",
+      },
+      {
+        to: "/admin/sign-in-codes",
+        label: "Sign-in codes",
+        module: "admins",
+        icon: KeyRound,
+        keywords: "otp 2fa two step verification code login authorise",
       },
       {
         to: "/admin/backup",
