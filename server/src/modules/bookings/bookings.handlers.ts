@@ -20,7 +20,8 @@ export function registerBookingHandlers() {
     const time = formatSlotTime(booking.slotStart, resolveZone(restaurant?.timezone));
     await sendSms(
       booking.phone,
-      `Hi ${booking.customerName}, your table at ${restaurant?.name ?? "our restaurant"} is confirmed for ${booking.bookingDate} at ${time}. See you soon!`
+      `Hi ${booking.customerName}, your table at ${restaurant?.name ?? "our restaurant"} is confirmed for ${booking.bookingDate} at ${time}. See you soon!`,
+      restaurantId
     );
   });
 
@@ -31,7 +32,8 @@ export function registerBookingHandlers() {
     const what = status === "no_show" ? "was marked as a no-show" : "has been cancelled";
     await sendSms(
       booking.phone,
-      `Hi ${booking.customerName}, your booking at ${restaurant?.name ?? "our restaurant"} for ${booking.bookingDate} ${what}. Contact us if this doesn't seem right.`
+      `Hi ${booking.customerName}, your booking at ${restaurant?.name ?? "our restaurant"} for ${booking.bookingDate} ${what}. Contact us if this doesn't seem right.`,
+      restaurantId
     );
   });
 }

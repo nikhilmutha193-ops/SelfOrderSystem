@@ -3,7 +3,7 @@ import { Request, Response } from "express";
 import { getContext } from "../../core/context";
 import { parse } from "../../core/validate";
 import { asyncHandler } from "../../middleware/errorHandler";
-import { addMobileBody, codeParams, enabledBody, issueBody, masterKeyScopeBody, mobileParams, targetParams, testSendBody } from "./otp.schema";
+import { addMobileBody, codeParams, enabledBody, issueBody, masterKeyScopeBody, mobileParams, smsSettingsBody, targetParams, testSendBody } from "./otp.schema";
 import * as otp from "./otp.service";
 
 export const listUsers = asyncHandler(async (req: Request, res: Response) => {
@@ -56,4 +56,16 @@ export const removeMasterKey = asyncHandler(async (req: Request, res: Response) 
 
 export const revokeCode = asyncHandler(async (req: Request, res: Response) => {
   res.json(await otp.revokeCode(getContext(req), parse(codeParams, req.params).id));
+});
+
+export const smsSettings = asyncHandler(async (req: Request, res: Response) => {
+  res.json(await otp.getSmsSettings(getContext(req)));
+});
+
+export const saveSmsSettings = asyncHandler(async (req: Request, res: Response) => {
+  res.json(await otp.saveSmsSettings(getContext(req), parse(smsSettingsBody, req.body)));
+});
+
+export const removeSmsSettings = asyncHandler(async (req: Request, res: Response) => {
+  res.json(await otp.removeSmsSettings(getContext(req)));
 });

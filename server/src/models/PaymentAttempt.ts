@@ -13,6 +13,11 @@ export interface IPaymentAttempt {
   restaurantId: Types.ObjectId;
   orderId: Types.ObjectId;
   provider: "razorpay" | "paytm";
+  /** "checkout": the gateway's payment page. "qr": a Paytm UPI QR made for this bill (Settle dialog), settled as UPI. */
+  kind?: "checkout" | "qr";
+  /** The UPI text of a QR attempt (drawn as the QR), and when Paytm stops taking it. */
+  qrData?: string;
+  qrExpiresAt?: Date;
   gatewayOrderId: string;
   /** In paise, as the gateway counts it. */
   amount: number;
@@ -30,6 +35,9 @@ const paymentAttemptSchema = new Schema<IPaymentAttempt>(
     restaurantId: { type: Schema.Types.ObjectId, ref: "Restaurant", required: true },
     orderId: { type: Schema.Types.ObjectId, ref: "Order", required: true },
     provider: { type: String, enum: ["razorpay", "paytm"], default: "razorpay" },
+    kind: { type: String, enum: ["checkout", "qr"], default: "checkout" },
+    qrData: { type: String },
+    qrExpiresAt: { type: Date },
     gatewayOrderId: { type: String, required: true, unique: true },
     amount: { type: Number, required: true, min: 1 },
     currency: { type: String, enum: ["INR"], default: "INR" },

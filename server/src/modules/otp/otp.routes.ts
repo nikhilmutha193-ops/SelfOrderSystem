@@ -10,6 +10,9 @@ import {
   masterKeyStatus,
   removeMasterKey,
   removeMobile,
+  removeSmsSettings,
+  saveSmsSettings,
+  smsSettings,
   revokeCode,
   setEnabled,
   setMasterKeyScope,
@@ -35,5 +38,9 @@ otpRoutes.post("/test-send", testSend);
 otpRoutes.post("/master-key", makeMasterKey);
 otpRoutes.put("/master-key", setMasterKeyScope);
 otpRoutes.delete("/master-key", removeMasterKey);
+// Owner only (checked in the service): the Fast2SMS key and WhatsApp OTP ID, kept sealed and never sent back.
+otpRoutes.get("/sms-settings", smsSettings);
+otpRoutes.put("/sms-settings", saveSmsSettings);
+otpRoutes.delete("/sms-settings", removeSmsSettings);
 
 export default otpRoutes;

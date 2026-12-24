@@ -40,7 +40,7 @@ export async function sendBirthdayGreetingsForRestaurant(restaurant: {
       name: customer.name || "there",
       restaurant: restaurant.name,
     });
-    await sendSms(customer.phone, message);
+    await sendSms(customer.phone, message, restaurant._id.toString());
     customer.birthdayGreetedYear = year;
     await customer.save();
   }

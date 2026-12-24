@@ -133,16 +133,16 @@ describe("trySendSms", () => {
 });
 
 describe("sendWhatsappOtp", () => {
-  it("is set up only with both the key and the template id", () => {
+  it("is set up only with both the key and the template id", async () => {
     delete process.env.FAST2SMS_API_KEY;
     delete process.env.FAST2SMS_OTP_ID;
-    expect(whatsappOtpConfigured()).toBe(false);
+    expect(await whatsappOtpConfigured()).toBe(false);
     process.env.FAST2SMS_API_KEY = "test-key";
-    expect(whatsappOtpConfigured()).toBe(false);
+    expect(await whatsappOtpConfigured()).toBe(false);
     process.env.FAST2SMS_OTP_ID = "  ";
-    expect(whatsappOtpConfigured()).toBe(false);
+    expect(await whatsappOtpConfigured()).toBe(false);
     process.env.FAST2SMS_OTP_ID = "11111111";
-    expect(whatsappOtpConfigured()).toBe(true);
+    expect(await whatsappOtpConfigured()).toBe(true);
   });
 
   it("posts our own code to the OTP endpoint with a bare 10-digit number and the template id", async () => {

@@ -32,3 +32,9 @@ export async function onlinePaymentAvailable(restaurantId: string): Promise<bool
   if (!gateway?.enabled) return false;
   return gateway.provider === "paytm" ? paytmCredentialsOf(gateway) !== null : credentialsOf(gateway) !== null;
 }
+
+/** Whether staff can show a Paytm QR made for the bill in the Settle dialog: Paytm is the chosen, switched-on gateway. */
+export async function paytmQrAvailable(restaurantId: string): Promise<boolean> {
+  const gateway = await new PaymentsRepository(restaurantId).findGateway();
+  return !!gateway?.enabled && gateway.provider === "paytm" && paytmCredentialsOf(gateway) !== null;
+}

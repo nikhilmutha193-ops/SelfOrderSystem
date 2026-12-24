@@ -49,7 +49,17 @@ export class PaymentsRepository {
     ).sort({ createdAt: -1 });
   }
 
-  createAttempt(input: Pick<IPaymentAttempt, "orderId" | "gatewayOrderId" | "amount"> & { provider?: "razorpay" | "paytm" }) {
+  /** A Paytm QR for this order and amount that Paytm still takes for at least `until`, to show again instead of a new one. */
+  findLiveQr(orderId: Types.ObjectId, amount: number, until: Date) {
+    return PaymentAttempt.findOne(
+      this.scoped<IPaymentAttempt>({ orderId, amount, kind: "qr", status: "created", qrExpiresAt: { $gt: until } })
+    ).sort({ createdAt: -1 });
+  }
+
+  createAttempt(
+    input: Pick<IPaymentAttempt, "orderId" | "gatewayOrderId" | "amount"> &
+      Partial<Pick<IPaymentAttempt, "kind" | "qrData" | "qrExpiresAt">> & { provider?: "razorpay" | "paytm" }
+  ) {
     return PaymentAttempt.create({ provider: "razorpay", ...input, restaurantId: this.restaurantId, currency: "INR" });
   }
 

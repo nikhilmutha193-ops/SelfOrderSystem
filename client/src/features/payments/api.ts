@@ -4,6 +4,8 @@ import type {
   PaymentAttemptStatus,
   PaymentGatewaySettings,
   PaymentGatewaySettingsInput,
+  PaytmBillQr,
+  PaytmQrCheck,
 } from "../../lib/types";
 import { api } from "../../shared/api/client";
 
@@ -24,4 +26,7 @@ export const paymentsApi = {
     api.post<{ status: PaymentAttemptStatus }>("/payments/razorpay/confirm", input).then((res) => res.data),
   confirmPaytm: (orderId: string) =>
     api.post<{ status: PaymentAttemptStatus }>("/payments/paytm/confirm", { orderId }).then((res) => res.data),
+  paytmQr: (orderId: string) => api.post<PaytmBillQr>(`/payments/orders/${orderId}/paytm-qr`).then((res) => res.data),
+  checkPaytmQr: (gatewayOrderId: string) =>
+    api.post<PaytmQrCheck>("/payments/paytm/qr/check", { orderId: gatewayOrderId }).then((res) => res.data),
 };

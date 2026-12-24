@@ -53,3 +53,19 @@ export const issueBody = z.object({
 export type TargetParams = z.output<typeof targetParams>;
 export type IssueInput = z.output<typeof issueBody>;
 export type MobileParams = z.output<typeof mobileParams>;
+
+/** The owner's Fast2SMS settings: a blank or missing key keeps the saved one; an empty OTP ID removes it. */
+export const smsSettingsBody = z.object({
+  apiKey: z
+    .string({ error: "The API key must be text" })
+    .trim()
+    .max(200, { error: "That doesn't look like a Fast2SMS API key" })
+    .regex(/^[A-Za-z0-9]*$/, { error: "A Fast2SMS API key has only letters and digits" })
+    .optional(),
+  otpId: z
+    .string({ error: "The WhatsApp OTP ID must be text" })
+    .trim()
+    .max(100, { error: "That doesn't look like a WhatsApp OTP ID" })
+    .regex(/^[A-Za-z0-9_-]*$/, { error: "The WhatsApp OTP ID has only letters, digits, - and _" })
+    .optional(),
+});

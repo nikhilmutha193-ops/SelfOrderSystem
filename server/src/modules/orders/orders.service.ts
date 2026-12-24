@@ -27,7 +27,8 @@ import {
   StartTakeawayInput,
   UpdateOrderCustomerInput,
 } from "./orders.schema";
-import { onlinePaymentAvailable } from "../payments/gateway";
+import { billQrForPrint, qrValidTill } from "../payments/billQr";
+import { onlinePaymentAvailable, paytmQrAvailable } from "../payments/gateway";
 import { basePriceFor, packagingFor } from "../pricing/pricing";
 
 export interface KitchenSummary {
@@ -522,6 +523,11 @@ async function getOrderWithTotals(ctx: RequestContext, orderId: string, sortItem
       (order.status === "open" || order.status === "billed") && (!guestOnly || guestPay.online)
         ? await onlinePaymentAvailable(ctx.restaurantId)
         : false,
+    // Staff can show a Paytm QR made for the bill in the Settle dialog, which settles the bill by itself.
+    paytmQr:
+      ctx.auth.role === "admin" && (order.status === "open" || order.status === "billed")
+        ? await paytmQrAvailable(ctx.restaurantId)
+        : false,
     payment: {
       upiVpa: guestOnly && !guestPay.upiQr ? "" : (restaurant?.billingSettings?.upiVpa ?? ""),
       upiPayeeName: restaurant?.billingSettings?.upiPayeeName || restaurant?.name || "",
@@ -574,7 +580,13 @@ export async function getInvoicePdfData(ctx: RequestContext, orderId: string) {
   const restaurant = await repo.findRestaurant();
   if (!restaurant) throw new HttpError(404, "Restaurant not found");
   const totals = totalsForOrder(order, items, restaurant);
-  return { restaurant, order, items, totals };
+  // Staff printing an unpaid invoice with Paytm as the gateway get the Paytm QR made for this bill (it settles itself).
+  const qr =
+    ctx.auth.role === "admin"
+      ? await billQrForPrint(ctx.restaurantId, order, totals.grandTotal, restaurant.name)
+      : null;
+  const paytmQr = qr ? { link: qr.link, validTill: qrValidTill(qr.expiresAt, restaurant.timezone) } : null;
+  return { restaurant, order, items, totals, paytmQr };
 }
 
 export async function listOrderCoupons(ctx: RequestContext, orderId: string) {

@@ -309,6 +309,8 @@ export async function streamInvoicePdf(
     items: IOrderItem[];
     totals: InvoiceTotals;
     preview?: boolean;
+    /** A Paytm QR made for this bill (settles it by itself once paid), printed in place of the plain UPI QR. */
+    paytmQr?: { link: string; validTill: string } | null;
   }
 ) {
   const { restaurant, order, items, totals } = data;
@@ -322,17 +324,14 @@ export async function streamInvoicePdf(
 
   const logo = show.logo ? await resolveLogoBuffer(restaurant.logoUrl) : null;
   const upiVpa = restaurant.billingSettings?.upiVpa;
+  const qrLink =
+    data.paytmQr?.link ??
+    (upiVpa && order.invoiceNumber
+      ? upiPaymentLink(upiVpa, restaurant.billingSettings?.upiPayeeName || restaurant.name, totals.grandTotal, order.invoiceNumber)
+      : null);
   const upiQr =
-    show.upiQr && order.status === "billed" && upiVpa && order.invoiceNumber && totals.grandTotal > 0
-      ? await QRCode.toBuffer(
-          upiPaymentLink(
-            upiVpa,
-            restaurant.billingSettings?.upiPayeeName || restaurant.name,
-            totals.grandTotal,
-            order.invoiceNumber
-          ),
-          { margin: 1, width: 240 }
-        )
+    show.upiQr && order.status === "billed" && qrLink && order.invoiceNumber && totals.grandTotal > 0
+      ? await QRCode.toBuffer(qrLink, { margin: 1, width: 240 })
       : null;
 
   // The same dish at the same price is one line, even when it was ordered in several rounds.
@@ -680,6 +679,12 @@ export async function streamInvoicePdf(
           width: usableWidth,
           align: "center",
         });
+        if (data.paytmQr) {
+          doc.fontSize(fz("footer", 8)).text(`QR valid till ${data.paytmQr.validTill}`, x0, doc.y, {
+            width: usableWidth,
+            align: "center",
+          });
+        }
       }
 
       doc.moveDown(0.3);

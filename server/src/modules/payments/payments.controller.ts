@@ -56,3 +56,15 @@ export const razorpayWebhook = asyncHandler(async (req: Request, res: Response) 
     await payments.handleWebhook(req.restaurantId, req.rawBody, req.headers["x-razorpay-signature"], req.body ?? {})
   );
 });
+
+/** A Paytm UPI QR made for what the order owes now (Settle dialog). */
+export const startPaytmQr = asyncHandler(async (req: Request, res: Response) => {
+  const { orderId } = parse(orderIdParams, req.params);
+  res.status(201).json(await payments.startPaytmQr(getContext(req), orderId));
+});
+
+/** Whether the bill's Paytm QR was paid; settles the bill when it was. */
+export const checkPaytmQr = asyncHandler(async (req: Request, res: Response) => {
+  const { orderId } = parse(confirmPaytmSchema, req.body);
+  res.json(await payments.checkPaytmQr(getContext(req), orderId));
+});

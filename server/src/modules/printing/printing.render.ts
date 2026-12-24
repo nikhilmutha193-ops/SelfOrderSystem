@@ -145,6 +145,8 @@ export interface BillTicket {
   tokenText?: string;
   totals: InvoiceTotals;
   upiLink?: string | null;
+  /** Set when `upiLink` is a Paytm QR made for this bill: when Paytm stops taking it ("10:45 pm"). */
+  upiValidTill?: string | null;
   /** The restaurant logo, already shrunk for this paper; printed at the top when the invoice layout shows it. */
   logo?: Bitmap | null;
   paperWidth: 58 | 80;
@@ -281,7 +283,9 @@ export function renderBill(ticket: BillTicket): Buffer {
   // Nothing to pay (every dish complimentary): no payment QR.
   if (show.upiQr && ticket.upiLink && order.status === "billed" && totals.grandTotal > 0) {
     p.divider().align("center").line(`Scan to pay Rs.${money(totals.grandTotal)}`);
-    p.image(qrBitmap(ticket.upiLink, ticket.paperWidth === 58 ? 240 : 300)).align("left");
+    p.image(qrBitmap(ticket.upiLink, ticket.paperWidth === 58 ? 240 : 300));
+    if (ticket.upiValidTill) p.line(`QR valid till ${ticket.upiValidTill}`);
+    p.align("left");
   }
 
   const terms = restaurant.invoiceSettings?.termsText;

@@ -2,7 +2,7 @@ import { HydratedDocument } from "mongoose";
 
 import { RequestContext } from "../../core/context";
 import { IAdmin } from "../../models/Admin";
-import { IPaymentAttempt, PaymentAttemptStatus } from "../../models/PaymentAttempt";
+import PaymentAttempt, { IPaymentAttempt, PaymentAttemptStatus } from "../../models/PaymentAttempt";
 import { writeAudit } from "../../utils/audit";
 import { HttpError } from "../../utils/httpError";
 import { describeError, logger } from "../../utils/logger";
@@ -10,6 +10,8 @@ import { openSecret, sealSecret } from "../../utils/secretBox";
 import { settleOrder } from "../orders/orders.billing";
 import { getOrder, getOwnedOrder } from "../orders/orders.service";
 import { credentialsOf, paytmCredentialsOf } from "./gateway";
+import QRCode from "qrcode";
+
 import {
   checkPaytmKeys,
   fetchPaytmStatus,
@@ -19,6 +21,7 @@ import {
   paytmHost,
   PaytmCredentials,
 } from "./paytm";
+import { makeQrAttempt } from "./billQr";
 import { PaymentsRepository } from "./payments.repository";
 import { ConfirmCheckoutInput, ConfirmPaytmInput, GatewaySettingsInput } from "./payments.schema";
 import {
@@ -35,6 +38,7 @@ import {
 type AttemptDoc = HydratedDocument<IPaymentAttempt>;
 
 const NOT_SET_UP = "Online payment isn't set up. Please pay at the counter.";
+const NOT_YET = "The payment hasn't gone through yet";
 // A checkout the guest closed can be reopened for a while instead of creating another gateway order.
 const REUSE_CHECKOUT_MS = 30 * 60 * 1000;
 
@@ -326,7 +330,10 @@ async function razorpayVerified(creds: RazorpayCredentials, attempt: AttemptDoc,
 /** Paytm's own status for the order: it must be a success, for exactly the amount asked, on this order. */
 async function paytmVerified(creds: PaytmCredentials, attempt: AttemptDoc): Promise<Verified> {
   const status = await fetchPaytmStatus(creds, attempt.gatewayOrderId);
-  if (status.resultStatus === "PENDING") throw new HttpError(409, "The payment hasn't gone through yet");
+  // Nothing yet (a QR not scanned yet has no record at Paytm) or still in progress.
+  if (status.resultStatus === "PENDING" || status.resultStatus === "NO_RECORD_FOUND") {
+    throw new HttpError(409, NOT_YET);
+  }
   if (status.resultStatus !== "TXN_SUCCESS") {
     throw new HttpError(409, status.resultMsg ? `The payment didn't go through: ${status.resultMsg}` : "The payment didn't go through");
   }
@@ -378,7 +385,8 @@ async function completePayment(
   }
   try {
     await settleOrder(ctx, order._id.toString(), {
-      payments: [{ method: "online", amount: rupees, reference: payment.id }],
+      // A QR made for the bill is a UPI payment; a checkout may be card, net banking or a wallet too.
+      payments: [{ method: attempt.kind === "qr" ? "upi" : "online", amount: rupees, reference: payment.id }],
     });
   } catch (err) {
     logger.error("payments: settling after online payment failed", { paymentId: payment.id, ...describeError(err) });
@@ -389,7 +397,105 @@ async function completePayment(
   return { status: "paid" };
 }
 
+async function qrAnswer(attempt: AttemptDoc) {
+  return {
+    gatewayOrderId: attempt.gatewayOrderId,
+    amount: attempt.amount,
+    expiresAt: attempt.qrExpiresAt!,
+    // Drawn here from Paytm's UPI text, so the picture is the same on the till and on any screen.
+    image: await QRCode.toDataURL(attempt.qrData!, { margin: 1, width: 320 }),
+  };
+}
+
+/**
+ * A Paytm UPI QR for what the order owes now, for the Settle dialog (staff only). The guest scans it with any UPI app;
+ * the bill is settled by itself once Paytm says it was paid (`checkPaytmQr`, or Paytm's own notice). A QR made in the
+ * last minutes for the same amount is shown again; a changed amount gets a new one.
+ */
+export async function startPaytmQr(ctx: RequestContext, orderId: string) {
+  if (ctx.auth.role !== "admin") throw new HttpError(403, "Only staff can show a payment QR");
+  const repo = new PaymentsRepository(ctx.restaurantId);
+  const order = await checkoutTarget(ctx, orderId, repo);
+  const creds = await requirePaytm(repo, { enabled: true });
+  const { totals, items } = await getOrder(ctx, orderId);
+  if (!items.some((i) => i.status !== "cancelled")) throw new HttpError(409, "Add something to the order first");
+  const amount = toPaise(totals.grandTotal);
+  if (amount < 100) throw new HttpError(409, "There is nothing to pay");
+
+  const live = await repo.findLiveQr(order._id, amount, new Date(Date.now() + 60_000));
+  if (live) return qrAnswer(live);
+
+  const restaurant = await repo.findRestaurantName();
+  const attempt = await makeQrAttempt(repo, creds, order._id, amount, restaurant?.name);
+  await writeAudit(
+    ctx,
+    "payments.qr",
+    `Showed a Paytm QR for ₹${(amount / 100).toFixed(2)} on ${order.invoiceNumber ? `bill ${order.invoiceNumber}` : `the order for ${order.customerName || "a guest"}`}`
+  );
+  return qrAnswer(attempt);
+}
+
+/**
+ * Asks Paytm whether a bill's QR was paid, and settles the bill when it was (as UPI, received by "Paytm", the Paytm
+ * transaction id as the reference). "waiting" until then, "expired" once Paytm no longer takes it.
+ */
+export async function checkPaytmQr(ctx: RequestContext, gatewayOrderId: string) {
+  const repo = new PaymentsRepository(ctx.restaurantId);
+  const attempt = await repo.findAttempt(gatewayOrderId);
+  if (!attempt || attempt.provider !== "paytm" || attempt.kind !== "qr") throw new HttpError(404, "Payment not found");
+  await getOwnedOrder(ctx, attempt.orderId.toString());
+  const creds = await requirePaytm(repo, { enabled: false });
+  try {
+    const result = await completePayment(ctx.restaurantId, attempt, attempt.gatewayOrderId, () =>
+      paytmVerified(creds, attempt)
+    );
+    return { status: result.status, message: null as string | null };
+  } catch (err) {
+    if (!(err instanceof HttpError) || err.status !== 409) throw err;
+    // Not paid (yet): a failed try by the guest is not the end, they can scan again until the QR expires.
+    const expired = !!attempt.qrExpiresAt && attempt.qrExpiresAt.getTime() < Date.now();
+    return { status: expired ? ("expired" as const) : ("waiting" as const), message: err.message === NOT_YET ? null : err.message };
+  }
+}
+
 /** Online payments that were taken but couldn't settle their order by themselves (last 30 days). */
 export async function listAttention(ctx: RequestContext) {
   return new PaymentsRepository(ctx.restaurantId).findNeedingAttention(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000));
+}
+
+/**
+ * Asks Paytm about every bill QR that may still be paid (made in the last minutes and not settled), so a QR printed on
+ * an invoice settles its bill even when no Settle dialog is open and Paytm's notice is not set up. Run every 20 s by the
+ * long-running server (`initPaytmQrWatcher`); a failure for one QR never stops the others.
+ */
+export async function watchPaytmQrs(now = new Date()): Promise<number> {
+  const open = await PaymentAttempt.find({
+    kind: "qr",
+    provider: "paytm",
+    status: "created",
+    qrExpiresAt: { $gt: new Date(now.getTime() - 5 * 60_000) },
+  }).limit(50);
+  let settled = 0;
+  for (const attempt of open) {
+    const restaurantId = attempt.restaurantId.toString();
+    try {
+      const creds = paytmCredentialsOf(await new PaymentsRepository(restaurantId).findGateway());
+      if (!creds) continue;
+      const result = await completePayment(restaurantId, attempt, attempt.gatewayOrderId, () => paytmVerified(creds, attempt));
+      if (result.status === "paid") settled += 1;
+    } catch (err) {
+      if (err instanceof HttpError && err.status < 500) continue; // not paid yet
+      logger.error("payments: checking a Paytm QR failed", { gatewayOrderId: attempt.gatewayOrderId, ...describeError(err) });
+    }
+  }
+  return settled;
+}
+
+let watcher: NodeJS.Timeout | null = null;
+
+export function initPaytmQrWatcher(): void {
+  if (watcher) return;
+  watcher = setInterval(() => {
+    watchPaytmQrs().catch((err) => logger.error("payments: Paytm QR watcher failed", describeError(err)));
+  }, 20_000);
 }

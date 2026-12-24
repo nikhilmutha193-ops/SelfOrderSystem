@@ -28,7 +28,9 @@ import {
   smsRecentlyFailed,
 } from "../../utils/otp";
 import { customerPhone } from "../../utils/phone";
-import { sendWhatsappOtp, trySendSms, whatsappOtpConfigured } from "../../utils/sms";
+import SmsConfig from "../../models/SmsConfig";
+import { sealSecret } from "../../utils/secretBox";
+import { checkFast2smsKey, clearSmsKeyCache, sendWhatsappOtp, smsKeys, trySendSms, whatsappOtpConfigured } from "../../utils/sms";
 import type { IssueInput, MobileParams, TargetParams } from "./otp.schema";
 import { OtpRepository } from "./otp.repository";
 
@@ -222,10 +224,10 @@ export async function listUsers(ctx: RequestContext) {
     serverSwitchedOff: otpDisabled(),
     maxActiveCodes: MAX_ACTIVE_CODES,
     maxMobiles: MAX_MOBILES,
-    /** Texting needs the SMS key (`FAST2SMS_API_KEY`); without it a mobile number is kept but nothing is sent. */
-    smsConfigured: Boolean(process.env.FAST2SMS_API_KEY),
-    /** With the WhatsApp template id set too (`FAST2SMS_OTP_ID`), codes go out on WhatsApp first and as a text when that fails. */
-    whatsappConfigured: whatsappOtpConfigured(),
+    /** Texting needs a Fast2SMS key (saved in Text message settings, or FAST2SMS_API_KEY); without it nothing is sent. */
+    smsConfigured: Boolean((await smsKeys(ctx.restaurantId)).apiKey),
+    /** With the WhatsApp OTP id set too, codes go out on WhatsApp first and as a text when that fails. */
+    whatsappConfigured: await whatsappOtpConfigured(ctx.restaurantId),
   };
 }
 
@@ -863,6 +865,7 @@ export async function sendSignInCode(
       continue;
     }
     const { way, detail, requestId } = await deliverCode(
+      restaurantId,
       contact.mobile,
       made.code,
       `${made.display} is your sign-in code${restaurant?.name ? ` for ${restaurant.name}` : ""}. It works once and expires in ${SMS_CODE_MINUTES} minutes. Do not share it with anyone.`
@@ -906,17 +909,18 @@ export async function sendSignInCode(
  * answered, so the audit log can say why.
  */
 async function deliverCode(
+  restaurantId: string,
   mobile: string,
   code: string,
   textMessage: string
 ): Promise<{ way: SentWay | null; detail: string; requestId?: string }> {
   const reasons: string[] = [];
-  if (whatsappOtpConfigured()) {
-    const whatsapp = await sendWhatsappOtp(mobile, code, SMS_CODE_MINUTES);
+  if (await whatsappOtpConfigured(restaurantId)) {
+    const whatsapp = await sendWhatsappOtp(mobile, code, SMS_CODE_MINUTES, restaurantId);
     if (whatsapp.ok) return { way: "whatsapp", detail: "", requestId: whatsapp.requestId };
     reasons.push(`WhatsApp: ${whatsapp.detail}`);
   }
-  const text = await trySendSms(mobile, textMessage);
+  const text = await trySendSms(mobile, textMessage, restaurantId);
   if (text.ok) return { way: "sms", detail: "", requestId: text.requestId };
   reasons.push(reasons.length > 0 ? `text: ${text.detail}` : text.detail);
   return { way: null, detail: reasons.join("; ") };
@@ -946,10 +950,11 @@ export async function testSend(ctx: RequestContext, mobile: string, via: SentWay
   const restaurant = await Restaurant.findById(ctx.restaurantId).select("name");
   const outcome =
     via === "whatsapp"
-      ? await sendWhatsappOtp(number, generateCode(), SMS_CODE_MINUTES)
+      ? await sendWhatsappOtp(number, generateCode(), SMS_CODE_MINUTES, ctx.restaurantId)
       : await trySendSms(
           number,
-          `Test message${restaurant?.name ? ` from ${restaurant.name}` : ""}: sign-in codes can be texted to this number. No code is needed.`
+          `Test message${restaurant?.name ? ` from ${restaurant.name}` : ""}: sign-in codes can be texted to this number. No code is needed.`,
+          ctx.restaurantId
         );
   await writeAudit(
     ctx,
@@ -1001,4 +1006,65 @@ export async function recordWrongCode(restaurantId: string, admin: IAdmin) {
     "auth.otp.failed",
     `${admin.username} typed a wrong or expired code at the second sign-in step`
   );
+}
+
+/** The Fast2SMS settings for the owner's Text message settings card: where each comes from, never the key itself. */
+export async function getSmsSettings(ctx: RequestContext) {
+  const issuer = await issuerOf(ctx, new OtpRepository(ctx.restaurantId));
+  if (!issuer.isOwner) throw new HttpError(403, "Only the owner can see the text message settings");
+  const saved = await SmsConfig.findOne({ restaurantId: ctx.restaurantId }).lean();
+  const keys = await smsKeys(ctx.restaurantId);
+  return {
+    /** Which key sends texts: the one saved here, the server's FAST2SMS_API_KEY, or none. */
+    source: keys.source,
+    otpIdSource: keys.otpIdSource,
+    savedKey: !!saved?.apiKeyEnc,
+    keyLast4: saved?.keyLast4 ?? "",
+    otpId: saved?.otpId ?? "",
+    serverKeySet: Boolean((process.env.FAST2SMS_API_KEY ?? "").trim()),
+    serverOtpIdSet: Boolean((process.env.FAST2SMS_OTP_ID ?? "").trim()),
+    updatedByName: saved?.updatedByName ?? "",
+    updatedAt: saved?.updatedAt ?? null,
+  };
+}
+
+/**
+ * Saves the Fast2SMS key (sealed, checked with Fast2SMS's wallet balance call first, which sends nothing) and the
+ * WhatsApp OTP id. A blank key keeps the saved one; a key Fast2SMS clearly refuses is not saved (400). Owner only.
+ */
+export async function saveSmsSettings(ctx: RequestContext, input: { apiKey?: string; otpId?: string }) {
+  const issuer = await issuerOf(ctx, new OtpRepository(ctx.restaurantId));
+  if (!issuer.isOwner) throw new HttpError(403, "Only the owner can change the text message settings");
+  const current = await SmsConfig.findOne({ restaurantId: ctx.restaurantId });
+  const apiKey = input.apiKey?.trim() ?? "";
+  if (!apiKey && !current?.apiKeyEnc && input.otpId === undefined) {
+    throw new HttpError(400, "Enter the Fast2SMS API key");
+  }
+  let check: { ok: boolean; balance?: string; detail: string } | null = null;
+  if (apiKey) {
+    const result = await checkFast2smsKey(apiKey);
+    if (result.rejected) throw new HttpError(400, `Fast2SMS refused this key: ${result.detail}`);
+    check = { ok: result.ok, balance: result.balance, detail: result.detail };
+  }
+  const changes: Record<string, unknown> = { updatedById: issuer._id, updatedByName: issuer.username };
+  if (apiKey) Object.assign(changes, { apiKeyEnc: sealSecret(apiKey), keyLast4: apiKey.slice(-4) });
+  if (input.otpId !== undefined) changes.otpId = input.otpId.trim();
+  await SmsConfig.updateOne({ restaurantId: ctx.restaurantId }, { $set: changes }, { upsert: true });
+  clearSmsKeyCache();
+  const parts = [
+    apiKey ? `the Fast2SMS API key (ending ${apiKey.slice(-4)})` : "",
+    input.otpId !== undefined ? (input.otpId.trim() ? "the WhatsApp OTP ID" : "removed the WhatsApp OTP ID") : "",
+  ].filter(Boolean);
+  await writeAudit(ctx, "auth.otp.smskey", `Saved ${parts.join(" and ") || "the text message settings"} in Text message settings`);
+  return { ...(await getSmsSettings(ctx)), check };
+}
+
+/** Removes what was saved here; the server's FAST2SMS_API_KEY / FAST2SMS_OTP_ID (if set) are used again. Owner only. */
+export async function removeSmsSettings(ctx: RequestContext) {
+  const issuer = await issuerOf(ctx, new OtpRepository(ctx.restaurantId));
+  if (!issuer.isOwner) throw new HttpError(403, "Only the owner can change the text message settings");
+  await SmsConfig.deleteOne({ restaurantId: ctx.restaurantId });
+  clearSmsKeyCache();
+  await writeAudit(ctx, "auth.otp.smskey", "Removed the Fast2SMS key and WhatsApp OTP ID saved in Text message settings");
+  return getSmsSettings(ctx);
 }

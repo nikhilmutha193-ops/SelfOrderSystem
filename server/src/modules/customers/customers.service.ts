@@ -506,11 +506,11 @@ export async function deleteSmsTemplate(ctx: RequestContext, id: string) {
 
 // Sends in small concurrent batches rather than all at once (to stay polite to the SMS provider)
 // or one at a time (which could take minutes for a large list).
-async function sendInBatches(recipients: { phone: string }[], message: string): Promise<number> {
+async function sendInBatches(recipients: { phone: string }[], message: string, restaurantId: string): Promise<number> {
   let sent = 0;
   for (let i = 0; i < recipients.length; i += CAMPAIGN_CONCURRENCY) {
     const batch = recipients.slice(i, i + CAMPAIGN_CONCURRENCY);
-    const results = await Promise.all(batch.map((r) => sendSms(r.phone, message)));
+    const results = await Promise.all(batch.map((r) => sendSms(r.phone, message, restaurantId)));
     sent += results.filter(Boolean).length;
   }
   return sent;
@@ -521,7 +521,7 @@ export async function sendSmsCampaign(ctx: RequestContext, input: SendCampaignIn
   const recipients = await repo.listConsented();
   if (recipients.length === 0) throw new HttpError(400, "No customers have agreed to receive offers yet");
 
-  const sentCount = await sendInBatches(recipients, input.message);
+  const sentCount = await sendInBatches(recipients, input.message, ctx.restaurantId);
   const record = await repo.createSmsCampaign({
     message: input.message,
     recipientCount: recipients.length,

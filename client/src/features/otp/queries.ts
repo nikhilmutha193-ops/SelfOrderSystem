@@ -7,6 +7,7 @@ export const otpKeys = {
   users: ["otp", "users"] as const,
   codes: (kind: OtpKind, id: string) => ["otp", "codes", kind, id] as const,
   masterKey: ["otp", "master-key"] as const,
+  smsSettings: ["otp", "sms-settings"] as const,
 };
 
 export const useOtpUsers = () => useQuery({ queryKey: otpKeys.users, queryFn: otpApi.users });
@@ -17,6 +18,10 @@ export const useOtpCodes = (kind: OtpKind, id: string, enabled: boolean) =>
 /** The owner's master key status. Only the owner may ask (everyone else gets a 403), so it is asked for only when `enabled`. */
 export const useMasterKey = (enabled: boolean) =>
   useQuery({ queryKey: otpKeys.masterKey, queryFn: otpApi.masterKey, enabled });
+
+/** The owner's Fast2SMS settings (owner only, like the master key). */
+export const useSmsSettings = (enabled: boolean) =>
+  useQuery({ queryKey: otpKeys.smsSettings, queryFn: otpApi.smsSettings, enabled });
 
 function useOtpMutation<TVars, TData>(fn: (vars: TVars) => Promise<TData>) {
   const queryClient = useQueryClient();
@@ -63,3 +68,8 @@ export const useRevokeCode = () => useOtpMutation((codeId: string) => otpApi.rev
 /** The owner's test message (WhatsApp or text) to see what Fast2SMS answers. Sends nothing that signs anyone in. */
 export const useTestSend = () =>
   useMutation({ mutationFn: (v: { mobile: string; via: "whatsapp" | "sms" }) => otpApi.testSend(v.mobile, v.via) });
+
+export const useSaveSmsSettings = () =>
+  useOtpMutation((body: { apiKey?: string; otpId?: string }) => otpApi.saveSmsSettings(body));
+
+export const useRemoveSmsSettings = () => useOtpMutation(() => otpApi.removeSmsSettings());

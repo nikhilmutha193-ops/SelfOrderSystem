@@ -1,6 +1,7 @@
 import app from "./app";
 import { connectDb } from "./config/db";
 import { initAuditArchiveScheduler } from "./modules/audit/audit.scheduler";
+import { initPaytmQrWatcher } from "./modules/payments/payments.service";
 import { initBackupScheduler } from "./utils/backupScheduler";
 import { initBirthdaySmsScheduler } from "./utils/birthdaySmsScheduler";
 import { describeError, logger } from "./utils/logger";
@@ -16,6 +17,7 @@ connectDb()
     initAuditArchiveScheduler();
     initTableReleaseScheduler();
     initBirthdaySmsScheduler();
+    initPaytmQrWatcher();
     // Makes sure this restaurant's folders exist in storage (best effort, and safe to repeat).
     ensureStorageFolders().catch((err) => logger.warn("Could not create storage folders", describeError(err)));
   })

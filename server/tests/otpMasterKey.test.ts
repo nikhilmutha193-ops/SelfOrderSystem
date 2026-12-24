@@ -13,6 +13,14 @@ vi.mock("../src/utils/sms", () => {
     return true;
   };
   return {
+    smsKeys: async () => ({
+      apiKey: process.env.FAST2SMS_API_KEY ?? "",
+      otpId: "",
+      source: process.env.FAST2SMS_API_KEY ? "env" : "none",
+      otpIdSource: "none",
+    }),
+    checkFast2smsKey: async () => ({ ok: true, rejected: false, detail: "" }),
+    clearSmsKeyCache: () => undefined,
     sendSms: text,
     trySendSms: async (phone: string, message: string) => ({ ok: await text(phone, message), detail: "" }),
     // WhatsApp is not set up on this pretend server: codes go out as texts.

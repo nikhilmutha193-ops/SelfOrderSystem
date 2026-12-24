@@ -17,6 +17,7 @@ import { kotTicketKey, kotTicketLabel } from "../../utils/kotGroups";
 import { renderBill, renderKot, renderTestPage } from "./printing.render";
 import { MAX_ATTEMPTS, PrintingRepository } from "./printing.repository";
 import { PrinterInput } from "./printing.schema";
+import { billQrForPrint, qrValidTill } from "../payments/billQr";
 
 const PAIRING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const PAIRING_MINUTES = 15;
@@ -316,6 +317,8 @@ export async function enqueueBill(restaurantId: string, orderId: string | Types.
           tn: order.invoiceNumber,
         }).toString()}`
       : null;
+  // With Paytm as the gateway the QR is the one made for this bill, which settles it by itself once paid.
+  const paytm = order.invoiceNumber ? await billQrForPrint(restaurantId, order, totals.grandTotal, restaurant.name) : null;
   const label = await orderLabel(repo, order);
 
   // The logo is read once and shrunk for each paper width that needs it.
@@ -340,7 +343,8 @@ export async function enqueueBill(restaurantId: string, orderId: string | Types.
         items,
         tokenText: restaurant.serviceFlow === "cafe" ? orderTokenText(items) : "",
         totals,
-        upiLink,
+        upiLink: paytm?.link ?? upiLink,
+        upiValidTill: paytm ? qrValidTill(paytm.expiresAt, restaurant.timezone) : null,
         logo: logoFor(slipWidth(restaurant.invoiceSettings?.paperSize, printer)),
         openDrawer:
           order.status === "closed" &&

@@ -108,7 +108,30 @@ export interface MasterKeyStatus {
   useCount: number;
 }
 
+/** The owner's Fast2SMS settings: where the key in use comes from, never the key itself. */
+export interface SmsSettings {
+  /** Which key sends texts: saved here ("admin"), the server's FAST2SMS_API_KEY ("env"), or none. */
+  source: "admin" | "env" | "none";
+  otpIdSource: "admin" | "env" | "none";
+  savedKey: boolean;
+  keyLast4: string;
+  otpId: string;
+  serverKeySet: boolean;
+  serverOtpIdSet: boolean;
+  updatedByName: string;
+  updatedAt: string | null;
+}
+
+export interface SmsSaveResult extends SmsSettings {
+  /** What Fast2SMS's balance check said about a new key (null when the key was not changed). */
+  check: { ok: boolean; balance?: string; detail: string } | null;
+}
+
 export const otpApi = {
+  smsSettings: () => api.get<SmsSettings>("/otp/sms-settings").then((res) => res.data),
+  saveSmsSettings: (body: { apiKey?: string; otpId?: string }) =>
+    api.put<SmsSaveResult>("/otp/sms-settings", body).then((res) => res.data),
+  removeSmsSettings: () => api.delete<SmsSettings>("/otp/sms-settings").then((res) => res.data),
   users: () => api.get<OtpUsers>("/otp/users").then((res) => res.data),
   /** The owner's test message: one WhatsApp message or text to a number, with what Fast2SMS answered. */
   testSend: (mobile: string, via: "whatsapp" | "sms") =>

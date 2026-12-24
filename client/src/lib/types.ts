@@ -647,6 +647,8 @@ export interface OrderDetailResponse {
   dineInPayment?: DineInPayment;
   /** The guest can pay this order online (Razorpay is set up and the order is unpaid). */
   onlinePayment?: boolean;
+  /** Staff only: a Paytm UPI QR made for this bill can be shown in the Settle dialog (it settles the bill by itself). */
+  paytmQr?: boolean;
   /** Pay options the owner allows a guest to see (counter payment note). */
   payOptions?: { counter: boolean };
   payment?: { upiVpa: string; upiPayeeName: string };
@@ -1903,6 +1905,21 @@ export interface PaytmOnlineCheckout {
 export type OnlineCheckout = RazorpayOnlineCheckout | PaytmOnlineCheckout;
 
 export type PaymentAttemptStatus = "created" | "processing" | "paid" | "mismatch" | "duplicate";
+
+/** A Paytm UPI QR made for one bill: the picture to show, the amount in paise and when Paytm stops taking it. */
+export interface PaytmBillQr {
+  gatewayOrderId: string;
+  amount: number;
+  expiresAt: string;
+  image: string;
+}
+
+/** What Paytm says about a bill's QR: paid (the bill is settled), still waiting, or expired. */
+export interface PaytmQrCheck {
+  status: PaymentAttemptStatus | "waiting" | "expired";
+  /** Why the guest's last try failed, when it did. */
+  message: string | null;
+}
 
 export interface PaymentAttempt {
   _id: string;

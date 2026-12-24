@@ -3,12 +3,14 @@ import { Router } from "express";
 import { requireAuth, requireModule } from "../../middleware/auth";
 import {
   confirmCheckout,
+  checkPaytmQr,
   confirmPaytm,
   getSettings,
   listAttention,
   paytmWebhook,
   razorpayWebhook,
   startCheckout,
+  startPaytmQr,
   updateSettings,
 } from "./payments.controller";
 
@@ -21,6 +23,9 @@ router.get("/attention", requireAuth("admin"), requireModule("orders"), listAtte
 router.post("/orders/:orderId/checkout", requireAuth("table", "admin"), requireModule("orders"), startCheckout);
 router.post("/razorpay/confirm", requireAuth("table", "admin"), requireModule("orders"), confirmCheckout);
 router.post("/paytm/confirm", requireAuth("table", "admin"), requireModule("orders"), confirmPaytm);
+// Staff show a Paytm UPI QR made for the bill; the till asks every few seconds whether it was paid.
+router.post("/orders/:orderId/paytm-qr", requireAuth("admin"), requireModule("orders"), startPaytmQr);
+router.post("/paytm/qr/check", requireAuth("admin"), requireModule("orders"), checkPaytmQr);
 // Called by Paytm: it only names the order, and the server asks Paytm for the real status (see handlePaytmWebhook).
 router.post("/paytm/webhook", paytmWebhook);
 // Called by Razorpay, authenticated by its signature (see payments.service handleWebhook).

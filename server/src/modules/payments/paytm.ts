@@ -51,14 +51,19 @@ interface PaytmResponse<B> {
   body?: B & { resultInfo?: { resultStatus?: string; resultCode?: string; resultMsg?: string } };
 }
 
-async function call<B>(creds: PaytmCredentials, path: string, body: object): Promise<PaytmResponse<B>> {
+async function call<B>(
+  creds: PaytmCredentials,
+  path: string,
+  body: object,
+  head: Record<string, string> = {}
+): Promise<PaytmResponse<B>> {
   const payload = JSON.stringify(body);
   let res: Response;
   try {
     res = await fetch(`${HOSTS[creds.environment]}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ body, head: { signature: generateSignature(payload, creds.merchantKey) } }),
+      body: JSON.stringify({ body, head: { ...head, signature: generateSignature(payload, creds.merchantKey) } }),
       signal: AbortSignal.timeout(15_000),
     });
   } catch (err) {
@@ -154,4 +159,63 @@ export function paytmAmountToPaise(value: unknown): number {
 /** A unique order id Paytm accepts (letters and digits, up to 50). */
 export function newPaytmOrderId(): string {
   return `PTM${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+}
+
+export interface PaytmQr {
+  /** The UPI text to draw as the QR (any UPI app pays it, for exactly this amount). */
+  qrData: string;
+  qrCodeId?: string;
+}
+
+/** Paytm keeps a dynamic QR payable for 10 minutes unless the merchant has agreed longer with Paytm. */
+export const PAYTM_QR_MINUTES = 10;
+
+/**
+ * Makes a Paytm UPI QR for one order and amount (Paytm's Create Dynamic QR, `/paymentservices/qr/create`). The payment
+ * is then checked with the Transaction Status API on the same order id, like a Checkout payment. Amount is in rupees.
+ * `posId` names the counter; Paytm refuses a second QR on a counter id in some setups (QR_1019), so the caller retries
+ * with a counter id of its own.
+ */
+export async function createPaytmQr(
+  creds: PaytmCredentials,
+  input: { orderId: string; amount: number; posId: string; displayName?: string }
+): Promise<PaytmQr> {
+  const res = await call<{ qrData?: string; qrCodeId?: string }>(
+    creds,
+    "/paymentservices/qr/create",
+    {
+      mid: creds.mid,
+      orderId: input.orderId,
+      amount: input.amount.toFixed(2),
+      businessType: "UPI_QR_CODE",
+      posId: input.posId,
+      imageRequired: false,
+      ...(input.displayName && { displayName: input.displayName.slice(0, 50) }),
+    },
+    { version: "v1", requestTimestamp: Math.floor(Date.now() / 1000).toString() }
+  );
+  const info = res.body?.resultInfo;
+  if (info?.resultStatus !== "SUCCESS" || !res.body?.qrData) {
+    logger.error("paytm: QR refused", { code: info?.resultCode, message: info?.resultMsg });
+    throw new PaytmQrError(info?.resultCode ?? "", info?.resultMsg ?? "");
+  }
+  return { qrData: res.body.qrData, qrCodeId: res.body.qrCodeId };
+}
+
+/** Why Paytm would not make a QR, with advice for the codes its documentation lists. */
+export class PaytmQrError extends HttpError {
+  constructor(
+    readonly code: string,
+    paytmMessage: string
+  ) {
+    const advice: Record<string, string> = {
+      DQR_0007: "UPI is not switched on for this Paytm merchant account: ask Paytm to enable it",
+      DQR_0004: "the Paytm account has no UPI address (VPA) yet: ask Paytm to set it up",
+      QR_1023: "Paytm can't find this Merchant ID: check it under Settings → Billing",
+      GE_1043: "Paytm can't find this Merchant ID: check it under Settings → Billing",
+      QR_1026: "the Merchant Key was not found: check it under Settings → Billing",
+    };
+    const reason = advice[code] ?? (paytmMessage || "Paytm did not make the QR");
+    super(409, `Paytm QR not available: ${reason}${code ? ` (${code})` : ""}. Use the other payment options.`);
+  }
 }

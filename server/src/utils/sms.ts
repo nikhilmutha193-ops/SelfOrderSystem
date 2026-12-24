@@ -1,4 +1,85 @@
+import SmsConfig from "../models/SmsConfig";
 import { describeError, logger } from "./logger";
+import { openSecret } from "./secretBox";
+
+/** Where the Fast2SMS settings in use come from: saved in the admin, the server's .env, or nowhere. */
+export type SmsKeySource = "admin" | "env" | "none";
+
+export interface SmsKeys {
+  apiKey: string;
+  otpId: string;
+  source: SmsKeySource;
+  otpIdSource: SmsKeySource;
+}
+
+const KEY_CACHE_MS = 30_000;
+const savedCache = new Map<string, { at: number; saved: { apiKey: string; otpId: string } | null }>();
+
+/** Forget the cached settings (after the owner saves or removes them). */
+export function clearSmsKeyCache(): void {
+  savedCache.clear();
+}
+
+async function savedKeys(restaurantId: string): Promise<{ apiKey: string; otpId: string } | null> {
+  const hit = savedCache.get(restaurantId);
+  if (hit && Date.now() - hit.at < KEY_CACHE_MS) return hit.saved;
+  let saved: { apiKey: string; otpId: string } | null = null;
+  try {
+    const config = await SmsConfig.findOne({ restaurantId }).lean();
+    if (config) saved = { apiKey: (config.apiKeyEnc && openSecret(config.apiKeyEnc)) || "", otpId: config.otpId || "" };
+  } catch (err) {
+    logger.error("sms: reading the saved settings failed", describeError(err));
+  }
+  savedCache.set(restaurantId, { at: Date.now(), saved });
+  return saved;
+}
+
+/**
+ * The Fast2SMS key and WhatsApp OTP template id to use: what the owner saved in the admin for this restaurant (cached
+ * for 30 s), else the server's FAST2SMS_API_KEY / FAST2SMS_OTP_ID. Each value falls back on its own.
+ */
+export async function smsKeys(restaurantId?: string): Promise<SmsKeys> {
+  const saved = restaurantId ? await savedKeys(restaurantId) : null;
+  const envKey = (process.env.FAST2SMS_API_KEY ?? "").trim();
+  const envOtp = (process.env.FAST2SMS_OTP_ID ?? "").trim();
+  return {
+    apiKey: saved?.apiKey || envKey,
+    otpId: saved?.otpId || envOtp,
+    source: saved?.apiKey ? "admin" : envKey ? "env" : "none",
+    otpIdSource: saved?.otpId ? "admin" : envOtp ? "env" : "none",
+  };
+}
+
+const NO_KEY =
+  "No Fast2SMS API key is saved (Sign-in codes → Text message settings) or set on the server (FAST2SMS_API_KEY).";
+
+/**
+ * Checks a Fast2SMS key without sending anything: Fast2SMS's wallet balance call (`POST /dev/wallet`, key in the
+ * Authorization header). `rejected` only when Fast2SMS clearly refused the key; a network problem is not a verdict.
+ */
+export async function checkFast2smsKey(
+  apiKey: string
+): Promise<{ ok: boolean; rejected: boolean; balance?: string; detail: string }> {
+  try {
+    const res = await fetch("https://www.fast2sms.com/dev/wallet", {
+      method: "POST",
+      headers: { authorization: apiKey, accept: "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = (await res.json().catch(() => null)) as
+      | { return?: unknown; wallet?: unknown; message?: unknown; status_code?: unknown }
+      | null;
+    if (res.ok && (body?.return === true || body?.return === "true")) {
+      return { ok: true, rejected: false, balance: body.wallet == null ? undefined : String(body.wallet), detail: "" };
+    }
+    const code = Number(body?.status_code);
+    const rejected = res.status === 401 || res.status === 403 || (code >= 412 && code <= 433);
+    return { ok: false, rejected, detail: whatTheyAnswered(res.status, body) };
+  } catch (err) {
+    logger.error("sms: checking the Fast2SMS key failed", describeError(err));
+    return { ok: false, rejected: false, detail: "Fast2SMS could not be reached from this server to check the key." };
+  }
+}
 
 /** What a send came to: whether Fast2SMS took it, and in words why not when it did not (the owner's test button shows this). */
 export interface SendOutcome {
@@ -22,7 +103,7 @@ const tenDigits = (phone: string) => (phone.length === 12 && phone.startsWith("9
  * API uses them for "Invalid OTP ID" and "Invalid Authorization key", which already say it.
  */
 const FAST2SMS_ADVICE: Record<number, string> = {
-  412: "the API key is wrong: check FAST2SMS_API_KEY",
+  412: "the API key is wrong: check the key in Sign-in codes → Text message settings",
   413: "the API key is disabled in the Fast2SMS panel",
   414: "this server's IP address is blocked by Fast2SMS",
   415: "the Fast2SMS account is disabled or blocked",
@@ -84,27 +165,28 @@ async function callBulk(apiKey: string, params: Record<string, string>, numbers:
  * handlers in core/events.ts. Returns whether the message was actually sent, for callers (like a
  * bulk campaign) that want to report how many of N recipients were reached.
  */
-export async function trySendSms(phone: string, message: string): Promise<SendOutcome> {
-  const apiKey = process.env.FAST2SMS_API_KEY;
+export async function trySendSms(phone: string, message: string, restaurantId?: string): Promise<SendOutcome> {
+  const { apiKey } = await smsKeys(restaurantId);
   if (!apiKey) {
     // "info", not "debug" - production runs at "info" by default, and a silent skip here looks
     // identical to a silent success unless this is visible in the normal log output.
-    logger.info("sms not sent - FAST2SMS_API_KEY is not configured");
-    return { ok: false, detail: "FAST2SMS_API_KEY is not set on this server." };
+    logger.info("sms not sent - no Fast2SMS API key is saved or configured");
+    return { ok: false, detail: NO_KEY };
   }
   return callBulk(apiKey, { route: "q", message }, tenDigits(phone), "sms");
 }
 
-export async function sendSms(phone: string, message: string): Promise<boolean> {
-  return (await trySendSms(phone, message)).ok;
+export async function sendSms(phone: string, message: string, restaurantId?: string): Promise<boolean> {
+  return (await trySendSms(phone, message, restaurantId)).ok;
 }
 
 /**
  * Whether sign-in codes can go out on WhatsApp: the Fast2SMS key and the id of the approved WhatsApp OTP template
  * (`otp_id`, from Fast2SMS → OTP → Smart OTP, `FAST2SMS_OTP_ID`) are both set.
  */
-export function whatsappOtpConfigured(): boolean {
-  return Boolean(process.env.FAST2SMS_API_KEY && process.env.FAST2SMS_OTP_ID?.trim());
+export async function whatsappOtpConfigured(restaurantId?: string): Promise<boolean> {
+  const { apiKey, otpId } = await smsKeys(restaurantId);
+  return Boolean(apiKey && otpId);
 }
 
 /**
@@ -113,16 +195,23 @@ export function whatsappOtpConfigured(): boolean {
  * is not ours to write. We send our own code (`otp`) because the sign-in codes are made, hashed and checked here;
  * Fast2SMS's own verify endpoint is not used. India-only, like the text route. Never throws.
  */
-export async function sendWhatsappOtp(phone: string, code: string, expiryMinutes: number): Promise<SendOutcome> {
-  const apiKey = process.env.FAST2SMS_API_KEY;
-  const otpId = process.env.FAST2SMS_OTP_ID?.trim();
+export async function sendWhatsappOtp(
+  phone: string,
+  code: string,
+  expiryMinutes: number,
+  restaurantId?: string
+): Promise<SendOutcome> {
+  const { apiKey, otpId } = await smsKeys(restaurantId);
   if (!apiKey) {
-    logger.info("whatsapp otp not sent - FAST2SMS_API_KEY is not configured");
-    return { ok: false, detail: "FAST2SMS_API_KEY is not set on this server." };
+    logger.info("whatsapp otp not sent - no Fast2SMS API key is saved or configured");
+    return { ok: false, detail: NO_KEY };
   }
   if (!otpId) {
-    logger.info("whatsapp otp not sent - FAST2SMS_OTP_ID is not configured");
-    return { ok: false, detail: "FAST2SMS_OTP_ID (the WhatsApp OTP template id from Fast2SMS) is not set on this server." };
+    logger.info("whatsapp otp not sent - no WhatsApp OTP id is saved or configured");
+    return {
+      ok: false,
+      detail: "No WhatsApp OTP ID (the WhatsApp OTP template id from Fast2SMS) is saved in Text message settings or set on the server (FAST2SMS_OTP_ID).",
+    };
   }
   const mobile = tenDigits(phone);
   try {

@@ -11,6 +11,7 @@ import ReasonDialog from "../../../shared/ui/ReasonDialog";
 import { Button, ErrorText, Field, IconButton, Input } from "../../../shared/ui/ui";
 import UpiQr from "../../../shared/ui/UpiQr";
 import { useOrderCustomer } from "../../customers/queries";
+import { PaytmQrPanel } from "../../payments/components/PaytmQrPanel";
 import { payOnline } from "../../payments/payOnline";
 import { ordersApi } from "../api";
 import AdjustBillDialog from "./AdjustBillDialog";
@@ -583,6 +584,7 @@ function SettleForm({ orderId, total, invoiceNumber, upi, onClose }: SettleDialo
         <ChargesPanel orderId={orderId} />
 
         {!nothingToPay && <RazorpayPanel orderId={orderId} total={total} disabled={settle.isPending} onPaid={onClose} />}
+        {!nothingToPay && <PaytmQrPanel orderId={orderId} total={total} disabled={settle.isPending} onPaid={onClose} />}
 
         <div className="flex items-center justify-between rounded-xl bg-slate-900 px-4 py-3 text-white">
           <span className="text-sm text-slate-300">Bill total</span>
