@@ -18,6 +18,7 @@ import { addOrderItems, getOwnedOrder, startCounterOrder, startTakeawayOrder } f
 import { enqueueBill, enqueueKot } from "../printing/printing.service";
 import { PosRepository } from "./pos.repository";
 import { CreatePosOrderInput, OfflineOrderInput } from "./pos.schema";
+import { reservationsByTable } from "../bookings/bookings.service";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -88,7 +89,12 @@ export async function getMenu(ctx: RequestContext) {
 
 export async function getFloor(ctx: RequestContext) {
   const repo = new PosRepository(ctx.restaurantId);
-  const [tables, orders, restaurant] = await Promise.all([repo.floorTables(), repo.runningOrders(), repo.areas()]);
+  const [tables, orders, restaurant, reserved] = await Promise.all([
+    repo.floorTables(),
+    repo.runningOrders(),
+    repo.areas(),
+    reservationsByTable(ctx.restaurantId),
+  ]);
   const captainIds = tables.flatMap((t) => (t.captainId ? [t.captainId] : []));
   const [summaries, captains] = await Promise.all([
     repo.itemSummaries(orders.map((o) => o._id)),
@@ -131,6 +137,8 @@ export async function getFloor(ctx: RequestContext) {
       captainName: table.captainId ? (captainName.get(table.captainId.toString()) ?? null) : null,
       areaId: table.areaId ?? null,
       isGuest: !!table.isGuest,
+      // A confirmed booking holding the table now or within half an hour (shown as Reserved).
+      reservation: reserved.get(table._id.toString()) ?? null,
       orders: running.filter((o) => o.tableId?.toString() === table._id.toString() && !o.payAtCounter),
     })),
     // Running takeaways, plus bills guests left to pay at the counter.

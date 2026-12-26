@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import type { Area, PosTable } from "../../../lib/types";
 import { withGuestState } from "../guestTable";
+import { formatIstTime } from "../../../lib/istDate";
 
 const RUNNING_LONG_MINUTES = 90;
 
@@ -166,6 +167,14 @@ export function TableMap({
                   {progress && (
                     <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${progress.className}`}>
                       {progress.label}
+                    </span>
+                  )}
+                  {table.reservation && (
+                    <span
+                      className="max-w-full truncate rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold text-violet-900"
+                      data-testid="tile-reserved"
+                    >
+                      Reserved {formatIstTime(table.reservation.slotStart)} · {table.reservation.customerName}
                     </span>
                   )}
                   {showOrderStatus && table.captainName && (

@@ -26,6 +26,7 @@ export interface DomainEvents {
     /** The dishes the kitchen had already started when the whole order was cancelled (they are written off, the rest are put back). */
     cookedItemIds?: string[];
   };
+  "booking.requested": { restaurantId: string; bookingId: string };
   "booking.confirmed": { restaurantId: string; bookingId: string };
   "booking.cancelled": { restaurantId: string; bookingId: string; status: "cancelled" | "no_show" };
 }

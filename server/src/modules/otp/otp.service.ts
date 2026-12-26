@@ -12,6 +12,7 @@ import { resolveZone } from "../../utils/businessDay";
 import { HttpError } from "../../utils/httpError";
 import {
   checkSend,
+  clearSendCounters,
   formatCode,
   formatMasterKey,
   generateCode,
@@ -30,7 +31,17 @@ import {
 import { customerPhone } from "../../utils/phone";
 import SmsConfig from "../../models/SmsConfig";
 import { sealSecret } from "../../utils/secretBox";
+import { renderSms, smsTextFor } from "../../utils/smsTexts";
 import { checkFast2smsKey, clearSmsKeyCache, sendWhatsappOtp, smsKeys, trySendSms, whatsappOtpConfigured } from "../../utils/sms";
+import {
+  clearSmsLimitsCache,
+  codeSendLimits,
+  DEFAULT_SMS_LIMITS,
+  SMS_LIMIT_RANGES,
+  SmsLimits,
+  smsLimitsFor,
+  testSendLimits,
+} from "./otp.limits";
 import type { IssueInput, MobileParams, TargetParams } from "./otp.schema";
 import { OtpRepository } from "./otp.repository";
 
@@ -224,7 +235,7 @@ export async function listUsers(ctx: RequestContext) {
     serverSwitchedOff: otpDisabled(),
     maxActiveCodes: MAX_ACTIVE_CODES,
     maxMobiles: MAX_MOBILES,
-    /** Texting needs a Fast2SMS key (saved in Text message settings, or FAST2SMS_API_KEY); without it nothing is sent. */
+    /** Texting needs a Fast2SMS key (saved in Restaurant Settings → Text messages, or FAST2SMS_API_KEY); without it nothing is sent. */
     smsConfigured: Boolean((await smsKeys(ctx.restaurantId)).apiKey),
     /** With the WhatsApp OTP id set too, codes go out on WhatsApp first and as a text when that fails. */
     whatsappConfigured: await whatsappOtpConfigured(ctx.restaurantId),
@@ -817,7 +828,7 @@ export async function sendSignInCode(
   const contacts = contactsOf(doc);
   if (otpDisabled() || !codesAreOn(doc)) return { status: "none", sentTo: "" };
   const key = `${kind}:${doc._id}`;
-  const check = checkSend(restaurantId, key, contacts.length);
+  const check = checkSend(restaurantId, key, contacts.length, codeSendLimits(await smsLimitsFor(restaurantId)));
   if (!check.ok) {
     return { status: "throttled", sentTo: maskList(contacts), waitSeconds: check.waitSeconds, reason: check.reason };
   }
@@ -825,7 +836,8 @@ export async function sendSignInCode(
 
   const repo = new OtpRepository(restaurantId);
   await repo.revokeSmsFor(kind, doc._id, purpose, "a newer code was sent");
-  const restaurant = await Restaurant.findById(restaurantId).select("name");
+  const restaurant = await Restaurant.findById(restaurantId).select("name smsTexts");
+  const codeText = smsTextFor(restaurant, "signInCode").template;
   const actor = { name: doc.username, ...(kind === "admin" ? { adminId: doc._id.toString() } : {}) };
 
   const delivered: string[] = [];
@@ -868,7 +880,8 @@ export async function sendSignInCode(
       restaurantId,
       contact.mobile,
       made.code,
-      `${made.display} is your sign-in code${restaurant?.name ? ` for ${restaurant.name}` : ""}. It works once and expires in ${SMS_CODE_MINUTES} minutes. Do not share it with anyone.`
+      // The wording is the restaurant's (Restaurant Settings → Text messages); it always contains {code}.
+      renderSms(codeText, { code: made.display, minutes: String(SMS_CODE_MINUTES), restaurant: restaurant?.name ?? "" })
     );
     if (!way) {
       await repo.revoke(made.id, "system");
@@ -937,7 +950,7 @@ export async function testSend(ctx: RequestContext, mobile: string, via: SentWay
   const number = parseMobile(mobile);
   const masked = maskMobile(number);
   const key = `test:${issuer._id}`;
-  const check = checkSend(ctx.restaurantId, key, 1);
+  const check = checkSend(ctx.restaurantId, key, 1, testSendLimits(await smsLimitsFor(ctx.restaurantId)));
   if (!check.ok) {
     throw new HttpError(
       429,
@@ -947,13 +960,13 @@ export async function testSend(ctx: RequestContext, mobile: string, via: SentWay
     );
   }
   noteSend(ctx.restaurantId, key, 1);
-  const restaurant = await Restaurant.findById(ctx.restaurantId).select("name");
+  const restaurant = await Restaurant.findById(ctx.restaurantId).select("name smsTexts");
   const outcome =
     via === "whatsapp"
       ? await sendWhatsappOtp(number, generateCode(), SMS_CODE_MINUTES, ctx.restaurantId)
       : await trySendSms(
           number,
-          `Test message${restaurant?.name ? ` from ${restaurant.name}` : ""}: sign-in codes can be texted to this number. No code is needed.`,
+          renderSms(smsTextFor(restaurant, "test").template, { restaurant: restaurant?.name ?? "" }),
           ctx.restaurantId
         );
   await writeAudit(
@@ -1008,7 +1021,7 @@ export async function recordWrongCode(restaurantId: string, admin: IAdmin) {
   );
 }
 
-/** The Fast2SMS settings for the owner's Text message settings card: where each comes from, never the key itself. */
+/** The Fast2SMS settings for the owner's Text messages section (Restaurant Settings): where each comes from, never the key itself. */
 export async function getSmsSettings(ctx: RequestContext) {
   const issuer = await issuerOf(ctx, new OtpRepository(ctx.restaurantId));
   if (!issuer.isOwner) throw new HttpError(403, "Only the owner can see the text message settings");
@@ -1025,6 +1038,9 @@ export async function getSmsSettings(ctx: RequestContext) {
     serverOtpIdSet: Boolean((process.env.FAST2SMS_OTP_ID ?? "").trim()),
     updatedByName: saved?.updatedByName ?? "",
     updatedAt: saved?.updatedAt ?? null,
+    limits: await smsLimitsFor(ctx.restaurantId),
+    defaultLimits: DEFAULT_SMS_LIMITS,
+    limitRanges: SMS_LIMIT_RANGES,
   };
 }
 
@@ -1055,7 +1071,7 @@ export async function saveSmsSettings(ctx: RequestContext, input: { apiKey?: str
     apiKey ? `the Fast2SMS API key (ending ${apiKey.slice(-4)})` : "",
     input.otpId !== undefined ? (input.otpId.trim() ? "the WhatsApp OTP ID" : "removed the WhatsApp OTP ID") : "",
   ].filter(Boolean);
-  await writeAudit(ctx, "auth.otp.smskey", `Saved ${parts.join(" and ") || "the text message settings"} in Text message settings`);
+  await writeAudit(ctx, "auth.otp.smskey", `Saved ${parts.join(" and ") || "the text message settings"} in Restaurant Settings → Text messages`);
   return { ...(await getSmsSettings(ctx)), check };
 }
 
@@ -1063,8 +1079,65 @@ export async function saveSmsSettings(ctx: RequestContext, input: { apiKey?: str
 export async function removeSmsSettings(ctx: RequestContext) {
   const issuer = await issuerOf(ctx, new OtpRepository(ctx.restaurantId));
   if (!issuer.isOwner) throw new HttpError(403, "Only the owner can change the text message settings");
-  await SmsConfig.deleteOne({ restaurantId: ctx.restaurantId });
+  // The sending limits are kept: only the key and the WhatsApp OTP ID go.
+  await SmsConfig.updateOne(
+    { restaurantId: ctx.restaurantId },
+    { $set: { apiKeyEnc: "", keyLast4: "", otpId: "", updatedById: issuer._id, updatedByName: issuer.username } }
+  );
   clearSmsKeyCache();
-  await writeAudit(ctx, "auth.otp.smskey", "Removed the Fast2SMS key and WhatsApp OTP ID saved in Text message settings");
+  await writeAudit(ctx, "auth.otp.smskey", "Removed the Fast2SMS key and WhatsApp OTP ID saved in Restaurant Settings → Text messages");
   return getSmsSettings(ctx);
+}
+
+const LIMIT_WORDS: Record<keyof SmsLimits, string> = {
+  codeWaitSeconds: "wait between codes",
+  codesPerHour: "codes an hour per login",
+  restaurantPerHour: "texts an hour for the restaurant",
+  testWaitSeconds: "wait between tests",
+  testsPerHour: "tests an hour",
+};
+
+/** Saves the owner's sending limits (each within its range; `reset` puts every limit back to its default). */
+export async function saveSmsLimits(ctx: RequestContext, input: Partial<SmsLimits> | null) {
+  const issuer = await issuerOf(ctx, new OtpRepository(ctx.restaurantId));
+  if (!issuer.isOwner) throw new HttpError(403, "Only the owner can change the sending limits");
+  const before = await smsLimitsFor(ctx.restaurantId);
+  const next: SmsLimits = input ? { ...before, ...input } : { ...DEFAULT_SMS_LIMITS };
+  for (const key of Object.keys(SMS_LIMIT_RANGES) as (keyof SmsLimits)[]) {
+    const { min, max } = SMS_LIMIT_RANGES[key];
+    if (!Number.isInteger(next[key]) || next[key] < min || next[key] > max) {
+      throw new HttpError(400, `${LIMIT_WORDS[key][0].toUpperCase()}${LIMIT_WORDS[key].slice(1)} must be a whole number from ${min} to ${max}`);
+    }
+  }
+  await SmsConfig.updateOne(
+    { restaurantId: ctx.restaurantId },
+    { $set: { limits: next, updatedById: issuer._id, updatedByName: issuer.username } },
+    { upsert: true }
+  );
+  clearSmsLimitsCache();
+  const changed = (Object.keys(next) as (keyof SmsLimits)[]).filter((k) => next[k] !== before[k]);
+  await writeAudit(
+    ctx,
+    "auth.otp.limits",
+    input === null
+      ? "Put the text message sending limits back to their defaults"
+      : changed.length
+        ? `Changed the text message sending limits: ${changed.map((k) => `${LIMIT_WORDS[k]} ${before[k]} → ${next[k]}`).join(", ")}`
+        : "Saved the text message sending limits (no change)"
+  );
+  return getSmsSettings(ctx);
+}
+
+/** Forgets the texts counted so far, so a "try again in N minutes" ends now. Owner only. */
+export async function clearSmsCounters(ctx: RequestContext) {
+  const issuer = await issuerOf(ctx, new OtpRepository(ctx.restaurantId));
+  if (!issuer.isOwner) throw new HttpError(403, "Only the owner can clear the sending counters");
+  clearSendCounters(ctx.restaurantId);
+  await writeAudit(ctx, "auth.otp.limits", "Cleared the text message counters (the hourly limits start again from zero)");
+  return { message: "The counters are cleared. Codes and tests can be sent again now." };
+}
+
+/** Seconds a sign-in page waits before offering "send a new code" (the wait between codes in force). */
+export async function codeWaitSeconds(restaurantId: string): Promise<number> {
+  return (await smsLimitsFor(restaurantId)).codeWaitSeconds;
 }

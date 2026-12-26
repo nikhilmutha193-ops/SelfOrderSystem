@@ -6,6 +6,8 @@ import { parse } from "../../core/validate";
 import { asyncHandler } from "../../middleware/errorHandler";
 import { createPosOrderSchema, offlineOrderSchema, orderIdParams, tableIdParams } from "./pos.schema";
 import * as pos from "./pos.service";
+import { bookingParams, posBookingsQuery, posSeatSchema } from "../bookings/bookings.schema";
+import { listForPos, seatFromPos } from "../bookings/bookings.service";
 
 export const getMenu = asyncHandler(async (req: Request, res: Response) => {
   res.set("Cache-Control", "private, no-cache");
@@ -58,4 +60,16 @@ export const printBoth = asyncHandler(async (req: Request, res: Response) => {
 export const markInvoicePrinted = asyncHandler(async (req: Request, res: Response) => {
   const { orderId } = parse(orderIdParams, req.params);
   res.json(await pos.markInvoicePrinted(getContext(req), orderId));
+});
+
+/** The POS Bookings list (Bookings → Settings → Show bookings in the POS). */
+export const getBookings = asyncHandler(async (req: Request, res: Response) => {
+  const { days } = parse(posBookingsQuery, req.query);
+  res.json(await listForPos(getContext(req), days));
+});
+
+export const seatBooking = asyncHandler(async (req: Request, res: Response) => {
+  const { id } = parse(bookingParams, req.params);
+  const { tableId } = parse(posSeatSchema, req.body ?? {});
+  res.json(await seatFromPos(getContext(req), id, tableId));
 });

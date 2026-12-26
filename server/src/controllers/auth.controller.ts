@@ -9,6 +9,7 @@ import {
   findLoginCode,
   findLoginTarget,
   recordCodeSignIn,
+  codeWaitSeconds,
   NOTHING_TO_SEND,
   claimLoginMasterKey,
   codesAreOn,
@@ -148,8 +149,10 @@ export const adminLogin = asyncHandler(async (req: Request, res: Response) => {
       channel: texted.status === "sent" ? texted.channel : undefined,
       sentTo: texted.sentTo,
       waitSeconds: texted.status === "throttled" ? texted.waitSeconds : 0,
-      /** Nothing was sent because a limit held it back: `wait` (one every 30 seconds), `hourly` (5 an hour) or `restaurant`. */
+      /** Nothing was sent because a limit held it back: `wait` (the wait between codes), `hourly` or `restaurant`. */
       throttled: texted.status === "throttled" ? texted.reason : undefined,
+      /** The wait between codes the owner set: how long "Send me a new code" waits after a send. */
+      resendSeconds: await codeWaitSeconds(req.restaurantId!),
     });
     return;
   }
@@ -221,6 +224,7 @@ export const adminOtpResend = asyncHandler(async (req: Request, res: Response) =
     failed: texted.status === "failed",
     channel: texted.status === "sent" ? texted.channel : undefined,
     sentTo: texted.sentTo,
+    resendSeconds: await codeWaitSeconds(req.restaurantId!),
     message:
       texted.status === "sent"
         ? `A new code was ${texted.channel === "whatsapp" ? "sent on WhatsApp" : texted.channel === "mixed" ? "sent" : "texted"} to ${texted.sentTo}.`
@@ -238,7 +242,7 @@ export const otpRequest = asyncHandler(async (req: Request, res: Response) => {
   const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
   if (!username) throw new HttpError(400, "Enter your username");
   await requestLoginCode(req.restaurantId!, username, area);
-  res.json({ message: NOTHING_TO_SEND });
+  res.json({ message: NOTHING_TO_SEND, resendSeconds: await codeWaitSeconds(req.restaurantId!) });
 });
 
 /**

@@ -1,19 +1,23 @@
-import { Send, Trash2 } from "lucide-react";
+import { Send } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useMemo, useState } from "react";
 
-import { useCanEdit } from "../../../lib/adminAuth";
-import type { BirthdaySmsSettings, CustomerProfile, CustomerSummary, LoyaltySettings } from "../../../lib/types";
+import { can, useAdmin, useCanEdit } from "../../../lib/adminAuth";
+import type { CustomerProfile, CustomerSummary, LoyaltySettings } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { DATE, MONEY, sheet } from "../../../shared/export/excel";
 import { ExcelButton } from "../../../shared/ui/ExcelButton";
 import { usePageTour, type TourStep } from "../../../shared/ui/PageTour";
+import { confirmDialog } from "../../../shared/ui/confirm";
+import { renderSms } from "../../sms/api";
+import { useCreateCampaignTemplate } from "../../sms/queries";
 import {
   Alert,
   Badge,
   Button,
   Card,
   ErrorText,
-  IconButton,
+  Select,
   Input,
   PageHeader,
   SearchInput,
@@ -26,12 +30,9 @@ import type { Segment } from "../api";
 import { CreditSection, DuesCard } from "../components/CreditSection";
 import {
   useBirthdaySmsSettings,
-  useCreateSmsTemplate,
   useCustomerProfile,
   useCustomers,
-  useDeleteSmsTemplate,
   useLoyaltySettings,
-  useSaveBirthdaySmsSettings,
   useSaveLoyaltySettings,
   useSendBirthdaySmsNow,
   useSendSmsCampaign,
@@ -163,20 +164,18 @@ function LoyaltyCard({ canEdit }: { canEdit: boolean }) {
   );
 }
 
+/** Where every text message's wording is managed (Restaurant Settings → Text messages). */
+const TEXTS_LINK = "/admin/settings?section=sms";
+
 function BirthdaySmsCard({ canEdit }: { canEdit: boolean }) {
   const settings = useBirthdaySmsSettings();
-  const save = useSaveBirthdaySmsSettings();
   const sendNow = useSendBirthdaySmsNow();
-  const [draft, setDraft] = useState<BirthdaySmsSettings | null>(null);
+  const { profile } = useAdmin();
+  const canSettings = can(profile, "settings");
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
   const [sendResult, setSendResult] = useState<string | null>(null);
-  const form = draft ?? settings.data;
+  const form = settings.data;
   if (!form) return null;
-  const set = (patch: Partial<BirthdaySmsSettings>) => {
-    setSaved(false);
-    setDraft({ ...form, ...patch });
-  };
 
   async function sendBirthdaySmsNow() {
     setError(null);
@@ -197,66 +196,34 @@ function BirthdaySmsCard({ canEdit }: { canEdit: boolean }) {
     <Card>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-slate-900">Birthday SMS</h2>
-        <div className="flex items-center gap-3">
-          <label htmlFor="birthday-sms-enabled" className="text-sm font-medium text-slate-700">
-            Text guests on their birthday
-          </label>
-          <Switch
-            id="birthday-sms-enabled"
-            disabled={!canEdit}
-            checked={form.enabled}
-            onChange={(v) => set({ enabled: v })}
-          />
-        </div>
+        <Badge tone={form.enabled ? "green" : "gray"} dot>
+          {form.enabled ? "Sent automatically" : "Automatic texts off"}
+        </Badge>
       </div>
       <p className="mt-1 text-sm text-slate-500">
-        Sent automatically once a day to any guest whose birthday (from the table sign-in form) is today. Needs a
-        phone number on file and only ever sends once per guest per year.
+        Sent once a day to any guest whose birthday is today. Needs a phone number on file and only ever sends once per
+        guest per year.
       </p>
-      <label className="mt-3 block text-sm font-medium text-slate-700">
-        Message template
-        <Textarea
-          id="birthday-sms-template"
-          className="mt-1"
-          rows={3}
-          disabled={!canEdit}
-          maxLength={300}
-          value={form.template}
-          onChange={(e) => set({ template: e.target.value })}
-        />
-        <span className="mt-1 block text-xs font-normal text-slate-500">
-          Use <code>{"{name}"}</code> and <code>{"{restaurant}"}</code> - they're filled in automatically.
-        </span>
-      </label>
+      <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700" data-testid="birthday-sms-wording">
+        <span className="text-xs font-medium tracking-wide text-slate-500 uppercase">Wording</span>
+        <p className="mt-0.5 break-words">{form.template}</p>
+      </div>
+      <p className="mt-2 text-sm text-slate-600">
+        The wording and the on/off switch are in{" "}
+        {canSettings ? (
+          <Link to={TEXTS_LINK} className="font-semibold text-orange-700 hover:underline">
+            Restaurant Settings → Text messages
+          </Link>
+        ) : (
+          <span className="font-semibold">Restaurant Settings → Text messages</span>
+        )}
+        , with every other text the app sends.
+      </p>
       <ErrorText>{error}</ErrorText>
       {canEdit && (
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <Button
-            type="button"
-            disabled={save.isPending || !draft}
-            onClick={async () => {
-              setError(null);
-              try {
-                await save.mutateAsync(form);
-                setDraft(null);
-                setSaved(true);
-              } catch (err) {
-                setError(extractErrorMessage(err));
-              }
-            }}
-          >
-            Save birthday SMS
-          </Button>
-          {saved && <span className="text-sm font-medium text-emerald-700">Saved</span>}
-          <Button
-            type="button"
-            variant="secondary"
-            icon={Send}
-            disabled={sendNow.isPending || !!draft}
-            title={draft ? "Save your changes first" : undefined}
-            onClick={sendBirthdaySmsNow}
-          >
-            {sendNow.isPending ? "Sending..." : "Send now"}
+          <Button type="button" variant="secondary" icon={Send} disabled={sendNow.isPending} onClick={sendBirthdaySmsNow}>
+            {sendNow.isPending ? "Sending..." : "Send today's birthday texts now"}
           </Button>
           {sendResult && <span className="text-sm font-medium text-emerald-700">{sendResult}</span>}
         </div>
@@ -268,37 +235,49 @@ function BirthdaySmsCard({ canEdit }: { canEdit: boolean }) {
 function BulkSmsCard({ canEdit }: { canEdit: boolean }) {
   const templates = useSmsTemplates();
   const campaigns = useSmsCampaigns();
-  const createTemplate = useCreateSmsTemplate();
-  const deleteTemplate = useDeleteSmsTemplate();
   const sendCampaign = useSendSmsCampaign();
+  const { profile } = useAdmin();
+  const canSettings = can(profile, "settings");
+  const canWriteTemplates = can(profile, "settings", "edit");
+  const createTemplate = useCreateCampaignTemplate();
 
+  const [templateId, setTemplateId] = useState("");
   const [message, setMessage] = useState("");
-  const [templateName, setTemplateName] = useState("");
-  const [templateMessage, setTemplateMessage] = useState("");
+  const [saveName, setSaveName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
-
-  async function saveTemplate(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    try {
-      await createTemplate.mutateAsync({ name: templateName.trim(), message: templateMessage.trim() });
-      setTemplateName("");
-      setTemplateMessage("");
-    } catch (err) {
-      setError(extractErrorMessage(err));
-    }
-  }
+  const list = templates.data ?? [];
+  const fromTemplate = list.find((t) => t._id === templateId);
+  const typedNew = !!message.trim() && (!fromTemplate || fromTemplate.message !== message.trim());
 
   async function send() {
     if (!message.trim()) return;
-    if (!window.confirm("Send this message by SMS to every guest who agreed to receive offers?")) return;
+    const ok = await confirmDialog({
+      title: "Send this text to every guest who agreed to offers?",
+      message: renderSms(message.trim(), { name: "Ravi", restaurant: "your restaurant" }),
+      confirmLabel: "Send",
+      tone: "primary",
+    });
+    if (!ok) return;
     setError(null);
     setResult(null);
     try {
       const campaign = await sendCampaign.mutateAsync(message.trim());
       setResult(`Sent to ${campaign.sentCount} of ${campaign.recipientCount} guests.`);
       setMessage("");
+      setTemplateId("");
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
+  }
+
+  async function saveAsTemplate() {
+    setError(null);
+    try {
+      const made = await createTemplate.mutateAsync({ name: saveName.trim(), message: message.trim() });
+      setTemplateId(made._id);
+      setSaveName("");
+      setResult(`Saved as the template "${made.name}".`);
     } catch (err) {
       setError(extractErrorMessage(err));
     }
@@ -308,22 +287,71 @@ function BulkSmsCard({ canEdit }: { canEdit: boolean }) {
     <Card>
       <h2 className="text-base font-semibold text-slate-900">Bulk SMS</h2>
       <p className="mt-1 text-sm text-slate-500">
-        Send a one-off text - an upcoming offer, a festival greeting, a live show tonight - to every guest who agreed
-        to receive offers ("Agreed to offers" segment below).
+        Send a text - an upcoming offer, a festival greeting, a live show tonight - to every guest who agreed to receive
+        offers ("Agreed to offers" segment below). The templates are written in{" "}
+        {canSettings ? (
+          <Link to={TEXTS_LINK} className="font-semibold text-orange-700 hover:underline">
+            Restaurant Settings → Text messages
+          </Link>
+        ) : (
+          <span className="font-semibold">Restaurant Settings → Text messages</span>
+        )}
+        .
       </p>
 
-      <label className="mt-3 block text-sm font-medium text-slate-700">
-        Message
-        <Textarea
-          className="mt-1"
-          rows={3}
-          disabled={!canEdit}
-          maxLength={300}
-          placeholder="e.g. Diwali special this weekend - 20% off your bill. See you soon!"
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-        />
+      <label className="mt-3 block text-sm font-medium text-slate-700" htmlFor="campaign-template">
+        Template
       </label>
+      <Select
+        id="campaign-template"
+        className="mt-1"
+        disabled={!canEdit}
+        value={templateId}
+        onChange={(e) => {
+          setTemplateId(e.target.value);
+          setMessage(list.find((t) => t._id === e.target.value)?.message ?? "");
+        }}
+      >
+        <option value="">{list.length ? "Choose a saved template, or type a message below" : "No templates yet - type a message below"}</option>
+        {list.map((t) => (
+          <option key={t._id} value={t._id}>
+            {t.name}
+          </option>
+        ))}
+      </Select>
+
+      <label className="mt-3 block text-sm font-medium text-slate-700" htmlFor="campaign-message">
+        Message
+      </label>
+      <Textarea
+        id="campaign-message"
+        className="mt-1"
+        rows={3}
+        disabled={!canEdit}
+        maxLength={300}
+        placeholder="e.g. Hi {name}, Diwali special this weekend at {restaurant} - 20% off your bill!"
+        value={message}
+        onChange={(e) => setMessage(e.target.value)}
+      />
+      <p className="mt-1 text-xs text-slate-500">
+        <code>{"{name}"}</code> (the guest's name) and <code>{"{restaurant}"}</code> are filled in for each guest.
+        {message.trim() && <> Preview: {renderSms(message.trim(), { name: "Ravi", restaurant: "your restaurant" })}</>}
+      </p>
+      {canEdit && canWriteTemplates && typedNew && (
+        <div className="mt-2 flex flex-wrap items-end gap-2">
+          <Input
+            aria-label="Template name"
+            className="max-w-xs"
+            maxLength={60}
+            placeholder="Name it to save as a template"
+            value={saveName}
+            onChange={(e) => setSaveName(e.target.value)}
+          />
+          <Button type="button" size="sm" variant="secondary" loading={createTemplate.isPending} disabled={!saveName.trim()} onClick={saveAsTemplate}>
+            Save as template
+          </Button>
+        </div>
+      )}
       {result && (
         <Alert tone="success" onClose={() => setResult(null)} className="mt-2">
           {result}
@@ -337,58 +365,6 @@ function BulkSmsCard({ canEdit }: { canEdit: boolean }) {
           </Button>
         </div>
       )}
-
-      <div className="mt-5 border-t border-slate-100 pt-4">
-        <h3 className="text-sm font-semibold text-slate-800">Saved templates</h3>
-        <ul className="mt-2 flex flex-col gap-2">
-          {(templates.data ?? []).map((t) => (
-            <li key={t._id} className="flex items-start justify-between gap-3 rounded-lg bg-slate-50 p-2.5">
-              <button
-                type="button"
-                className="min-w-0 flex-1 text-left"
-                onClick={() => setMessage(t.message)}
-                title="Use this template"
-              >
-                <p className="text-sm font-medium text-slate-800">{t.name}</p>
-                <p className="truncate text-xs text-slate-500">{t.message}</p>
-              </button>
-              {canEdit && (
-                <IconButton
-                  size="sm"
-                  icon={Trash2}
-                  label={`Delete template ${t.name}`}
-                  className="!text-red-600 hover:!bg-red-50"
-                  onClick={() => {
-                    if (window.confirm(`Delete template "${t.name}"?`)) deleteTemplate.mutate(t._id);
-                  }}
-                />
-              )}
-            </li>
-          ))}
-          {templates.data?.length === 0 && <p className="text-sm text-slate-500">No saved templates yet.</p>}
-        </ul>
-        {canEdit && (
-          <form onSubmit={saveTemplate} className="mt-3 grid gap-2 sm:grid-cols-[1fr_2fr_auto] sm:items-start">
-            <Input
-              placeholder="Template name"
-              maxLength={60}
-              value={templateName}
-              onChange={(e) => setTemplateName(e.target.value)}
-              required
-            />
-            <Input
-              placeholder="Message"
-              maxLength={300}
-              value={templateMessage}
-              onChange={(e) => setTemplateMessage(e.target.value)}
-              required
-            />
-            <Button type="submit" variant="secondary" disabled={createTemplate.isPending}>
-              Save template
-            </Button>
-          </form>
-        )}
-      </div>
 
       {(campaigns.data?.length ?? 0) > 0 && (
         <div className="mt-5 border-t border-slate-100 pt-4">
@@ -584,12 +560,12 @@ export default function Customers() {
       {
         target: "customers-birthday-sms",
         title: "Birthday SMS",
-        description: "Text guests automatically on their birthday, with a template you write.",
+        description: "Whether guests are texted on their birthday and the wording (changed in Restaurant Settings → Text messages), with a button to send today's texts now.",
       },
       {
         target: "customers-bulk-sms",
         title: "Bulk SMS",
-        description: "Send a one-off message to every guest who agreed to receive offers - for a new offer, a festival, or a live show.",
+        description: "Pick a saved template (written in Restaurant Settings → Text messages) or type a message, and send it to every guest who agreed to receive offers.",
       },
       {
         target: "customers-filters",

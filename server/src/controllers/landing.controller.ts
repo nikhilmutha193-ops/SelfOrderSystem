@@ -87,7 +87,7 @@ export const getLandingPage = asyncHandler(async (req: Request, res: Response) =
   void refreshInstagramIfStale(req.restaurantId!).catch(() => undefined);
   const [restaurant, team, bestsellers, todaySpecialItems, categories, banners, reviews, awards, googleDocs, content] =
     await Promise.all([
-      Restaurant.findById(req.restaurantId).select("name nameStyle tagline aboutText heroImages logoUrl address"),
+      Restaurant.findById(req.restaurantId).select("name nameStyle tagline aboutText heroImages logoUrl address bookingSettings.enabled"),
       TeamMember.find({ restaurantId: req.restaurantId, isActive: true }).sort({ sortOrder: 1, createdAt: 1 }),
       FoodItem.find({ restaurantId: req.restaurantId, isActive: true, ...ON_LANDING }).sort({ name: 1 }),
       FoodItem.find({ restaurantId: req.restaurantId, isActive: true, isTodaySpecial: true }).sort({ name: 1 }),
@@ -118,5 +118,7 @@ export const getLandingPage = asyncHandler(async (req: Request, res: Response) =
     profilePhotoUrl: r.profilePhotoUrl,
   }));
 
-  res.json({ restaurant, team, bestsellers, todaySpecials, banners, reviews, awards, googleReviews, content: page });
+  // The Book a table button shows only while table booking is switched on.
+  const booking = { enabled: !!restaurant.bookingSettings?.enabled };
+  res.json({ restaurant, team, bestsellers, todaySpecials, banners, reviews, awards, googleReviews, content: page, booking });
 });

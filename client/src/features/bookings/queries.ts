@@ -7,7 +7,29 @@ export const bookingKeys = {
   settings: ["bookings", "settings"] as const,
   availability: (date: string) => ["bookings", "availability", date] as const,
   list: (date?: string) => ["bookings", "list", date ?? "today"] as const,
+  pos: ["bookings", "pos"] as const,
 };
+
+/** The admin header's bookings icon, refreshed every minute. */
+export function useBookingSummary(enabled = true) {
+  return useQuery({ queryKey: ["bookings", "summary"], queryFn: bookingsApi.summary, refetchInterval: 60_000, enabled });
+}
+
+/** The POS Bookings list, refreshed every 30 seconds while the screen is shown. */
+export function usePosBookings(enabled = true) {
+  return useQuery({ queryKey: bookingKeys.pos, queryFn: bookingsApi.posList, refetchInterval: 30_000, enabled });
+}
+
+export function useSeatFromPos() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: bookingsApi.posSeat,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: bookingKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ["orders", "pos-floor"] });
+    },
+  });
+}
 
 export function useBookingSettings() {
   return useQuery({ queryKey: bookingKeys.settings, queryFn: bookingsApi.settings });
@@ -39,7 +61,14 @@ export function useTablesForBooking(id: string | null) {
 
 function useBookingMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
   const queryClient = useQueryClient();
-  return useMutation({ mutationFn, onSuccess: () => queryClient.invalidateQueries({ queryKey: bookingKeys.all }) });
+  return useMutation({
+    mutationFn,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: bookingKeys.all });
+      // The POS map shows confirmed bookings as Reserved.
+      void queryClient.invalidateQueries({ queryKey: ["orders", "pos-floor"] });
+    },
+  });
 }
 
 export function useCreateBooking() {
@@ -51,7 +80,15 @@ export function useConfirmBooking() {
 }
 
 export function useCancelBooking() {
-  return useBookingMutation(bookingsApi.cancel);
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: bookingsApi.cancel,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: bookingKeys.all });
+      // A cancelled booking no longer shows its table as Reserved on the POS map.
+      void queryClient.invalidateQueries({ queryKey: ["orders", "pos-floor"] });
+    },
+  });
 }
 
 export function useSeatBooking() {

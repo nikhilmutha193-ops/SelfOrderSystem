@@ -455,6 +455,7 @@ function RowActions({
 
 export default function LandingPageEditor() {
   const [content, setContent] = useState<LandingContent | null>(null);
+  const [bookingOn, setBookingOn] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -511,9 +512,14 @@ export default function LandingPageEditor() {
       .get<LandingContent>("/restaurant/landing-content")
       .then((res) => setContent(res.data))
       .catch((err) => setError(extractErrorMessage(err)));
+    // Whether table booking is on: the Book a table button only shows then.
+    api
+      .get<{ enabled: boolean }>("/bookings/public/settings")
+      .then((res) => setBookingOn(!!res.data.enabled))
+      .catch(() => setBookingOn(null));
   }, []);
 
-  function patch<S extends Section>(section: S, changes: Partial<LandingContent[S]>) {
+  function patch<S extends Section>(section: S, changes: Partial<NonNullable<LandingContent[S]>>) {
     setContent((prev) => (prev ? { ...prev, [section]: { ...prev[section], ...changes } } : prev));
   }
 
@@ -538,6 +544,7 @@ export default function LandingPageEditor() {
 
   const { hero, serve, menu, todaySpecial, story, outlets, reels, partnership, footer } = content;
   const nav = content.nav?.items ?? [];
+  const bookButton = content.bookButton ?? { show: true, label: "Book a table", where: "both" as const };
   const seo = content.seo ?? { title: "", description: "", keywords: "", imageUrl: "", structuredData: true };
   const embeds = content.embed?.items ?? [];
   const menuCard = content.menuCard ?? { enabled: true, eyebrow: "Our Menu", title: "The menu card", lead: "", images: [] };
@@ -731,6 +738,49 @@ export default function LandingPageEditor() {
             <p className="text-xs text-slate-500">
               The main button is also the highlighted button in the top menu. Hide it to remove both.
             </p>
+          </div>
+        </Card>
+
+        <Card data-tour="landing-book">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-base font-semibold text-slate-900">Book a table button</h2>
+            <Toggle label="Show" value={bookButton.show !== false} onChange={(v) => patch("bookButton", { ...bookButton, show: v })} />
+          </div>
+          <div className="flex flex-col gap-3">
+            <p className="text-sm text-slate-600">
+              Guests tap it to ask for a table ahead of time on the booking page (<span className="font-mono">/book</span>), without
+              signing in. Requests appear in Bookings as Pending.
+            </p>
+            {bookingOn === false && (
+              <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                Table booking is switched off, so the button is hidden. Turn it on in{" "}
+                <a className="font-semibold underline" href="/admin/bookings">
+                  Bookings → Settings
+                </a>
+                , where you also set how far ahead guests can book.
+              </p>
+            )}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field
+                label="Button text"
+                value={bookButton.label}
+                placeholder="Book a table"
+                hint="Up to 30 characters"
+                onChange={(v) => patch("bookButton", { ...bookButton, label: v.slice(0, 30) })}
+              />
+              <label className="text-sm font-medium text-slate-700">
+                Where it shows
+                <Select
+                  className="mt-1"
+                  value={bookButton.where}
+                  onChange={(e) => patch("bookButton", { ...bookButton, where: e.target.value as "hero" | "menu" | "both" })}
+                >
+                  <option value="both">Under the headline and in the top menu</option>
+                  <option value="hero">Under the headline only</option>
+                  <option value="menu">In the top menu only</option>
+                </Select>
+              </label>
+            </div>
           </div>
         </Card>
 

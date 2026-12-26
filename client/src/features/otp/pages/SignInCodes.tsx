@@ -1,5 +1,6 @@
-import { Check, Copy, History, KeyRound, LifeBuoy, MessageSquareText, Plus, ShieldCheck, Smartphone, Trash2 } from "lucide-react";
+import { Check, Copy, History, KeyRound, LifeBuoy, Plus, ShieldCheck, Smartphone, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 
 import { useAdmin, useCanEdit } from "../../../lib/adminAuth";
 import { formatIstDateTime } from "../../../lib/istDate";
@@ -21,16 +22,13 @@ import {
   Skeleton,
   Switch,
 } from "../../../shared/ui/ui";
-import type { CodeRecord, NewCode, OtpContact, OtpUser, TestSendResult } from "../api";
+import type { CodeRecord, NewCode, OtpContact, OtpUser } from "../api";
 import { AREA_LABELS, VALID_FOR } from "../code";
 import {
   useAddOtpMobile,
   useIssueCodes,
   useMakeMasterKey,
   useMasterKey,
-  useRemoveSmsSettings,
-  useSaveSmsSettings,
-  useSmsSettings,
   useOtpCodes,
   useOtpUsers,
   useRemoveMasterKey,
@@ -38,7 +36,6 @@ import {
   useRevokeCode,
   useSetMasterKeyScope,
   useSetOtpEnabled,
-  useTestSend,
 } from "../queries";
 
 const NO_USERS: OtpUser[] = [];
@@ -401,7 +398,7 @@ function AllowDialog({
         {!smsConfigured && (
           <Alert tone="warning">
             Text messages are not set up yet (no Fast2SMS key is saved), so no code can be sent. The owner adds the key in
-            Text message settings on this page; until then only the owner's master key gets past the code step.
+            Restaurant Settings → Text messages; until then only the owner's master key gets past the code step.
           </Alert>
         )}
         {error && <Alert tone="error">{error}</Alert>}
@@ -569,7 +566,7 @@ function NumbersDialog({
           You are recorded as the one who authorised each number you add. {user.contacts.length} of {maxMobiles} numbers used.
         </p>
         {!smsConfigured && (
-          <Alert tone="warning">Text messages are not set up yet: the owner adds the Fast2SMS key in Text message settings.</Alert>
+          <Alert tone="warning">Text messages are not set up yet: the owner adds the Fast2SMS key in Restaurant Settings → Text messages.</Alert>
         )}
         {saved && <Alert tone="success">{saved}</Alert>}
         {error && <Alert tone="error">{error}</Alert>}
@@ -621,265 +618,8 @@ function MasterKeyShown({ keyText, onClose }: { keyText: string; onClose: () => 
   );
 }
 
+
 /** The owner's emergency key for the second sign-in step. Owner only. */
-/**
- * The owner's check on how codes leave the server: what is set up (the Fast2SMS key, the WhatsApp template id) and a
- * test message to one number that shows what Fast2SMS answered, which is the quickest way to find out why a code did
- * not arrive. The test code is made up and signs nobody in.
- */
-const SOURCE_TEXT: Record<"admin" | "env" | "none", string> = {
-  admin: "Saved here",
-  env: "From the server settings",
-  none: "Not set",
-};
-
-/**
- * The owner enters the Fast2SMS API key (checked with Fast2SMS's balance call, which sends nothing; kept sealed and
- * never shown again) and the WhatsApp OTP ID here, instead of in the server settings. What is saved here wins; the
- * server's FAST2SMS_API_KEY / FAST2SMS_OTP_ID are used when nothing is saved.
- */
-function SmsSettingsCard() {
-  const { data, isLoading, error } = useSmsSettings(true);
-  const save = useSaveSmsSettings();
-  const remove = useRemoveSmsSettings();
-  const [apiKey, setApiKey] = useState("");
-  const [otpId, setOtpId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ tone: "success" | "warning" | "error"; text: string } | null>(null);
-  const otpValue = otpId ?? data?.otpId ?? "";
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setNotice(null);
-    try {
-      const body: { apiKey?: string; otpId?: string } = {};
-      if (apiKey.trim()) body.apiKey = apiKey.trim();
-      if (otpId !== null) body.otpId = otpId.trim();
-      const result = await save.mutateAsync(body);
-      setApiKey("");
-      setOtpId(null);
-      if (result.check && !result.check.ok) {
-        setNotice({ tone: "warning", text: `Saved, but the key could not be checked: ${result.check.detail}` });
-      } else {
-        setNotice({
-          tone: "success",
-          text: result.check
-            ? `Saved. Fast2SMS accepted the key${result.check.balance ? ` (wallet balance ₹${Number(result.check.balance).toFixed(2)})` : ""}.`
-            : "Saved.",
-        });
-      }
-    } catch (err) {
-      setNotice({ tone: "error", text: extractErrorMessage(err) });
-    }
-  }
-
-  async function removeSaved() {
-    const ok = await confirmDialog({
-      title: "Remove the saved Fast2SMS settings?",
-      message: data?.serverKeySet
-        ? "Texts will use the key in the server settings again."
-        : "No key is set in the server settings, so no code or text can be sent until a key is saved again.",
-      confirmLabel: "Remove",
-    });
-    if (!ok) return;
-    setNotice(null);
-    try {
-      await remove.mutateAsync(undefined);
-      setNotice({ tone: "success", text: "Removed." });
-    } catch (err) {
-      setNotice({ tone: "error", text: extractErrorMessage(err) });
-    }
-  }
-
-  return (
-    <Card>
-      <CardHeader
-        icon={KeyRound}
-        title="Text message settings (owner only)"
-        description="The Fast2SMS account that sends sign-in codes, booking texts and birthday wishes. What you save here is used instead of the server settings."
-      />
-      {isLoading ? (
-        <Skeleton className="h-24" />
-      ) : error ? (
-        <Alert tone="error">{extractErrorMessage(error)}</Alert>
-      ) : (
-        data && (
-          <form className="flex flex-col gap-3" onSubmit={submit} data-testid="sms-settings">
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              <Badge tone={data.source === "none" ? "red" : "green"} dot>
-                API key: {SOURCE_TEXT[data.source]}
-              </Badge>
-              {data.savedKey && <span className="text-slate-600">ends in …{data.keyLast4}</span>}
-              <Badge tone={data.otpIdSource === "none" ? "gray" : "green"} dot>
-                WhatsApp OTP ID: {SOURCE_TEXT[data.otpIdSource]}
-              </Badge>
-            </div>
-            {data.savedKey && data.updatedByName && (
-              <p className="text-xs text-slate-500">
-                Saved by {data.updatedByName}
-                {data.updatedAt ? ` on ${formatIstDateTime(data.updatedAt)}` : ""}.
-              </p>
-            )}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field
-                label={data.savedKey ? "New Fast2SMS API key (leave empty to keep the saved one)" : "Fast2SMS API key"}
-                htmlFor="sms-api-key"
-              >
-                <Input
-                  id="sms-api-key"
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder={data.savedKey ? `Saved key …${data.keyLast4}` : "From Fast2SMS → Dev API"}
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                />
-              </Field>
-              <Field label="WhatsApp OTP ID (optional)" htmlFor="sms-otp-id">
-                <Input
-                  id="sms-otp-id"
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="From Fast2SMS → WhatsApp OTP template"
-                  value={otpValue}
-                  onChange={(e) => setOtpId(e.target.value)}
-                />
-              </Field>
-            </div>
-            <p className="text-xs text-slate-500">
-              The key is checked with Fast2SMS (nothing is sent), kept locked and never shown again, and left out of
-              backups. With a WhatsApp OTP ID, codes go out on WhatsApp first.
-            </p>
-            {notice && <Alert tone={notice.tone}>{notice.text}</Alert>}
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="submit"
-                size="sm"
-                loading={save.isPending}
-                disabled={!apiKey.trim() && otpId === null}
-              >
-                Save
-              </Button>
-              {(data.savedKey || data.otpId) && (
-                <Button type="button" size="sm" variant="ghost" icon={Trash2} loading={remove.isPending} onClick={() => void removeSaved()}>
-                  Remove saved settings
-                </Button>
-              )}
-            </div>
-          </form>
-        )
-      )}
-    </Card>
-  );
-}
-
-function SendingCard({ smsConfigured, whatsappConfigured }: { smsConfigured: boolean; whatsappConfigured: boolean }) {
-  const test = useTestSend();
-  const [mobile, setMobile] = useState("");
-  const [result, setResult] = useState<TestSendResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  async function run(via: "whatsapp" | "sms") {
-    setError(null);
-    setResult(null);
-    try {
-      setResult(await test.mutateAsync({ mobile, via }));
-    } catch (err) {
-      setError(extractErrorMessage(err));
-    }
-  }
-
-  return (
-    <Card>
-      <CardHeader
-        icon={MessageSquareText}
-        title="How codes are sent (owner only)"
-        description="A code goes to every mobile number added for a login. Send a test message to a number to see what Fast2SMS answers when a code does not arrive."
-      />
-      <ul className="flex flex-col gap-1.5 text-sm" data-testid="sending-status">
-        <li className="flex flex-wrap items-center gap-2">
-          <Badge tone={whatsappConfigured ? "green" : "gray"} dot>
-            {whatsappConfigured ? "WhatsApp is set up" : "WhatsApp is not set up"}
-          </Badge>
-          <span className="text-slate-600">
-            {whatsappConfigured
-              ? "Codes go out on WhatsApp first, and as a text message when WhatsApp cannot deliver."
-              : "Add the WhatsApp OTP ID in Text message settings above to send codes on WhatsApp."}
-          </span>
-        </li>
-        <li className="flex flex-wrap items-center gap-2">
-          <Badge tone={smsConfigured ? "green" : "red"} dot>
-            {smsConfigured ? "Fast2SMS key is set" : "Fast2SMS key is missing"}
-          </Badge>
-          <span className="text-slate-600">
-            {smsConfigured
-              ? "Text messages use Fast2SMS's quick route, which needs a recharge of 100 rupees or more on the Fast2SMS account. If it refuses, the test below says why."
-              : "Nothing can be sent until a Fast2SMS API key is saved in Text message settings above."}
-          </span>
-        </li>
-      </ul>
-      <form
-        className="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:items-end"
-        onSubmit={(e) => e.preventDefault()}
-      >
-        <Field label="Send a test to" className="sm:w-56" htmlFor="otp-test-mobile">
-          <Input
-            id="otp-test-mobile"
-            inputMode="tel"
-            autoComplete="off"
-            placeholder="10-digit mobile number"
-            value={mobile}
-            onChange={(e) => setMobile(e.target.value)}
-          />
-        </Field>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            size="sm"
-            icon={MessageSquareText}
-            loading={test.isPending && test.variables?.via === "whatsapp"}
-            disabled={!mobile.trim() || test.isPending}
-            onClick={() => void run("whatsapp")}
-          >
-            Test WhatsApp
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            icon={Smartphone}
-            loading={test.isPending && test.variables?.via === "sms"}
-            disabled={!mobile.trim() || test.isPending}
-            onClick={() => void run("sms")}
-          >
-            Test text message
-          </Button>
-        </div>
-      </form>
-      {error && (
-        <div className="mt-3">
-          <Alert tone="error">{error}</Alert>
-        </div>
-      )}
-      {result && (
-        <div className="mt-3" data-testid="test-send-result">
-          <Alert
-            tone={result.ok ? "success" : "error"}
-            title={
-              result.ok
-                ? `Fast2SMS accepted the ${result.via === "whatsapp" ? "WhatsApp message" : "text message"} for ${result.to}`
-                : `The ${result.via === "whatsapp" ? "WhatsApp message" : "text message"} to ${result.to} was not sent`
-            }
-          >
-            {result.ok
-              ? `Check the phone. If nothing arrives, look at the delivery report in the Fast2SMS panel${result.requestId ? ` (this message's request id is ${result.requestId})` : ""}: ${result.via === "whatsapp" ? "the number may not be on WhatsApp" : "the number may be on the Do Not Disturb list, or the message may be held up or filtered by the operator"}.`
-              : result.detail}
-          </Alert>
-        </div>
-      )}
-    </Card>
-  );
-}
-
 function MasterKeyCard({ onMessage }: { onMessage: (m: { tone: "success" | "error"; text: string }) => void }) {
   const { data: status, isLoading, error } = useMasterKey(true);
   const make = useMakeMasterKey();
@@ -1182,7 +922,7 @@ export default function SignInCodes() {
       {data && !data.smsConfigured && users.some((u) => u.contacts.length > 0) && (
         <Alert tone="warning" title="Text messages are not set up">
           Some logins have mobile numbers, but no Fast2SMS key is saved, so no code can be sent. The owner adds it in
-          Text message settings on this page; issue codes by hand until then.
+          Restaurant Settings → Text messages; issue codes by hand until then.
         </Alert>
       )}
       {message && (
@@ -1193,9 +933,14 @@ export default function SignInCodes() {
       {!canEdit && (
         <Alert tone="info">You can look at who may use codes. Changing them needs Edit access to Admin Users.</Alert>
       )}
-      {isOwner && <SmsSettingsCard />}
       {isOwner && (
-        <SendingCard smsConfigured={data?.smsConfigured ?? false} whatsappConfigured={data?.whatsappConfigured ?? false} />
+        <Alert tone="info" title="Text message settings moved">
+          The Fast2SMS key, the sending limits, the test messages and the wording of every text are now in{" "}
+          <Link to="/admin/settings?section=sms" className="font-semibold text-orange-700 underline">
+            Restaurant Settings → Text messages
+          </Link>
+          .
+        </Alert>
       )}
       {isOwner && <MasterKeyCard onMessage={setMessage} />}
 

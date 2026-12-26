@@ -220,6 +220,41 @@
   color: var(--color-primary);
 }
 
+/* "Book a table": a filled pill in the brand colour, so it stands out next to the outlined order button. */
+.nav__list .nav__link--book {
+  margin-top: var(--space-4);
+  border: 2px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-primary);
+  text-align: center;
+  color: #fff;
+  font-weight: 600;
+}
+
+.nav__list .nav__link--book:hover,
+.nav__list .nav__link--book:focus-visible {
+  padding-left: var(--space-2);
+  background-color: var(--color-primary-dark, var(--color-primary));
+  color: #fff;
+}
+
+@media (min-width: 1024px) {
+  .nav__list .nav__link--book {
+    margin-top: 0;
+    margin-left: var(--space-3);
+    padding: var(--space-2) var(--space-5);
+  }
+
+  .nav__list .nav__link--book::after {
+    display: none;
+  }
+
+  .nav__list .nav__link--book:hover,
+  .nav__list .nav__link--book:focus-visible {
+    padding-left: var(--space-5);
+  }
+}
+
 @media (min-width: 1024px) {
   .bk-landing .nav__toggle {
     display: none;

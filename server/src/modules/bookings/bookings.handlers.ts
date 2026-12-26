@@ -1,6 +1,7 @@
 import { on } from "../../core/events";
 import { resolveZone } from "../../utils/businessDay";
 import { sendSms } from "../../utils/sms";
+import { renderSms, smsTextFor } from "../../utils/smsTexts";
 import { BookingsRepository } from "./bookings.repository";
 
 function formatSlotTime(date: Date, timeZone: string): string {
@@ -13,14 +14,45 @@ function formatSlotTime(date: Date, timeZone: string): string {
  * still pending and staff might change the time/table before confirming.
  */
 export function registerBookingHandlers() {
+  // A guest's own request (website or table sign-in page): tell them it arrived and will be confirmed.
+  on("booking.requested", async ({ restaurantId, bookingId }) => {
+    const repo = new BookingsRepository(restaurantId);
+    const [booking, restaurant] = await Promise.all([repo.findById(bookingId), repo.findRestaurant()]);
+    if (!booking) return;
+    const text = smsTextFor(restaurant, "bookingRequested");
+    if (!text.enabled) return;
+    await sendSms(
+      booking.phone,
+      renderSms(text.template, {
+        name: booking.customerName,
+        restaurant: restaurant?.name ?? "our restaurant",
+        date: booking.bookingDate,
+        time: formatSlotTime(booking.slotStart, resolveZone(restaurant?.timezone)),
+        guests: String(booking.partySize),
+      }),
+      restaurantId
+    );
+  });
+
   on("booking.confirmed", async ({ restaurantId, bookingId }) => {
     const repo = new BookingsRepository(restaurantId);
     const [booking, restaurant] = await Promise.all([repo.findById(bookingId), repo.findRestaurant()]);
     if (!booking) return;
+    const table = booking.tableId ? await repo.findTable(booking.tableId.toString()) : null;
     const time = formatSlotTime(booking.slotStart, resolveZone(restaurant?.timezone));
+    // The wording and the switch are the restaurant's (Restaurant Settings → Text messages).
+    const text = smsTextFor(restaurant, "bookingConfirmed");
+    if (!text.enabled) return;
     await sendSms(
       booking.phone,
-      `Hi ${booking.customerName}, your table at ${restaurant?.name ?? "our restaurant"} is confirmed for ${booking.bookingDate} at ${time}. See you soon!`,
+      renderSms(text.template, {
+        name: booking.customerName,
+        restaurant: restaurant?.name ?? "our restaurant",
+        date: booking.bookingDate,
+        time,
+        guests: String(booking.partySize),
+        table: table?.code ?? "",
+      }),
       restaurantId
     );
   });
@@ -30,9 +62,17 @@ export function registerBookingHandlers() {
     const [booking, restaurant] = await Promise.all([repo.findById(bookingId), repo.findRestaurant()]);
     if (!booking) return;
     const what = status === "no_show" ? "was marked as a no-show" : "has been cancelled";
+    const text = smsTextFor(restaurant, "bookingCancelled");
+    if (!text.enabled) return;
     await sendSms(
       booking.phone,
-      `Hi ${booking.customerName}, your booking at ${restaurant?.name ?? "our restaurant"} for ${booking.bookingDate} ${what}. Contact us if this doesn't seem right.`,
+      renderSms(text.template, {
+        name: booking.customerName,
+        restaurant: restaurant?.name ?? "our restaurant",
+        date: booking.bookingDate,
+        status: what,
+        reason: status === "no_show" ? "" : booking.cancelReason ?? "",
+      }),
       restaurantId
     );
   });

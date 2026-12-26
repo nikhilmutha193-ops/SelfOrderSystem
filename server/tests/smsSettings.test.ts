@@ -3,6 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import Admin from "../src/models/Admin";
 import AuditLog from "../src/models/AuditLog";
 import SmsConfig from "../src/models/SmsConfig";
+import { clearSmsLimitsCache } from "../src/modules/otp/otp.limits";
+import { resetOtpGuards } from "../src/utils/otp";
 import { hashPassword } from "../src/utils/password";
 import { clearSmsKeyCache, smsKeys, trySendSms, whatsappOtpConfigured } from "../src/utils/sms";
 import { api, bearer, createWorld, loginAdmin, type World } from "./fixtures";
@@ -127,5 +129,71 @@ describe("the Fast2SMS settings in the admin", () => {
     expect(res.body).toMatchObject({ source: "env", savedKey: false });
     await trySendSms("919845000000", "Hi", world.restaurantId);
     expect(used).toEqual(["EnvKey123"]);
+  });
+});
+
+describe("the sending limits in the admin", () => {
+  const limits = (body: object, token = owner) => api().put("/api/otp/sms-limits").set(bearer(token)).send(body);
+  const test = (mobile: string) => api().post("/api/otp/test-send").set(bearer(owner)).send({ mobile, via: "sms" });
+
+  beforeEach(async () => {
+    process.env.FAST2SMS_API_KEY = "EnvKey123";
+    resetOtpGuards();
+    await api().delete("/api/otp/sms-limits").set(bearer(owner));
+    clearSmsLimitsCache();
+  });
+
+  it("start at the defaults and are shown with their ranges", async () => {
+    const res = await get();
+    expect(res.body.limits).toEqual({ codeWaitSeconds: 30, codesPerHour: 5, restaurantPerHour: 60, testWaitSeconds: 10, testsPerHour: 20 });
+    expect(res.body.limitRanges.codesPerHour).toEqual({ min: 1, max: 50 });
+  });
+
+  it("are the owner's alone and must stay within their ranges", async () => {
+    const other = await loginAdmin("usersadmin", "Passw0rd!1");
+    expect((await limits({ testsPerHour: 30 }, other)).status).toBe(403);
+    const low = await limits({ codeWaitSeconds: 2 });
+    expect(low.status).toBe(400);
+    expect(low.body.message).toBe("Wait between codes must be a whole number from 10 to 600");
+    expect((await limits({ testsPerHour: 2.5 })).status).toBe(400);
+  });
+
+  it("are used for test messages, saved in the audit log, and the counters can be cleared", async () => {
+    const saved = await limits({ testWaitSeconds: 5, testsPerHour: 2 });
+    expect(saved.status).toBe(200);
+    expect(saved.body.limits).toMatchObject({ testWaitSeconds: 5, testsPerHour: 2, codesPerHour: 5 });
+    expect((await AuditLog.findOne({ action: "auth.otp.limits" }).sort({ createdAt: -1 }))!.summary).toContain("tests an hour 20 → 2");
+
+    expect((await test("9845000001")).status).toBe(200);
+    const tooSoon = await test("9845000001");
+    expect(tooSoon.status).toBe(429);
+    expect(tooSoon.body.message).toMatch(/Please wait \d seconds? before sending another test/);
+
+    const cleared = await api().post("/api/otp/sms-limits/clear-counters").set(bearer(owner));
+    expect(cleared.status).toBe(200);
+    expect((await test("9845000001")).status).toBe(200);
+    clearSmsLimitsCache();
+    // Two tests this hour (after clearing): the hourly limit holds the third.
+    resetOtpGuards();
+    await limits({ testWaitSeconds: 5, testsPerHour: 1 });
+    expect((await test("9845000002")).status).toBe(200);
+    const hourly = await test("9845000002");
+    expect(hourly.status).toBe(429);
+  });
+
+  it("go back to the defaults, and keep the saved key when the key is removed", async () => {
+    await put({ apiKey: GOOD_KEY });
+    await limits({ codesPerHour: 12 });
+    await api().delete("/api/otp/sms-settings").set(bearer(owner));
+    expect((await get()).body.limits.codesPerHour).toBe(12);
+    const reset = await api().delete("/api/otp/sms-limits").set(bearer(owner));
+    expect(reset.body.limits.codesPerHour).toBe(5);
+  });
+
+  it("tell the sign-in pages how long to wait before a new code", async () => {
+    await limits({ codeWaitSeconds: 45 });
+    const res = await api().post("/api/auth/otp/request").send({ username: "nobody", area: "cashier" });
+    expect(res.status).toBe(200);
+    expect(res.body.resendSeconds).toBe(45);
   });
 });

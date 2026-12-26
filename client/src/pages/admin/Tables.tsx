@@ -18,6 +18,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { AreasCard } from "../../features/pricing/components/AreasCard";
 import { useAreas, useSetTableArea } from "../../features/pricing/queries";
 import { ordersApi } from "../../features/orders/api";
+import { ReservedBadge } from "../../features/bookings/components/ReservedBadge";
 import { useCanEdit } from "../../lib/adminAuth";
 import { useServiceFlow } from "../../lib/useServiceFlow";
 import type {
@@ -916,6 +917,9 @@ export default function Tables() {
                                 </option>
                               ))}
                             </Select>
+                          )}
+                          {table.reservation && (
+                            <ReservedBadge reservation={table.reservation} tableCode={table.code} compact onCancelled={load} />
                           )}
                           {table.status !== "available" &&
                             elapsedSince(table.occupiedAt) && (

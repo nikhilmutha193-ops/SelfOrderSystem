@@ -85,7 +85,6 @@ export function useRecordCreditPayment() {
   });
 }
 
-export const useSaveBirthdaySmsSettings = () => useCustomerMutation(customersApi.saveBirthdaySmsSettings);
 export const useSendBirthdaySmsNow = () => useMutation({ mutationFn: customersApi.sendBirthdaySmsNow });
 
 export const useSmsTemplates = () =>
@@ -93,18 +92,6 @@ export const useSmsTemplates = () =>
 
 export const useSmsCampaigns = () =>
   useQuery({ queryKey: customerKeys.smsCampaigns, queryFn: customersApi.smsCampaigns });
-
-function useSmsTemplateMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: customerKeys.smsTemplates }),
-  });
-}
-
-export const useCreateSmsTemplate = () => useSmsTemplateMutation(customersApi.createSmsTemplate);
-export const useUpdateSmsTemplate = () => useSmsTemplateMutation(customersApi.updateSmsTemplate);
-export const useDeleteSmsTemplate = () => useSmsTemplateMutation(customersApi.deleteSmsTemplate);
 
 export const useSendSmsCampaign = () => {
   const queryClient = useQueryClient();

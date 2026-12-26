@@ -33,6 +33,7 @@ import CommandPalette from "../../app/shell/CommandPalette";
 import UserMenu from "../../app/shell/UserMenu";
 import NotificationCenter from "../../features/dashboard/components/NotificationCenter";
 import ActiveOrders from "../../features/orders/components/ActiveOrders";
+import BookingsHeaderIcon from "../../features/bookings/components/BookingsHeaderIcon";
 import { AdminProfileProvider, can, staffHome, useAdmin } from "../../lib/adminAuth";
 import { activateStoredAuth, api, clearStoredToken, setActiveAuth } from "../../shared/api/client";
 import { useStaffTheme } from "../../shared/theme";
@@ -584,6 +585,7 @@ function Shell() {
             </div>
           )}
           <div className="flex items-center gap-1">
+            <BookingsHeaderIcon />
             <ActiveOrders />
             <NotificationCenter />
           </div>

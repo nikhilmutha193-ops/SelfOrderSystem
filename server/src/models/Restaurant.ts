@@ -266,6 +266,14 @@ export interface IBookingSettings {
   closeTime: string;
   /** Length of one slot in minutes, e.g. 30 for 11:00-11:30, 11:30-12:00, ... */
   slotMinutes: number;
+  /** Guests booking online can pick a date up to this many days ahead (today counts as 0). */
+  maxDaysAhead: number;
+  /** Guests booking online can't pick a slot that starts sooner than this many minutes from now. */
+  minNoticeMinutes: number;
+  /** The largest party a guest can book online; bigger groups are asked to call. */
+  maxPartySize: number;
+  /** The POS shows a Bookings button with today's and the coming days' bookings, and seats them (default on). */
+  showInPos: boolean;
 }
 
 export interface IArea {
@@ -334,6 +342,10 @@ export interface IRestaurant {
   bookingSettings: IBookingSettings;
   areas: IArea[];
   birthdaySmsSettings: IBirthdaySmsSettings;
+  /** The wording of the app's text messages and their switches (utils/smsTexts.ts); empty means the default. */
+  smsTexts?: Partial<
+    Record<"signInCode" | "bookingRequested" | "bookingConfirmed" | "bookingCancelled" | "test", { template?: string; enabled?: boolean }>
+  >;
   backupSchedule: IBackupSchedule;
   maintenance: IMaintenance;
   createdAt: Date;
@@ -641,6 +653,10 @@ const restaurantSchema = new Schema<IRestaurant>(
           openTime: { type: String, default: "11:00" },
           closeTime: { type: String, default: "22:00" },
           slotMinutes: { type: Number, default: 30, min: 5, max: 240 },
+          maxDaysAhead: { type: Number, default: 30, min: 1, max: 180 },
+          minNoticeMinutes: { type: Number, default: 60, min: 0, max: 1440 },
+          maxPartySize: { type: Number, default: 10, min: 1, max: 100 },
+          showInPos: { type: Boolean, default: true },
         },
         { _id: false }
       ),
@@ -649,6 +665,13 @@ const restaurantSchema = new Schema<IRestaurant>(
     areas: {
       type: [new Schema<IArea>({ name: { type: String, required: true, trim: true } })],
       default: [],
+    },
+    smsTexts: {
+      signInCode: { template: String, enabled: Boolean },
+      bookingRequested: { template: String, enabled: Boolean },
+      bookingConfirmed: { template: String, enabled: Boolean },
+      bookingCancelled: { template: String, enabled: Boolean },
+      test: { template: String, enabled: Boolean },
     },
     birthdaySmsSettings: {
       type: new Schema<IBirthdaySmsSettings>(

@@ -7,6 +7,7 @@ import Order from "../models/Order";
 import OrderItem from "../models/OrderItem";
 import Restaurant from "../models/Restaurant";
 import TableModel from "../models/Table";
+import { reservationsByTable } from "../modules/bookings/bookings.service";
 import { writeAudit } from "../utils/audit";
 import { restaurantIsCafe } from "../utils/dineInPayment";
 import { HttpError } from "../utils/httpError";
@@ -24,10 +25,13 @@ export const listTables = asyncHandler(async (req: Request, res: Response) => {
   const tables = await TableModel.find({ restaurantId: req.restaurantId }).select("-passwordHash").sort({ code: 1 });
   const unpaid = await unpaidOrdersByTable(req.restaurantId!);
   const cafe = await restaurantIsCafe(req.restaurantId!);
+  // A confirmed booking shows the table as Reserved from half an hour before its slot.
+  const reserved = await reservationsByTable(req.restaurantId!);
   const withTokens = tables.map((table) => ({
     ...table.toObject(),
     qrToken: encryptTableToken(table._id.toString(), req.restaurantId!),
     allowedStatuses: allowedTableStatuses(table, unpaid.get(table._id.toString()) ?? 0, { cafe }),
+    reservation: reserved.get(table._id.toString()) ?? null,
   }));
   res.json(withTokens);
 });

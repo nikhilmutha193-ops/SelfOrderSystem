@@ -3,6 +3,9 @@ import { Router } from "express";
 import { requireAuth, requireModule } from "../../middleware/auth";
 import {
   addMobile,
+  clearSmsCounters,
+  resetSmsLimits,
+  saveSmsLimits,
   issueCodes,
   listCodes,
   listUsers,
@@ -42,5 +45,9 @@ otpRoutes.delete("/master-key", removeMasterKey);
 otpRoutes.get("/sms-settings", smsSettings);
 otpRoutes.put("/sms-settings", saveSmsSettings);
 otpRoutes.delete("/sms-settings", removeSmsSettings);
+// Owner only (checked in the service): how often codes and test messages may be sent, and clearing the counters.
+otpRoutes.put("/sms-limits", saveSmsLimits);
+otpRoutes.delete("/sms-limits", resetSmsLimits);
+otpRoutes.post("/sms-limits/clear-counters", clearSmsCounters);
 
 export default otpRoutes;

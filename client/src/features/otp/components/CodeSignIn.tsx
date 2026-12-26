@@ -30,7 +30,7 @@ export function CodeSignIn({
   onSubmit: (code: string, username?: string) => void;
   onBack: () => void;
   /** Texts a code for this username; resolves to the message to show. */
-  onRequest?: (username: string) => Promise<string>;
+  onRequest?: (username: string) => Promise<{ message: string; resendSeconds?: number }>;
   /** Extra fields of the page, such as the kitchen's "keep this screen signed in". */
   children?: React.ReactNode;
 }) {
@@ -52,8 +52,9 @@ export function CodeSignIn({
     setAsking(true);
     setAskError(null);
     try {
-      setNote(await onRequest(username.trim()));
-      cooldown.start(RESEND_SECONDS);
+      const res = await onRequest(username.trim());
+      setNote(res.message);
+      cooldown.start(res.resendSeconds ?? RESEND_SECONDS);
       setStage("code");
     } catch (err) {
       setAskError(extractErrorMessage(err));

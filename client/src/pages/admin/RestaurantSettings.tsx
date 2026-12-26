@@ -19,6 +19,7 @@ import {
   Truck,
   Wallet,
   type LucideIcon,
+  MessageSquareText,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -44,6 +45,7 @@ import {
 import { PUBLIC_RESTAURANT_KEY } from "../../lib/useDineInPayment";
 import { LogoPrintStatus } from "../../features/printing/components/LogoPrintStatus";
 import { PrintLayoutEditor } from "../../features/printing/components/PrintLayoutEditor";
+import { TextMessagesSection } from "../../features/sms/components/TextMessagesSection";
 import { usePrinters, useStations } from "../../features/printing/queries";
 import { InvoiceFieldOrder } from "../../features/printing/components/InvoiceFieldOrder";
 import {
@@ -91,7 +93,8 @@ type SectionKey =
   | "billing"
   | "invoice"
   | "chat"
-  | "delivery";
+  | "delivery"
+  | "sms";
 
 const SECTIONS: { value: SectionKey; label: string; icon: LucideIcon }[] = [
   { value: "general", label: "General", icon: Building2 },
@@ -102,6 +105,7 @@ const SECTIONS: { value: SectionKey; label: string; icon: LucideIcon }[] = [
   { value: "invoice", label: "Invoice", icon: ReceiptText },
   { value: "chat", label: "Guest chat", icon: ShieldAlert },
   { value: "delivery", label: "Online delivery", icon: Truck },
+  { value: "sms", label: "Text messages", icon: MessageSquareText },
 ];
 
 const RESTAURANT_POINTS = [
@@ -791,6 +795,12 @@ export default function RestaurantSettings() {
           })}
         </nav>
 
+        {section === "sms" ? (
+          // Its cards save on their own (and are forms of their own), so it sits outside the settings form.
+          <div className="min-w-0">
+            <TextMessagesSection />
+          </div>
+        ) : (
         <form onSubmit={submit} className="flex min-w-0 flex-col gap-5">
           {section === "general" && (
             <>
@@ -2106,6 +2116,7 @@ export default function RestaurantSettings() {
             </div>
           )}
         </form>
+        )}
       </div>
     </Page>
   );

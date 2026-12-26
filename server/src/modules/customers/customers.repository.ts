@@ -27,14 +27,6 @@ export class CustomersRepository {
     ).select("loyaltySettings");
   }
 
-  updateBirthdaySmsSettings(settings: object) {
-    return Restaurant.findByIdAndUpdate(
-      this.restaurantId,
-      { $set: { birthdaySmsSettings: settings } },
-      { new: true }
-    ).select("birthdaySmsSettings");
-  }
-
   findByPhone(phone: string) {
     return Customer.findOne(this.scoped<ICustomer>({ phone }));
   }
@@ -131,18 +123,6 @@ export class CustomersRepository {
 
   listSmsTemplates() {
     return SmsTemplate.find(this.scoped<ISmsTemplate>({})).sort({ createdAt: -1 }).lean();
-  }
-
-  createSmsTemplate(data: { name: string; message: string }) {
-    return SmsTemplate.create({ ...data, restaurantId: this.restaurantId });
-  }
-
-  updateSmsTemplate(id: string, data: { name: string; message: string }) {
-    return SmsTemplate.findOneAndUpdate(this.scoped<ISmsTemplate>({ _id: id }), { $set: data }, { new: true });
-  }
-
-  deleteSmsTemplate(id: string) {
-    return SmsTemplate.findOneAndDelete(this.scoped<ISmsTemplate>({ _id: id }));
   }
 
   createSmsCampaign(data: { message: string; recipientCount: number; sentCount: number; sentBy: string }) {

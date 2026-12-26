@@ -195,9 +195,17 @@ export const noteWrongCodeLogin = (restaurantId: string) => codeLoginWrong.note(
 // a few an hour, and a cap for the whole restaurant. The limits apply whether or not the login exists, so they never
 // show which logins have a mobile.
 
-const SEND_COOLDOWN_MS = 30 * 1000;
-const MAX_SENDS_PER_LOGIN_PER_HOUR = 5;
-const MAX_SENDS_PER_RESTAURANT_PER_HOUR = 60;
+/** How often codes may be texted; the owner can change them (Restaurant Settings → Text messages → Sending limits). */
+export interface SendLimits {
+  /** Seconds between two sends for one login (or between two test messages). */
+  cooldownSeconds: number;
+  /** Sends an hour for one login (or test messages an hour for the owner). */
+  perLoginPerHour: number;
+  /** Text messages an hour for the whole restaurant, codes and tests together. */
+  perRestaurantPerHour: number;
+}
+
+export const DEFAULT_SEND_LIMITS: SendLimits = { cooldownSeconds: 30, perLoginPerHour: 5, perRestaurantPerHour: 60 };
 const HOUR_MS = 60 * 60 * 1000;
 
 const sendTimes = new Map<string, number[]>();
@@ -238,18 +246,24 @@ function recent(key: string, now: number): number[] {
  * `messages` is how many text messages the send makes (one for each mobile number of the login): the login is limited
  * by sends, the restaurant by messages.
  */
-export function checkSend(restaurantId: string, loginKey: string, messages = 1): SendCheck {
+export function checkSend(
+  restaurantId: string,
+  loginKey: string,
+  messages = 1,
+  limits: SendLimits = DEFAULT_SEND_LIMITS
+): SendCheck {
   const now = Date.now();
+  const cooldownMs = limits.cooldownSeconds * 1000;
   const mine = recent(`login:${restaurantId}:${loginKey}`, now);
   const last = mine[mine.length - 1];
-  if (last !== undefined && now - last < SEND_COOLDOWN_MS) {
-    return { ok: false, waitSeconds: Math.ceil((SEND_COOLDOWN_MS - (now - last)) / 1000), reason: "wait" };
+  if (last !== undefined && now - last < cooldownMs) {
+    return { ok: false, waitSeconds: Math.ceil((cooldownMs - (now - last)) / 1000), reason: "wait" };
   }
-  if (mine.length >= MAX_SENDS_PER_LOGIN_PER_HOUR) {
-    return { ok: false, waitSeconds: Math.ceil((HOUR_MS - (now - mine[0])) / 1000), reason: "hourly" };
+  if (mine.length >= limits.perLoginPerHour) {
+    return { ok: false, waitSeconds: Math.max(1, Math.ceil((HOUR_MS - (now - mine[mine.length - limits.perLoginPerHour])) / 1000)), reason: "hourly" };
   }
   const all = recent(`restaurant:${restaurantId}`, now);
-  if (all.length + messages > MAX_SENDS_PER_RESTAURANT_PER_HOUR) {
+  if (all.length > 0 && all.length + messages > limits.perRestaurantPerHour) {
     return { ok: false, waitSeconds: Math.ceil((HOUR_MS - (now - all[0])) / 1000), reason: "restaurant" };
   }
   return { ok: true };
@@ -261,6 +275,13 @@ export function noteSend(restaurantId: string, loginKey: string, messages = 1): 
   const all = recent(`restaurant:${restaurantId}`, now);
   for (let i = 0; i < messages; i++) all.push(now);
   if (sendTimes.size > 2000) for (const k of sendTimes.keys()) if (recent(k, now).length === 0) sendTimes.delete(k);
+}
+
+/** Forgets the texts counted so far for one restaurant (the owner's "Clear the counters now"); wrong codes are kept. */
+export function clearSendCounters(restaurantId: string): void {
+  for (const key of [...sendTimes.keys()]) {
+    if (key === `restaurant:${restaurantId}` || key.startsWith(`login:${restaurantId}:`)) sendTimes.delete(key);
+  }
 }
 
 /** For tests: forget every wrong code and every text counted so far. */

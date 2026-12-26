@@ -20,6 +20,25 @@ export const bookingSettingsSchema = z
       .int()
       .min(5, { error: "Slots must be at least 5 minutes" })
       .max(240, { error: "Keep slots at 240 minutes or less" }),
+    maxDaysAhead: z
+      .number({ error: "Enter how many days ahead guests can book" })
+      .int({ error: "Days ahead must be a whole number" })
+      .min(1, { error: "Guests must be able to book at least 1 day ahead" })
+      .max(180, { error: "Keep advance booking to 180 days or less" })
+      .optional(),
+    minNoticeMinutes: z
+      .number({ error: "Enter the minimum notice in minutes" })
+      .int({ error: "The minimum notice must be whole minutes" })
+      .min(0, { error: "The minimum notice can't be negative" })
+      .max(1440, { error: "Keep the minimum notice to 24 hours (1440 minutes) or less" })
+      .optional(),
+    maxPartySize: z
+      .number({ error: "Enter the largest party size" })
+      .int({ error: "The party size must be a whole number" })
+      .min(1, { error: "The largest party must be at least 1 guest" })
+      .max(100, { error: "Keep the largest party at 100 or less" })
+      .optional(),
+    showInPos: z.boolean().optional(),
   })
   .refine((v) => v.openTime < v.closeTime, { error: "Opening time must be before closing time", path: ["closeTime"] });
 
@@ -51,8 +70,25 @@ export const listBookingsQuery = z.object({ date: blankToUndefined(bookingDate) 
 
 export const confirmBookingSchema = z.object({ tableId: objectId("Choose a table") });
 
+// Every cancellation says why: the guest is told the reason in the cancellation text.
 export const cancelBookingSchema = z.object({
-  reason: blankToUndefined(z.string().trim().max(200, { error: "Keep the reason under 200 characters" })),
+  reason: z
+    .string({ error: "Choose a reason to cancel the booking" })
+    .trim()
+    .min(3, { error: "Choose a reason to cancel the booking" })
+    .max(200, { error: "Keep the reason under 200 characters" }),
+});
+
+/** A guest's own request from the website (`/book`) or the table sign-in page. */
+export const publicBookingSchema = createBookingSchema.extend({
+  source: z.enum(["website", "table"]).optional(),
+});
+
+/** Seating a booking from the POS: the table it goes to (the booked one when left out). */
+export const posSeatSchema = z.object({ tableId: blankToUndefined(objectId("Choose a table")) });
+
+export const posBookingsQuery = z.object({
+  days: blankToUndefined(z.coerce.number().int().min(1).max(31)),
 });
 
 export const bookingParams = z.object({ id: objectId() });
@@ -61,3 +97,5 @@ export type BookingSettingsInput = z.output<typeof bookingSettingsSchema>;
 export type CreateBookingInput = z.output<typeof createBookingSchema>;
 export type ConfirmBookingInput = z.output<typeof confirmBookingSchema>;
 export type CancelBookingInput = z.output<typeof cancelBookingSchema>;
+export type PosSeatInput = z.output<typeof posSeatSchema>;
+export type PublicBookingInput = z.output<typeof publicBookingSchema>;

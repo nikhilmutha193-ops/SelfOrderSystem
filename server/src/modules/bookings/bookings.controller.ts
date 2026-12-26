@@ -12,6 +12,7 @@ import {
   confirmBookingSchema,
   createBookingSchema,
   listBookingsQuery,
+  publicBookingSchema,
 } from "./bookings.schema";
 
 export const getSettings = asyncHandler(async (req: Request, res: Response) => {
@@ -42,11 +43,12 @@ export const getPublicSettings = asyncHandler(async (req: Request, res: Response
 
 export const getPublicAvailability = asyncHandler(async (req: Request, res: Response) => {
   const { date } = parse(availabilityQuery, req.query);
-  res.json(await bookings.getAvailability(req.restaurantId!, date));
+  // Guests see the advance-booking rules too (how far ahead, minimum notice).
+  res.json(await bookings.getAvailability(req.restaurantId!, date, true));
 });
 
 export const createPublicBooking = asyncHandler(async (req: Request, res: Response) => {
-  const input = parse(createBookingSchema, req.body);
+  const input = parse(publicBookingSchema, req.body);
   res.status(201).json(await bookings.createPublicBooking(req.restaurantId!, input));
 });
 
@@ -80,4 +82,8 @@ export const markSeated = asyncHandler(async (req: Request, res: Response) => {
 export const markNoShow = asyncHandler(async (req: Request, res: Response) => {
   const { id } = parse(bookingParams, req.params);
   res.json(await bookings.markNoShow(getContext(req), id));
+});
+
+export const getSummary = asyncHandler(async (req: Request, res: Response) => {
+  res.json(await bookings.bookingSummary(getContext(req)));
 });

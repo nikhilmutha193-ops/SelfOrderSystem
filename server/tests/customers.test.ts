@@ -368,33 +368,34 @@ describe("guest self-service", () => {
 });
 
 describe("birthday SMS settings", () => {
-  it("defaults to off with a sensible template, and validates/saves changes", async () => {
+  it("defaults to off with a sensible template; the wording is saved in Restaurant Settings → Text messages", async () => {
     const defaults = await api().get("/api/customers/birthday-sms-settings").set(bearer(owner));
     expect(defaults.status).toBe(200);
     expect(defaults.body.enabled).toBe(false);
     expect(defaults.body.template).toMatch(/\{name\}/);
 
-    const empty = await api()
+    // The Customers page no longer edits it: one place for every text.
+    const old = await api()
       .put("/api/customers/birthday-sms-settings")
       .set(bearer(owner))
-      .send({ enabled: true, template: "" });
-    expect(empty.status).toBe(400);
+      .send({ enabled: true, template: "Hi {name}!" });
+    expect(old.status).toBeGreaterThanOrEqual(400);
+    expect((await api().get("/api/customers/birthday-sms-settings").set(bearer(owner))).body.enabled).toBe(false);
 
     const saved = await api()
-      .put("/api/customers/birthday-sms-settings")
+      .put("/api/sms/texts")
       .set(bearer(owner))
-      .send({ enabled: true, template: "Hi {name}! Happy birthday from {restaurant}." });
+      .send({ birthday: { enabled: true, template: "Hi {name}! Happy birthday from {restaurant}." } });
     expect(saved.status).toBe(200);
-    expect(saved.body).toEqual({ enabled: true, template: "Hi {name}! Happy birthday from {restaurant}." });
 
     const refetched = await api().get("/api/customers/birthday-sms-settings").set(bearer(owner));
     expect(refetched.body).toEqual({ enabled: true, template: "Hi {name}! Happy birthday from {restaurant}." });
 
     // Restore, so this doesn't leak into other tests.
     await api()
-      .put("/api/customers/birthday-sms-settings")
+      .put("/api/sms/texts")
       .set(bearer(owner))
-      .send({ enabled: false, template: "Happy Birthday {name}! See you soon!" });
+      .send({ birthday: { enabled: false, template: "Happy Birthday {name}! See you soon!" } });
   });
 
   it("keeps birthday SMS settings to staff with the Customers permission", async () => {
@@ -639,40 +640,53 @@ describe("bill links for WhatsApp", () => {
 });
 
 describe("sms templates and campaigns", () => {
-  it("validates and saves reusable templates, and lists them newest first", async () => {
-    const bad = await api().post("/api/customers/sms/templates").set(bearer(owner)).send({ name: "", message: "" });
+  it("saves reusable templates in Restaurant Settings → Text messages, and the Customers page lists them newest first", async () => {
+    const bad = await api().post("/api/sms/campaign-templates").set(bearer(owner)).send({ name: "", message: "" });
     expect(bad.status).toBe(400);
+    const typo = await api()
+      .post("/api/sms/campaign-templates")
+      .set(bearer(owner))
+      .send({ name: "Typo", message: "Hi {nmae}, 20% off" });
+    expect(typo.status).toBe(400);
+    expect(typo.body.message).toBe("{nmae} is not a placeholder you can use in a campaign (use {name} or {restaurant})");
 
     const diwali = await api()
-      .post("/api/customers/sms/templates")
+      .post("/api/sms/campaign-templates")
       .set(bearer(owner))
       .send({ name: "Diwali Offer", message: "20% off this Diwali! Visit us today." });
     expect(diwali.status).toBe(201);
     expect(diwali.body).toMatchObject({ name: "Diwali Offer", message: "20% off this Diwali! Visit us today." });
 
     const liveMusic = await api()
-      .post("/api/customers/sms/templates")
+      .post("/api/sms/campaign-templates")
       .set(bearer(owner))
-      .send({ name: "Live Music", message: "Live music tonight from 7pm!" });
+      .send({ name: "Live Music", message: "Hi {name}, live music tonight at {restaurant} from 7pm!" });
     expect(liveMusic.status).toBe(201);
 
     const list = await api().get("/api/customers/sms/templates").set(bearer(owner));
     expect(list.body.map((t: { name: string }) => t.name)).toEqual(["Live Music", "Diwali Offer"]);
+    const settings = await api().get("/api/sms/campaign-templates").set(bearer(owner));
+    expect(settings.body.placeholders).toHaveProperty("name");
+    expect(settings.body.templates).toHaveLength(2);
 
     const updated = await api()
-      .put(`/api/customers/sms/templates/${diwali.body._id}`)
+      .put(`/api/sms/campaign-templates/${diwali.body._id}`)
       .set(bearer(owner))
       .send({ name: "Diwali Offer", message: "25% off this Diwali! Visit us today." });
     expect(updated.body.message).toBe("25% off this Diwali! Visit us today.");
 
-    await api().delete(`/api/customers/sms/templates/${liveMusic.body._id}`).set(bearer(owner));
+    expect((await api().delete(`/api/sms/campaign-templates/${liveMusic.body._id}`).set(bearer(owner))).status).toBe(204);
     const afterDelete = await api().get("/api/customers/sms/templates").set(bearer(owner));
     expect(afterDelete.body.map((t: { name: string }) => t.name)).toEqual(["Diwali Offer"]);
+
+    // The Customers page can't write templates any more.
+    expect((await api().post("/api/customers/sms/templates").set(bearer(owner)).send({ name: "x", message: "y" })).status).toBe(404);
   });
 
-  it("keeps templates to staff with the Customers permission", async () => {
+  it("keeps templates to staff with the Customers permission, and their wording to Restaurant Settings access", async () => {
     const manager = await loginAdmin("manager", "Manager@123");
     expect((await api().get("/api/customers/sms/templates").set(bearer(manager))).status).toBe(403);
+    expect((await api().get("/api/sms/campaign-templates").set(bearer(manager))).status).toBe(403);
   });
 
   it("only sends a campaign to customers who agreed to receive offers, and records it", async () => {
@@ -684,6 +698,8 @@ describe("sms templates and campaigns", () => {
       .send({ message: "New menu launching this weekend!" });
     expect(noOne.status).toBe(400);
     expect(noOne.body.message).toMatch(/agreed to receive offers/i);
+    const typo = await api().post("/api/customers/sms/campaigns").set(bearer(owner)).send({ message: "Hi {nmae}" });
+    expect(typo.status).toBe(400);
 
     const orderId = await takeaway([{ foodItemId: world.food.dosa, quantity: 1 }], "98450 22222", "Consented Guest");
     const customer = await lookup("98450 22222");

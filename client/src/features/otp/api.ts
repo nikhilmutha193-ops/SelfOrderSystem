@@ -120,6 +120,19 @@ export interface SmsSettings {
   serverOtpIdSet: boolean;
   updatedByName: string;
   updatedAt: string | null;
+  /** The sending limits in force, the defaults and what each may be set to. */
+  limits: SmsLimits;
+  defaultLimits: SmsLimits;
+  limitRanges: Record<keyof SmsLimits, { min: number; max: number }>;
+}
+
+/** How often codes and test messages may be sent (owner's Sending limits). */
+export interface SmsLimits {
+  codeWaitSeconds: number;
+  codesPerHour: number;
+  restaurantPerHour: number;
+  testWaitSeconds: number;
+  testsPerHour: number;
 }
 
 export interface SmsSaveResult extends SmsSettings {
@@ -132,6 +145,10 @@ export const otpApi = {
   saveSmsSettings: (body: { apiKey?: string; otpId?: string }) =>
     api.put<SmsSaveResult>("/otp/sms-settings", body).then((res) => res.data),
   removeSmsSettings: () => api.delete<SmsSettings>("/otp/sms-settings").then((res) => res.data),
+  saveSmsLimits: (limits: Partial<SmsLimits>) => api.put<SmsSettings>("/otp/sms-limits", limits).then((res) => res.data),
+  resetSmsLimits: () => api.delete<SmsSettings>("/otp/sms-limits").then((res) => res.data),
+  clearSmsCounters: () =>
+    api.post<{ message: string }>("/otp/sms-limits/clear-counters").then((res) => res.data),
   users: () => api.get<OtpUsers>("/otp/users").then((res) => res.data),
   /** The owner's test message: one WhatsApp message or text to a number, with what Fast2SMS answered. */
   testSend: (mobile: string, via: "whatsapp" | "sms") =>

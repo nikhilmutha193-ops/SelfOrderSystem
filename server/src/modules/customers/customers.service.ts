@@ -17,16 +17,15 @@ import { DETAIL_FIELDS, HEADER_FIELDS, invoiceDisplayName, invoiceSubtext, order
 import { orderTokenText } from "../../utils/orderToken";
 import { invoiceTitle, orderTypeText, PAYMENT_LABELS } from "../../utils/pdf";
 import { sendBirthdayGreetingsForRestaurant } from "../../utils/birthdaySmsScheduler";
+import { campaignTextProblem, renderSms } from "../../utils/smsTexts";
 import { billPhone, customerPhone, normalizePhone } from "../../utils/phone";
 import { sendSms } from "../../utils/sms";
 import { pricingFor, totalsForOrder } from "../orders/orders.billing";
 import { creditBalance } from "../credit/credit.service";
 import { CustomersRepository } from "./customers.repository";
 import {
-  BirthdaySmsSettingsInput,
   LoyaltySettingsInput,
   SendCampaignInput,
-  SmsTemplateInput,
   UpdateCustomerInput,
 } from "./customers.schema";
 import { loyaltyBalance } from "./loyalty";
@@ -455,12 +454,6 @@ export async function getBirthdaySmsSettings(ctx: RequestContext) {
   return saved ? { ...DEFAULT_BIRTHDAY_SMS, ...JSON.parse(JSON.stringify(saved)) } : DEFAULT_BIRTHDAY_SMS;
 }
 
-export async function saveBirthdaySmsSettings(ctx: RequestContext, input: BirthdaySmsSettingsInput) {
-  await new CustomersRepository(ctx.restaurantId).updateBirthdaySmsSettings(input);
-  await writeAudit(ctx, "customers.birthdaySms", input.enabled ? "Birthday SMS turned on" : "Birthday SMS turned off");
-  return input;
-}
-
 // Lets staff send today's birthday texts on demand instead of waiting for the hourly scheduler -
 // e.g. to test the template, or if the automatic toggle is off. Still only texts each guest once
 // per year (sendBirthdayGreetingsForRestaurant checks birthdayGreetedYear), so it's safe to click
@@ -485,32 +478,23 @@ export async function listSmsTemplates(ctx: RequestContext) {
   return new CustomersRepository(ctx.restaurantId).listSmsTemplates();
 }
 
-export async function createSmsTemplate(ctx: RequestContext, input: SmsTemplateInput) {
-  const template = await new CustomersRepository(ctx.restaurantId).createSmsTemplate(input);
-  await writeAudit(ctx, "customers.smsTemplate.create", `Saved SMS template "${input.name}"`);
-  return template;
-}
-
-export async function updateSmsTemplate(ctx: RequestContext, id: string, input: SmsTemplateInput) {
-  const template = await new CustomersRepository(ctx.restaurantId).updateSmsTemplate(id, input);
-  if (!template) throw new HttpError(404, "Template not found");
-  await writeAudit(ctx, "customers.smsTemplate.update", `Updated SMS template "${input.name}"`);
-  return template;
-}
-
-export async function deleteSmsTemplate(ctx: RequestContext, id: string) {
-  const template = await new CustomersRepository(ctx.restaurantId).deleteSmsTemplate(id);
-  if (!template) throw new HttpError(404, "Template not found");
-  await writeAudit(ctx, "customers.smsTemplate.delete", `Deleted SMS template "${template.name}"`);
-}
-
 // Sends in small concurrent batches rather than all at once (to stay polite to the SMS provider)
 // or one at a time (which could take minutes for a large list).
-async function sendInBatches(recipients: { phone: string }[], message: string, restaurantId: string): Promise<number> {
+// {name} and {restaurant} are filled in for each guest ("there" when the name is not known).
+async function sendInBatches(
+  recipients: { phone: string; name?: string }[],
+  message: string,
+  restaurantId: string,
+  restaurantName: string
+): Promise<number> {
   let sent = 0;
   for (let i = 0; i < recipients.length; i += CAMPAIGN_CONCURRENCY) {
     const batch = recipients.slice(i, i + CAMPAIGN_CONCURRENCY);
-    const results = await Promise.all(batch.map((r) => sendSms(r.phone, message, restaurantId)));
+    const results = await Promise.all(
+      batch.map((r) =>
+        sendSms(r.phone, renderSms(message, { name: r.name?.trim() || "there", restaurant: restaurantName }), restaurantId)
+      )
+    );
     sent += results.filter(Boolean).length;
   }
   return sent;
@@ -518,10 +502,13 @@ async function sendInBatches(recipients: { phone: string }[], message: string, r
 
 export async function sendSmsCampaign(ctx: RequestContext, input: SendCampaignInput) {
   const repo = new CustomersRepository(ctx.restaurantId);
+  const problem = campaignTextProblem(input.message);
+  if (problem) throw new HttpError(400, problem);
   const recipients = await repo.listConsented();
   if (recipients.length === 0) throw new HttpError(400, "No customers have agreed to receive offers yet");
 
-  const sentCount = await sendInBatches(recipients, input.message, ctx.restaurantId);
+  const restaurant = await repo.findRestaurant("name");
+  const sentCount = await sendInBatches(recipients, input.message, ctx.restaurantId, restaurant?.name ?? "");
   const record = await repo.createSmsCampaign({
     message: input.message,
     recipientCount: recipients.length,

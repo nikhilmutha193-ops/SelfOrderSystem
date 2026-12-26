@@ -69,3 +69,14 @@ export const smsSettingsBody = z.object({
     .regex(/^[A-Za-z0-9_-]*$/, { error: "The WhatsApp OTP ID has only letters, digits, - and _" })
     .optional(),
 });
+
+const limitField = (label: string) => z.number({ error: `${label} must be a number` }).int({ error: `${label} must be a whole number` }).optional();
+
+/** The owner's sending limits; ranges are checked in the service (`SMS_LIMIT_RANGES`). */
+export const smsLimitsBody = z.object({
+  codeWaitSeconds: limitField("The wait between codes"),
+  codesPerHour: limitField("Codes an hour per login"),
+  restaurantPerHour: limitField("Texts an hour for the restaurant"),
+  testWaitSeconds: limitField("The wait between tests"),
+  testsPerHour: limitField("Tests an hour"),
+});

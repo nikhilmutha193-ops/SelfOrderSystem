@@ -15,7 +15,7 @@ export class BookingsRepository {
     // .lean() matters here: bookingSettings is a Mongoose subdocument whose schema-path values
     // are getters on its prototype, not own enumerable properties - settingsFor() spreads this
     // result, which silently drops every field unless it's a plain object.
-    return Restaurant.findById(this.restaurantId).select("bookingSettings timezone name").lean();
+    return Restaurant.findById(this.restaurantId).select("bookingSettings timezone name smsTexts").lean();
   }
 
   updateBookingSettings(settings: object) {
@@ -55,6 +55,20 @@ export class BookingsRepository {
       .lean();
   }
 
+  /** Bookings from one calendar date to another (both included), soonest first, for the POS list. */
+  listBetween(from: string, to: string) {
+    return Booking.find(
+      this.scoped<IBooking>({ bookingDate: { $gte: from, $lte: to }, status: { $in: ["pending", "confirmed", "seated"] } })
+    )
+      .sort({ slotStart: 1 })
+      .lean();
+  }
+
+  /** Requests waiting to be confirmed whose date has not passed. */
+  countPendingFrom(today: string) {
+    return Booking.countDocuments(this.scoped<IBooking>({ status: "pending", bookingDate: { $gte: today } }));
+  }
+
   /** Active (pending/confirmed/seated) bookings overlapping a slot window, for capacity and
    *  conflict checks - a cancelled or no-show booking no longer holds its slot. */
   findActiveOverlapping(slotStart: Date, slotEnd: Date, excludeId?: string) {
@@ -79,6 +93,20 @@ export class BookingsRepository {
     ]);
     const taken = new Set(overlapping.filter((b) => b.tableId).map((b) => b.tableId!.toString()));
     return tables.map((t) => ({ tableId: t._id.toString(), code: t.code, available: !taken.has(t._id.toString()) }));
+  }
+
+  /** Confirmed bookings with a table whose slot is on now or starts before `until` (the table maps show them as Reserved). */
+  findConfirmedAround(now: Date, until: Date) {
+    return Booking.find(
+      this.scoped<IBooking>({
+        status: "confirmed",
+        tableId: { $ne: null },
+        slotStart: { $lt: until },
+        slotEnd: { $gt: now },
+      })
+    )
+      .sort({ slotStart: 1 })
+      .lean();
   }
 
   findConfirmedBookingForTableAt(tableId: Types.ObjectId, at: Date) {

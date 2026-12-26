@@ -33,6 +33,13 @@ export interface ILandingContent {
     verticalAlignDesktop: "" | "top" | "center" | "bottom";
   };
 
+  /** The "Book a table" button (shown only while table booking is on): its text and where it shows. */
+  bookButton: {
+    show: boolean;
+    label: string;
+    where: "hero" | "menu" | "both";
+  };
+
   serve: {
     enabled: boolean;
     title: string;
@@ -187,6 +194,12 @@ const landingContentSchema = new Schema<ILandingContent>(
       textAlignDesktop: { type: String, enum: ["", "left", "center", "right"], default: "" },
       verticalAlignMobile: { type: String, enum: ["", "top", "center", "bottom"], default: "" },
       verticalAlignDesktop: { type: String, enum: ["", "top", "center", "bottom"], default: "" },
+    },
+
+    bookButton: {
+      show: { type: Boolean, default: true },
+      label: { type: String, default: "Book a table", trim: true, maxlength: 30 },
+      where: { type: String, enum: ["hero", "menu", "both"], default: "both" },
     },
 
     serve: {

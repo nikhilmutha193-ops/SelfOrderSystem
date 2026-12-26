@@ -2,10 +2,9 @@ import { CalendarClock, Phone, Users } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { useCanEdit } from "../../../lib/adminAuth";
-import { formatIstTime, todayIst } from "../../../lib/istDate";
+import { todayIst } from "../../../lib/istDate";
 import type { Booking, BookingSettings } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
-import { Dialog } from "../../../shared/ui/Dialog";
 import { usePageTour, type TourStep } from "../../../shared/ui/PageTour";
 import {
   Badge,
@@ -17,40 +16,21 @@ import {
   Field,
   Input,
   PageHeader,
-  Select,
   Switch,
   TableWrap,
 } from "../../../shared/ui/ui";
 import {
-  useBookingAvailability,
   useBookings,
   useBookingSettings,
-  useCancelBooking,
-  useConfirmBooking,
-  useCreateBooking,
   useNoShowBooking,
   useSaveBookingSettings,
   useSeatBooking,
-  useTablesForBooking,
 } from "../queries";
+import { CancelBookingDialog } from "../components/CancelBookingDialog";
+import { ConfirmBookingDialog, NewBookingDialog } from "../components/BookingDialogs";
+import { formatDate, formatSlot } from "../format";
 
 const NO_BOOKINGS: Booking[] = [];
-
-function formatDate(date: string) {
-  // bookingDate is a plain "YYYY-MM-DD" IST calendar date with no time component - format it as
-  // UTC midnight so the browser's own timezone can never shift which day is shown.
-  const [y, m, d] = date.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString([], {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  });
-}
-
-function formatSlot(slotStart: string, slotEnd: string) {
-  return `${formatIstTime(slotStart)} - ${formatIstTime(slotEnd)}`;
-}
 
 const STATUS_TONE: Record<Booking["status"], BadgeTone> = {
   pending: "amber",
@@ -124,6 +104,61 @@ function SettingsCard({ canEdit }: { canEdit: boolean }) {
           />
         </Field>
       </div>
+      <h3 className="mt-4 text-sm font-semibold text-slate-900">Booking online (the website and the table sign-in page)</h3>
+      <p className="text-xs text-slate-500">Staff can still book any free time here, whatever these say.</p>
+      <div className="mt-2 grid gap-3 sm:grid-cols-3">
+        <Field label="Book up to (days ahead)" htmlFor="booking-days-ahead" hint="1 to 180 days">
+          <Input
+            id="booking-days-ahead"
+            type="number"
+            min={1}
+            max={180}
+            disabled={!canEdit}
+            value={form.maxDaysAhead ?? 30}
+            onChange={(e) => set({ maxDaysAhead: Number(e.target.value) })}
+          />
+        </Field>
+        <Field label="Minimum notice (minutes)" htmlFor="booking-notice" hint="Times sooner than this show as Not available. 0 to 1440.">
+          <Input
+            id="booking-notice"
+            type="number"
+            min={0}
+            max={1440}
+            step={15}
+            disabled={!canEdit}
+            value={form.minNoticeMinutes ?? 60}
+            onChange={(e) => set({ minNoticeMinutes: Number(e.target.value) })}
+          />
+        </Field>
+        <Field label="Largest party online" htmlFor="booking-max-party" hint="Bigger groups are asked to call. 1 to 100.">
+          <Input
+            id="booking-max-party"
+            type="number"
+            min={1}
+            max={100}
+            disabled={!canEdit}
+            value={form.maxPartySize ?? 10}
+            onChange={(e) => set({ maxPartySize: Number(e.target.value) })}
+          />
+        </Field>
+      </div>
+      <div className="mt-4 flex items-start justify-between gap-3 rounded-lg bg-slate-50 p-3">
+        <div>
+          <label htmlFor="booking-show-pos" className="text-sm font-semibold text-slate-900">
+            Show bookings in the POS
+          </label>
+          <p className="text-xs text-slate-500">
+            A Bookings button in the POS lists today's and the next 6 days' bookings, and the cashier seats a booked party
+            at its table. Off: the POS has no Bookings button (Reserved marks on the tables still show).
+          </p>
+        </div>
+        <Switch
+          id="booking-show-pos"
+          disabled={!canEdit}
+          checked={form.showInPos !== false}
+          onChange={(v) => set({ showInPos: v })}
+        />
+      </div>
       <ErrorText>{error}</ErrorText>
       {canEdit && (
         <div className="mt-3 flex items-center gap-3">
@@ -150,161 +185,9 @@ function SettingsCard({ canEdit }: { canEdit: boolean }) {
   );
 }
 
-function NewBookingDialog({ date, onClose }: { date: string; onClose: () => void }) {
-  const availability = useBookingAvailability(date);
-  const create = useCreateBooking();
-  const [customerName, setCustomerName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [partySize, setPartySize] = useState(2);
-  const [slotStart, setSlotStart] = useState("");
-  const [notes, setNotes] = useState("");
-  const [error, setError] = useState<string | null>(null);
-
-  const openSlots = (availability.data ?? []).filter((s) => s.available);
-
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      title="New booking"
-      description={formatDate(date)}
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setError(null);
-        if (!slotStart) {
-          setError("Choose a time slot");
-          return;
-        }
-        try {
-          await create.mutateAsync({
-            customerName: customerName.trim(),
-            phone: phone.trim(),
-            partySize,
-            bookingDate: date,
-            slotStart,
-            notes: notes.trim() || undefined,
-          });
-          onClose();
-        } catch (err) {
-          setError(extractErrorMessage(err));
-        }
-      }}
-      footer={
-        <>
-          <Button type="button" variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={create.isPending}>
-            Book table
-          </Button>
-        </>
-      }
-    >
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Guest name" htmlFor="booking-name">
-          <Input id="booking-name" required value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
-        </Field>
-        <Field label="Contact number" htmlFor="booking-phone" hint="Mandatory - used to confirm the booking">
-          <Input
-            id="booking-phone"
-            required
-            type="tel"
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            autoFocus={false}
-          />
-        </Field>
-        <Field label="Party size" htmlFor="booking-party">
-          <Input
-            id="booking-party"
-            type="number"
-            min={1}
-            max={100}
-            required
-            value={partySize}
-            onChange={(e) => setPartySize(Number(e.target.value))}
-          />
-        </Field>
-        <Field label="Time slot" htmlFor="booking-slot">
-          <Select id="booking-slot" required value={slotStart} onChange={(e) => setSlotStart(e.target.value)}>
-            <option value="" disabled>
-              {availability.isLoading ? "Loading slots..." : openSlots.length === 0 ? "No slots available" : "Choose a slot"}
-            </option>
-            {openSlots.map((s) => (
-              <option key={s.slotStart} value={s.slotStart}>
-                {s.slotStart} - {s.slotEnd} ({s.remaining} table{s.remaining === 1 ? "" : "s"} free)
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Notes" htmlFor="booking-notes" className="sm:col-span-2">
-          <Input id="booking-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" />
-        </Field>
-      </div>
-      <ErrorText>{error}</ErrorText>
-    </Dialog>
-  );
-}
-
-function ConfirmDialog({ booking, onClose }: { booking: Booking; onClose: () => void }) {
-  const tables = useTablesForBooking(booking._id);
-  const confirm = useConfirmBooking();
-  const [tableId, setTableId] = useState("");
-  const [error, setError] = useState<string | null>(null);
-
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={`Confirm ${booking.customerName}'s booking`}
-      description={formatSlot(booking.slotStart, booking.slotEnd)}
-      size="sm"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setError(null);
-        if (!tableId) {
-          setError("Choose a table");
-          return;
-        }
-        try {
-          await confirm.mutateAsync({ id: booking._id, tableId });
-          onClose();
-        } catch (err) {
-          setError(extractErrorMessage(err));
-        }
-      }}
-      footer={
-        <>
-          <Button type="button" variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={confirm.isPending}>
-            Confirm booking
-          </Button>
-        </>
-      }
-    >
-      <Field label="Table" htmlFor="confirm-table">
-        <Select id="confirm-table" required value={tableId} onChange={(e) => setTableId(e.target.value)}>
-          <option value="" disabled>
-            {tables.isLoading ? "Loading tables..." : "Choose a table"}
-          </option>
-          {(tables.data ?? []).map((t) => (
-            <option key={t.tableId} value={t.tableId} disabled={!t.available}>
-              {t.code}
-              {t.available ? "" : " (booked in this slot)"}
-            </option>
-          ))}
-        </Select>
-      </Field>
-      <ErrorText>{error}</ErrorText>
-    </Dialog>
-  );
-}
-
 function BookingRow({ booking, canEdit }: { booking: Booking; canEdit: boolean }) {
   const [confirming, setConfirming] = useState(false);
-  const cancel = useCancelBooking();
+  const [cancelling, setCancelling] = useState(false);
   const seat = useSeatBooking();
   const noShow = useNoShowBooking();
   const [error, setError] = useState<string | null>(null);
@@ -360,7 +243,7 @@ function BookingRow({ booking, canEdit }: { booking: Booking; canEdit: boolean }
                 </Button>
               )}
               {(booking.status === "pending" || booking.status === "confirmed") && (
-                <Button size="sm" variant="ghost" onClick={() => run(() => cancel.mutateAsync({ id: booking._id }))}>
+                <Button size="sm" variant="ghost" onClick={() => setCancelling(true)}>
                   Cancel
                 </Button>
               )}
@@ -375,7 +258,13 @@ function BookingRow({ booking, canEdit }: { booking: Booking; canEdit: boolean }
           </td>
         </tr>
       )}
-      {confirming && <ConfirmDialog booking={booking} onClose={() => setConfirming(false)} />}
+      {confirming && <ConfirmBookingDialog booking={booking} onClose={() => setConfirming(false)} />}
+      {cancelling && (
+        <CancelBookingDialog
+          booking={{ id: booking._id, name: booking.customerName, when: `${formatDate(booking.bookingDate)}, ${formatSlot(booking.slotStart, booking.slotEnd)}` }}
+          onClose={() => setCancelling(false)}
+        />
+      )}
     </>
   );
 }

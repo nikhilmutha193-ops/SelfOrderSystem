@@ -51,7 +51,7 @@ export async function smsKeys(restaurantId?: string): Promise<SmsKeys> {
 }
 
 const NO_KEY =
-  "No Fast2SMS API key is saved (Sign-in codes → Text message settings) or set on the server (FAST2SMS_API_KEY).";
+  "No Fast2SMS API key is saved (Restaurant Settings → Text messages) or set on the server (FAST2SMS_API_KEY).";
 
 /**
  * Checks a Fast2SMS key without sending anything: Fast2SMS's wallet balance call (`POST /dev/wallet`, key in the
@@ -103,7 +103,7 @@ const tenDigits = (phone: string) => (phone.length === 12 && phone.startsWith("9
  * API uses them for "Invalid OTP ID" and "Invalid Authorization key", which already say it.
  */
 const FAST2SMS_ADVICE: Record<number, string> = {
-  412: "the API key is wrong: check the key in Sign-in codes → Text message settings",
+  412: "the API key is wrong: check the key in Restaurant Settings → Text messages",
   413: "the API key is disabled in the Fast2SMS panel",
   414: "this server's IP address is blocked by Fast2SMS",
   415: "the Fast2SMS account is disabled or blocked",
@@ -210,7 +210,7 @@ export async function sendWhatsappOtp(
     logger.info("whatsapp otp not sent - no WhatsApp OTP id is saved or configured");
     return {
       ok: false,
-      detail: "No WhatsApp OTP ID (the WhatsApp OTP template id from Fast2SMS) is saved in Text message settings or set on the server (FAST2SMS_OTP_ID).",
+      detail: "No WhatsApp OTP ID (the WhatsApp OTP template id from Fast2SMS) is saved in Restaurant Settings → Text messages or set on the server (FAST2SMS_OTP_ID).",
     };
   }
   const mobile = tenDigits(phone);

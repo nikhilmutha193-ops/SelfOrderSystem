@@ -42,7 +42,9 @@ export function SecondStep({
   const [resendError, setResendError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const cooldown = useCooldown(pending.smsSent ? RESEND_SECONDS : (pending.waitSeconds ?? 0));
+  // The wait between codes is the owner's setting; the server says what it is.
+  const resendSeconds = pending.resendSeconds ?? RESEND_SECONDS;
+  const cooldown = useCooldown(pending.smsSent ? resendSeconds : (pending.waitSeconds ?? 0));
   useEffect(() => input.current?.focus(), [useKey]);
 
   async function resend() {
@@ -53,7 +55,7 @@ export function SecondStep({
       const res = await onResend();
       setNote(res.message);
       setFailed(res.failed);
-      cooldown.start(RESEND_SECONDS);
+      cooldown.start(res.resendSeconds ?? resendSeconds);
     } catch (err) {
       setResendError(extractErrorMessage(err));
     } finally {
@@ -72,7 +74,7 @@ export function SecondStep({
     : pending.canText && pending.smsFailed
       ? `We could not send a code to ${pending.sentTo}. Ask the person who authorises your sign-ins for one.`
       : pending.canText && pending.throttled === "wait"
-        ? `A code was just sent to ${pending.sentTo}, and a new one can only be sent every 30 seconds. Type the code you got, or ask for a new one when the timer ends.`
+        ? `A code was just sent to ${pending.sentTo}, and a new one can only be sent every ${resendSeconds} seconds. Type the code you got, or ask for a new one when the timer ends.`
         : pending.canText && pending.throttled
           ? `No new code was sent: too many were sent for this login${pending.throttled === "restaurant" ? " and this restaurant" : ""} in the last hour. Use the latest code you got, try again in a while, or ask the person who authorises your sign-ins for one.`
           : pending.canText

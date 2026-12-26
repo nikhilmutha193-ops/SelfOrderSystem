@@ -3,8 +3,6 @@ import { Router } from "express";
 import { requireAuth, requireModule } from "../../middleware/auth";
 import {
   attach,
-  createSmsTemplate,
-  deleteSmsTemplate,
   getBirthdaySmsSettings,
   getSettings,
   guestLookup,
@@ -18,13 +16,11 @@ import {
   publicBillPdf,
   redeem,
   removeRedemption,
-  saveBirthdaySmsSettings,
   saveSettings,
   sendBirthdaySmsNow,
   sendSmsCampaign,
   shareBill,
   update,
-  updateSmsTemplate,
 } from "./customers.controller";
 
 export const customerRoutes = Router();
@@ -43,12 +39,10 @@ customerRoutes.get("/settings", requireModule("customers"), getSettings);
 customerRoutes.put("/settings", requireModule("customers"), saveSettings);
 // Registered before "/:id" below, so this is never matched as a customer id.
 customerRoutes.get("/birthday-sms-settings", requireModule("customers"), getBirthdaySmsSettings);
-customerRoutes.put("/birthday-sms-settings", requireModule("customers"), saveBirthdaySmsSettings);
 customerRoutes.post("/birthday-sms-settings/send", requireModule("customers"), sendBirthdaySmsNow);
+// The wording (birthday text, campaign templates) is edited in Restaurant Settings → Text messages (/api/sms);
+// this page only reads it to pick a template and send.
 customerRoutes.get("/sms/templates", requireModule("customers"), listSmsTemplates);
-customerRoutes.post("/sms/templates", requireModule("customers"), createSmsTemplate);
-customerRoutes.put("/sms/templates/:id", requireModule("customers"), updateSmsTemplate);
-customerRoutes.delete("/sms/templates/:id", requireModule("customers"), deleteSmsTemplate);
 customerRoutes.get("/sms/campaigns", requireModule("customers"), listSmsCampaigns);
 customerRoutes.post("/sms/campaigns", requireModule("customers"), sendSmsCampaign);
 customerRoutes.get("/", requireModule("customers"), listCustomers);

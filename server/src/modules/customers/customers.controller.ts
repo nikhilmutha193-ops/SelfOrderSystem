@@ -6,7 +6,6 @@ import { asyncHandler } from "../../middleware/errorHandler";
 import { streamInvoicePdf } from "../../utils/pdf";
 import {
   attachSchema,
-  birthdaySmsSettingsSchema,
   idParams,
   listQuery,
   lookupQuery,
@@ -15,7 +14,6 @@ import {
   redeemSchema,
   sendCampaignSchema,
   shareBillBody,
-  smsTemplateSchema,
   tokenParams,
   updateCustomerSchema,
 } from "./customers.schema";
@@ -58,11 +56,6 @@ export const saveSettings = asyncHandler(async (req: Request, res: Response) => 
 
 export const getBirthdaySmsSettings = asyncHandler(async (req: Request, res: Response) => {
   res.json(await customers.getBirthdaySmsSettings(getContext(req)));
-});
-
-export const saveBirthdaySmsSettings = asyncHandler(async (req: Request, res: Response) => {
-  const input = parse(birthdaySmsSettingsSchema, req.body);
-  res.json(await customers.saveBirthdaySmsSettings(getContext(req), input));
 });
 
 export const sendBirthdaySmsNow = asyncHandler(async (req: Request, res: Response) => {
@@ -110,23 +103,6 @@ export const publicBillPdf = asyncHandler(async (req: Request, res: Response) =>
 
 export const listSmsTemplates = asyncHandler(async (req: Request, res: Response) => {
   res.json(await customers.listSmsTemplates(getContext(req)));
-});
-
-export const createSmsTemplate = asyncHandler(async (req: Request, res: Response) => {
-  const input = parse(smsTemplateSchema, req.body);
-  res.status(201).json(await customers.createSmsTemplate(getContext(req), input));
-});
-
-export const updateSmsTemplate = asyncHandler(async (req: Request, res: Response) => {
-  const { id } = parse(idParams, req.params);
-  const input = parse(smsTemplateSchema, req.body);
-  res.json(await customers.updateSmsTemplate(getContext(req), id, input));
-});
-
-export const deleteSmsTemplate = asyncHandler(async (req: Request, res: Response) => {
-  const { id } = parse(idParams, req.params);
-  await customers.deleteSmsTemplate(getContext(req), id);
-  res.status(204).send();
 });
 
 export const sendSmsCampaign = asyncHandler(async (req: Request, res: Response) => {

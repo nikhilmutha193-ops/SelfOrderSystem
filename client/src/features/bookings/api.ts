@@ -1,4 +1,4 @@
-import type { Booking, BookingAvailabilitySlot, BookingSettings, BookingsForDate } from "../../lib/types";
+import type { Booking, BookingAvailabilitySlot, BookingSettings, BookingsForDate, PosBookings, PosSeatResult } from "../../lib/types";
 import { api } from "../../shared/api/client";
 
 export interface CreateBookingInput {
@@ -21,8 +21,14 @@ export const bookingsApi = {
     api.get<{ tableId: string; code: string; available: boolean }[]>(`/bookings/${id}/tables`).then((res) => res.data),
   confirm: ({ id, tableId }: { id: string; tableId: string }) =>
     api.post<Booking>(`/bookings/${id}/confirm`, { tableId }).then((res) => res.data),
-  cancel: ({ id, reason }: { id: string; reason?: string }) =>
+  cancel: ({ id, reason }: { id: string; reason: string }) =>
     api.post<Booking>(`/bookings/${id}/cancel`, { reason }).then((res) => res.data),
   seat: (id: string) => api.post<Booking>(`/bookings/${id}/seat`).then((res) => res.data),
+  summary: () =>
+    api.get<{ enabled: boolean; today: number; late: boolean; pending: number }>("/bookings/summary").then((res) => res.data),
+  /** The POS list (Orders access is enough) and seating from the POS. */
+  posList: () => api.get<PosBookings>("/pos/bookings").then((res) => res.data),
+  posSeat: ({ id, tableId }: { id: string; tableId?: string }) =>
+    api.post<PosSeatResult>(`/pos/bookings/${id}/seat`, tableId ? { tableId } : {}).then((res) => res.data),
   noShow: (id: string) => api.post<Booking>(`/bookings/${id}/no-show`).then((res) => res.data),
 };

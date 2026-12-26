@@ -327,7 +327,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         label: "Restaurant Settings",
         module: "settings",
         icon: Settings,
-        keywords: "tax gst",
+        keywords: "tax gst sms text messages fast2sms",
       },
       {
         to: "/admin/admins",

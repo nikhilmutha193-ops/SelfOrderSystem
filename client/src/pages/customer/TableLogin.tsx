@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import QrScanner from "qr-scanner";
 
-import { todayIst } from "../../lib/istDate";
+import { GuestBookingForm } from "../../features/bookings/components/GuestBookingForm";
+import { formatSlotLabel, type BookingDone } from "../../features/bookings/format";
 import { BrandName } from "../../shared/ui/BrandName";
 import type {
-  BookingAvailabilitySlot,
   BookingSettings,
   RestaurantNamePart,
   TableLoginSettings,
@@ -41,13 +41,6 @@ function extractQrTokenFromScan(text: string): string {
 }
 
 /** "14:30" -> "2:30 PM", for the slot picker boxes. */
-function formatSlotLabel(hhmm: string): string {
-  const [h, m] = hhmm.split(":").map(Number);
-  const period = h >= 12 ? "PM" : "AM";
-  const hour12 = h % 12 === 0 ? 12 : h % 12;
-  return `${hour12}:${String(m).padStart(2, "0")} ${period}`;
-}
-
 export default function TableLogin() {
   const [searchParams] = useSearchParams();
   const urlQrToken = searchParams.get("t") || "";
@@ -84,16 +77,7 @@ export default function TableLogin() {
   const [bookingSettings, setBookingSettings] =
     useState<BookingSettings | null>(null);
   const [bookingOpen, setBookingOpen] = useState(false);
-  const [bkName, setBkName] = useState("");
-  const [bkPhone, setBkPhone] = useState("");
-  const [bkParty, setBkParty] = useState(2);
-  const [bkDate, setBkDate] = useState(() => todayIst());
-  const [bkSlot, setBkSlot] = useState("");
-  const [bkSlots, setBkSlots] = useState<BookingAvailabilitySlot[]>([]);
-  const [bkSlotsLoading, setBkSlotsLoading] = useState(false);
-  const [bkError, setBkError] = useState<string | null>(null);
-  const [bkSubmitting, setBkSubmitting] = useState(false);
-  const [bkDone, setBkDone] = useState(false);
+  const [bkDone, setBkDone] = useState<BookingDone | null>(null);
   // Defaults to true so the button doesn't flash away then back while this loads.
   const [allowQrScan, setAllowQrScan] = useState(true);
   // The admin can turn either way of signing in to a table off.
@@ -292,53 +276,13 @@ export default function TableLogin() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Reload the slot list whenever the dialog is open and the chosen date changes - a slot that
-  // was free a moment ago may already be gone by the time the guest picks it.
-  useEffect(() => {
-    if (!bookingOpen) return;
-    setBkSlotsLoading(true);
-    setBkSlot("");
-    api
-      .get<BookingAvailabilitySlot[]>("/bookings/public/availability", {
-        params: { date: bkDate },
-      })
-      .then((res) => setBkSlots(res.data))
-      .catch(() => setBkSlots([]))
-      .finally(() => setBkSlotsLoading(false));
-  }, [bookingOpen, bkDate]);
-
   function openBooking() {
-    setBkError(null);
-    setBkDone(false);
+    setBkDone(null);
     setBookingOpen(true);
   }
 
   function closeBooking() {
     setBookingOpen(false);
-  }
-
-  async function submitBooking(e: React.FormEvent) {
-    e.preventDefault();
-    setBkError(null);
-    if (!bkSlot) {
-      setBkError("Choose a time slot");
-      return;
-    }
-    setBkSubmitting(true);
-    try {
-      await api.post("/bookings/public", {
-        customerName: bkName.trim(),
-        phone: bkPhone.trim(),
-        partySize: bkParty,
-        bookingDate: bkDate,
-        slotStart: bkSlot,
-      });
-      setBkDone(true);
-    } catch (err) {
-      setBkError(extractErrorMessage(err));
-    } finally {
-      setBkSubmitting(false);
-    }
   }
 
   function submit(e: React.FormEvent) {
@@ -777,9 +721,8 @@ export default function TableLogin() {
             {bkDone ? (
               <>
                 <p className="order-note order-note--info">
-                  Thanks{bkName ? `, ${bkName}` : ""}! We've noted your booking
-                  for {bkDate} at {bkSlot}. Our staff will confirm it and may
-                  call {bkPhone} to coordinate.
+                  Thanks, {bkDone.name}! We have your request for {bkDone.date} at {formatSlotLabel(bkDone.slot)}. We will text{" "}
+                  {bkDone.phone} once your table is confirmed.
                 </p>
                 <button
                   type="button"
@@ -790,107 +733,7 @@ export default function TableLogin() {
                 </button>
               </>
             ) : (
-              <form onSubmit={submitBooking} noValidate>
-                <div className="field">
-                  <label className="field__label" htmlFor="bk-name">
-                    Your name
-                  </label>
-                  <input
-                    className="field__input"
-                    id="bk-name"
-                    value={bkName}
-                    onChange={(e) => setBkName(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="field">
-                  <label className="field__label" htmlFor="bk-phone">
-                    Contact number
-                  </label>
-                  <input
-                    className="field__input"
-                    id="bk-phone"
-                    type="tel"
-                    value={bkPhone}
-                    onChange={(e) => setBkPhone(e.target.value)}
-                    required
-                  />
-                  <p className="field__hint">
-                    We may call to confirm your booking.
-                  </p>
-                </div>
-                <div className="field">
-                  <label className="field__label" htmlFor="bk-party">
-                    Number of guests
-                  </label>
-                  <input
-                    className="field__input"
-                    id="bk-party"
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={bkParty}
-                    onChange={(e) => setBkParty(Number(e.target.value))}
-                    required
-                  />
-                </div>
-                <div className="field">
-                  <label className="field__label" htmlFor="bk-date">
-                    Date
-                  </label>
-                  <input
-                    className="field__input"
-                    id="bk-date"
-                    type="date"
-                    min={todayIst()}
-                    value={bkDate}
-                    onChange={(e) => setBkDate(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="field">
-                  <span className="field__label" id="bk-slot-label">
-                    Time slot
-                  </span>
-                  {bkSlotsLoading ? (
-                    <p className="field__hint">Loading slots…</p>
-                  ) : bkSlots.some((s) => s.available) ? (
-                    <div
-                      className="slot-grid"
-                      role="group"
-                      aria-labelledby="bk-slot-label"
-                    >
-                      {bkSlots
-                        .filter((s) => s.available)
-                        .map((s) => (
-                          <button
-                            key={s.slotStart}
-                            type="button"
-                            className={`slot-box${bkSlot === s.slotStart ? " slot-box--active" : ""}`}
-                            aria-pressed={bkSlot === s.slotStart}
-                            onClick={() => setBkSlot(s.slotStart)}
-                          >
-                            {formatSlotLabel(s.slotStart)}
-                          </button>
-                        ))}
-                    </div>
-                  ) : (
-                    <p className="field__hint">
-                      No slots available for this date
-                    </p>
-                  )}
-                </div>
-                {bkError && (
-                  <p className="order-note order-note--error">{bkError}</p>
-                )}
-                <button
-                  className="btn btn--primary btn--lg btn--block"
-                  type="submit"
-                  disabled={bkSubmitting}
-                >
-                  {bkSubmitting ? "Requesting…" : "Request booking"}
-                </button>
-              </form>
+              bookingSettings && <GuestBookingForm settings={bookingSettings} source="table" onDone={setBkDone} />
             )}
           </div>
         </div>

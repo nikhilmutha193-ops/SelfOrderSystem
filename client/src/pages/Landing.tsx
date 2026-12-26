@@ -300,6 +300,12 @@ export default function Landing() {
   // (and, while it still points at the order page, by the "Order now" buttons switch).
   const primaryHref = c?.hero.primaryUrl || "/order";
   const showPrimary = c?.hero.primaryShow !== false && (primaryHref !== "/order" || showOrder);
+  // "Book a table" (Admin > Landing page > Book a table button): only while table booking is switched on.
+  const bookButton = c?.bookButton;
+  const bookOn = !!data.booking?.enabled && bookButton?.show !== false;
+  const bookLabel = bookButton?.label || "Book a table";
+  const bookInHero = bookOn && (bookButton?.where ?? "both") !== "menu";
+  const bookInMenu = bookOn && (bookButton?.where ?? "both") !== "hero";
   const heroSubtitle = c?.hero.subtitle || restaurant.tagline || "";
   const storyText = c?.story.text || restaurant.aboutText || "";
   // The story is written as paragraphs: a new line starts a new one.
@@ -374,6 +380,13 @@ export default function Landing() {
                   )}
                 </li>
               ))}
+              {bookInMenu && (
+                <li className="nav__item">
+                  <Link className="nav__link nav__link--book" to="/book" onClick={() => setNavOpen(false)} data-testid="nav-book">
+                    {bookLabel}
+                  </Link>
+                </li>
+              )}
               {showPrimary && (
                 <li className="nav__item">
                   <HeroLink className="nav__link nav__link--cta" href={primaryHref} onClick={() => setNavOpen(false)}>
@@ -438,6 +451,11 @@ export default function Landing() {
                 <HeroLink className="btn btn--secondary btn--lg" href={c?.hero.secondaryUrl || "#menu"}>
                   {c?.hero.secondaryLabel || "Explore Menu"}
                 </HeroLink>
+              )}
+              {bookInHero && (
+                <Link className="btn btn--secondary btn--lg hero__book" to="/book" data-testid="hero-book">
+                  {bookLabel}
+                </Link>
               )}
             </div>
           </div>

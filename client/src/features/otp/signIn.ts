@@ -16,8 +16,10 @@ export interface OtpChallenge {
   sentTo?: string;
   /** A code was texted a moment ago: seconds before another can be asked for. */
   waitSeconds?: number;
-  /** Nothing was sent because a limit held it back: one every 30 seconds, 5 an hour for a login, or 60 an hour in all. */
+  /** Nothing was sent because a limit held it back: the wait between codes, the hourly limit for a login, or the restaurant's. */
   throttled?: "wait" | "hourly" | "restaurant";
+  /** The wait between codes the owner set: how long "Send me a new code" waits after a send. */
+  resendSeconds?: number;
 }
 
 export interface AdminSession {
@@ -36,7 +38,9 @@ export const verifySecondStep = (challenge: string, code: string) =>
 /** Texts a new code to the mobile set for the login that passed the password. Resolves to what to tell the person. */
 export const resendSecondStep = (challenge: string) =>
   api
-    .post<{ sent: boolean; failed: boolean; sentTo: string; message: string }>("/auth/admin/otp/resend", { challenge })
+    .post<{ sent: boolean; failed: boolean; sentTo: string; message: string; resendSeconds?: number }>("/auth/admin/otp/resend", {
+      challenge,
+    })
     .then((res) => res.data);
 
 /** What the second-step screen needs after asking for a new text: what to say, and whether no phone could be reached. */
@@ -44,11 +48,12 @@ export interface ResendResult {
   message: string;
   /** No text got through, so the owner's master key may be used. */
   failed: boolean;
+  resendSeconds?: number;
 }
 
 export const resendNote = async (challenge: string): Promise<ResendResult> => {
   const res = await resendSecondStep(challenge);
-  return { message: res.message, failed: res.failed };
+  return { message: res.message, failed: res.failed, resendSeconds: res.resendSeconds };
 };
 
 export type CodeArea = "cashier" | "captain" | "inventory" | "chef";
@@ -69,4 +74,6 @@ export const signInWithCode = (code: string, area: CodeArea, keepSignedIn = fals
 
 /** "Send me a code" for a cashier, captain, inventory or kitchen login. The answer is the same for any username. */
 export const requestLoginCode = (username: string, area: CodeArea) =>
-  api.post<{ message: string }>("/auth/otp/request", { username, area }).then((res) => res.data.message);
+  api
+    .post<{ message: string; resendSeconds?: number }>("/auth/otp/request", { username, area })
+    .then((res) => res.data);

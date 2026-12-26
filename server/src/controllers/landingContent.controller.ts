@@ -16,6 +16,7 @@ export const getLandingContent = asyncHandler(async (req: Request, res: Response
 
 const SECTIONS = [
   "hero",
+  "bookButton",
   "serve",
   "menu",
   "todaySpecial",
@@ -49,6 +50,11 @@ export const updateLandingContent = asyncHandler(async (req: Request, res: Respo
       }
       doc.hero[key] = value;
     }
+  }
+  if (body.bookButton !== undefined) {
+    const label = typeof doc.bookButton?.label === "string" ? doc.bookButton.label.trim() : "";
+    if (label.length > 30) throw new HttpError(400, "Keep the Book a table button text to 30 characters");
+    doc.bookButton.label = label || "Book a table";
   }
   if (body.nav !== undefined) {
     // Links go to a place on this page, a page of this site, or another site: nothing that runs script.

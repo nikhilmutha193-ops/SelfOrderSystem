@@ -10,6 +10,7 @@ import {
   getPublicAvailability,
   getPublicSettings,
   getSettings,
+  getSummary,
   listBookings,
   listTablesForBooking,
   markNoShow,
@@ -30,6 +31,7 @@ bookingRoutes.use(requireAuth("admin"), requireModule("bookings"));
 bookingRoutes.get("/settings", getSettings);
 bookingRoutes.put("/settings", saveSettings);
 bookingRoutes.get("/availability", getAvailability);
+bookingRoutes.get("/summary", getSummary);
 bookingRoutes.get("/", listBookings);
 bookingRoutes.post("/", createBooking);
 bookingRoutes.get("/:id/tables", listTablesForBooking);

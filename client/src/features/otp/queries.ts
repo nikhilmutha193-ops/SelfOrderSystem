@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { otpApi, type OtpKind } from "./api";
+import { otpApi, type OtpKind, type SmsLimits } from "./api";
 
 export const otpKeys = {
   all: ["otp"] as const,
@@ -73,3 +73,9 @@ export const useSaveSmsSettings = () =>
   useOtpMutation((body: { apiKey?: string; otpId?: string }) => otpApi.saveSmsSettings(body));
 
 export const useRemoveSmsSettings = () => useOtpMutation(() => otpApi.removeSmsSettings());
+
+export const useSaveSmsLimits = () => useOtpMutation((limits: Partial<SmsLimits>) => otpApi.saveSmsLimits(limits));
+
+export const useResetSmsLimits = () => useOtpMutation(() => otpApi.resetSmsLimits());
+
+export const useClearSmsCounters = () => useOtpMutation(() => otpApi.clearSmsCounters());

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import DishDialog from "../../../components/DishDialog";
-import type { InvoiceTotals, OrderItem, PosMenu, PosMenuItem, PosOrderSummary, PosTable, StaffAlert } from "../../../lib/types";
+import type { InvoiceTotals, OrderItem, PosMenu, PosMenuItem, PosOrderSummary, PosSeatResult, PosTable, StaffAlert } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { confirmDialog } from "../../../shared/ui/confirm";
 import { useStaffTheme } from "../../../shared/theme";
@@ -51,6 +51,8 @@ import { posKeys, usePosFloor, usePosMenu, usePosToday, useReleasePosTable } fro
 import { filterMenu, hasOptions, pricedMenu, usePosCart } from "../usePosCart";
 import { freeQtyOf, posApi, type DraftLine } from "../api";
 import { usePrintSlips } from "../usePrintSlips";
+import { ReservedBadge } from "../../bookings/components/ReservedBadge";
+import { PosBookingsButton } from "../../bookings/components/PosBookings";
 
 type Mode = "tables" | "takeaway" | "cashier";
 
@@ -121,6 +123,8 @@ export default function Pos() {
   const [mode, setMode] = useState<Mode>("tables");
   const [tableId, setTableId] = useState<string | null>(null);
   const [customerName, setCustomerName] = useState("");
+  // A booking seated from the Bookings list: its table's new order gets the guest's mobile and party size too.
+  const [seatedGuest, setSeatedGuest] = useState<{ tableId: string; customerPhone: string; members: number } | null>(null);
   const [quantity, setQuantity] = useState("");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
@@ -214,8 +218,23 @@ export default function Pos() {
     setTableId(null);
     cart.open(null);
     setCustomerName("");
+    setSeatedGuest(null);
     setQuantity("");
     setSettleOpen(false);
+  }
+
+  /** A booking seated from the Bookings list: open its table with the guest's details for the new order. */
+  function openSeatedBooking(result: PosSeatResult) {
+    const t = tables.find((x) => x._id === result.table._id);
+    setMode("tables");
+    setTableId(result.table._id);
+    cart.open(t?.orders[0]?._id ?? null);
+    setCustomerName(result.guest.customerName);
+    setSeatedGuest({ tableId: result.table._id, customerPhone: result.guest.customerPhone, members: result.guest.members });
+    setMessage({
+      tone: "ok",
+      text: `${result.guest.customerName}'s party of ${result.guest.members} is seated at ${result.table.code}. Add their dishes.`,
+    });
   }
 
   function chooseTable(t: PosTable) {
@@ -365,6 +384,9 @@ export default function Pos() {
       orderType: mode === "tables" || tablesOff ? "dine-in" : "takeaway",
       tableId: mode === "tables" ? (tableId ?? undefined) : undefined,
       customerName: customerName.trim() || undefined,
+      ...(mode === "tables" && seatedGuest && seatedGuest.tableId === tableId
+        ? { customerPhone: seatedGuest.customerPhone, members: seatedGuest.members }
+        : {}),
     });
 
   function saveAndKot() {
@@ -771,6 +793,7 @@ export default function Pos() {
           <CloudOff size={18} aria-hidden="true" />
         </button>
         <AlertBell onOpen={openAlert} />
+        {!tablesOff && !offline && <PosBookingsButton tables={tables} onSeated={openSeatedBooking} />}
         {cashAccess && (
           <button
             type="button"
@@ -901,6 +924,16 @@ export default function Pos() {
             headerExtra={
               <>
                 {headerExtra}
+                {mode === "tables" && table?.reservation && (
+                  <div className="mt-2">
+                    <ReservedBadge
+                      reservation={table.reservation}
+                      tableCode={table.code}
+                      compact
+                      onCancelled={() => setMessage({ tone: "ok", text: `Booking on ${table.code} cancelled` })}
+                    />
+                  </div>
+                )}
                 {cashier && orderId && (
                   <button
                     type="button"

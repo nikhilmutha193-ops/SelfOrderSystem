@@ -316,6 +316,20 @@ export interface TableRow {
   showNotifyStaff?: boolean;
   /** The statuses staff may set by hand right now, given the table's orders. */
   allowedStatuses?: TableStatus[];
+  /** A confirmed booking holding the table now or within half an hour (shown as Reserved). */
+  reservation?: TableReservation | null;
+}
+
+/** A confirmed booking shown on the table maps as Reserved. */
+export interface TableReservation {
+  bookingId: string;
+  customerName: string;
+  phoneDisplay: string;
+  partySize: number;
+  slotStart: string;
+  slotEnd: string;
+  /** The slot has started. */
+  current: boolean;
 }
 
 export interface Area {
@@ -845,6 +859,8 @@ export interface LandingData {
   reviews: Review[];
   awards: Award[];
   googleReviews: GoogleReview[];
+  /** Whether table booking is switched on (the Book a table button shows only then). */
+  booking?: { enabled: boolean };
 }
 
 export interface OrderCoupon {
@@ -864,6 +880,8 @@ export interface LandingLink {
 }
 
 export interface LandingContent {
+  /** The "Book a table" button: shown while table booking is on, with its text and where it goes on the page. */
+  bookButton?: { show: boolean; label: string; where: "hero" | "menu" | "both" };
   hero: {
     eyebrow: string;
     headline: string;
@@ -1267,6 +1285,8 @@ export interface PosTable {
   areaId?: string | null;
   /** Walk-in table: never occupied, any number of orders can run on it at once. */
   isGuest?: boolean;
+  /** A confirmed booking holding the table now or within half an hour (shown as Reserved). */
+  reservation?: TableReservation | null;
   orders: PosOrderSummary[];
 }
 
@@ -1775,6 +1795,49 @@ export interface BookingSettings {
   openTime: string; // "HH:mm"
   closeTime: string; // "HH:mm"
   slotMinutes: number;
+  /** Guests booking online can pick a date up to this many days ahead. */
+  maxDaysAhead?: number;
+  /** Guests can't book a slot that starts sooner than this many minutes from now. */
+  minNoticeMinutes?: number;
+  /** The largest party guests can book online. */
+  maxPartySize?: number;
+  /** The POS shows a Bookings button and seats bookings (default on). */
+  showInPos?: boolean;
+}
+
+/** One row of the POS Bookings list (`GET /pos/bookings`). */
+export interface PosBooking {
+  _id: string;
+  customerName: string;
+  phone: string;
+  phoneDisplay: string;
+  partySize: number;
+  bookingDate: string;
+  slotStart: string;
+  slotEnd: string;
+  status: "pending" | "confirmed" | "seated";
+  notes: string;
+  createdByName: string;
+  tableId: string | null;
+  tableCode: string | null;
+  seatedAt: string | null;
+  /** The time has come and the guests are not seated yet. */
+  late: boolean;
+}
+
+export interface PosBookings {
+  enabled: boolean;
+  showInPos: boolean;
+  today: string;
+  bookings: PosBooking[];
+  /** Today's bookings still to seat whose time has not ended (the header badge). */
+  todayCount: number;
+}
+
+export interface PosSeatResult {
+  booking: { _id: string; customerName: string; status: string };
+  table: { _id: string; code: string };
+  guest: { customerName: string; customerPhone: string; members: number };
 }
 
 export type BookingStatus = "pending" | "confirmed" | "seated" | "cancelled" | "no_show";
@@ -1806,6 +1869,8 @@ export interface BookingAvailabilitySlot {
   slotEnd: string;
   available: boolean;
   remaining: number;
+  /** Why it can't be booked: all tables taken, too soon, already passed, or the date is out of range. */
+  reason?: "full" | "too_soon" | "past" | "too_far" | null;
 }
 
 export interface BookingsForDate {
