@@ -27,7 +27,7 @@ export class MenuEngineeringRepository {
 
   soldItems(orderIds: Types.ObjectId[]) {
     return OrderItem.find(this.scoped<IOrderItem>({ orderId: { $in: orderIds }, status: { $ne: "cancelled" } }))
-      .select("foodItemId foodName quantity total complimentary freeQty")
+      .select("orderId foodItemId foodName quantity total complimentary freeQty refundedQty kotPrintedAt createdAt")
       .lean();
   }
 

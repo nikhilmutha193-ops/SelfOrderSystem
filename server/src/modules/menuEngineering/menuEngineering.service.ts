@@ -1,3 +1,4 @@
+import { resolveZone } from "../../utils/businessDay";
 import { resolvePeriod, withinPeriod } from "../../utils/dateRange";
 import { chargedQtyOf } from "../../utils/complimentaryLimits";
 import { chooseDishCost } from "../../utils/dishCost";
@@ -59,22 +60,75 @@ export function classify(dishes: Omit<DishInsight, "mixPercent" | "popular" | "p
   };
 }
 
+export interface HourRange {
+  fromHour: number;
+  toHour: number;
+}
+
+type HourQuery = { fromHour?: number; toHour?: number };
+
+function hourRangeOf(query: HourQuery): HourRange | null {
+  if (query.fromHour == null || query.toHour == null) return null;
+  if (query.fromHour === 0 && query.toHour === 24) return null;
+  return { fromHour: query.fromHour, toHour: query.toHour };
+}
+
+/** Whether `hour` (0-23) is in the range; a range whose end is not after its start passes midnight. */
+export function inHourRange(hour: number, range: HourRange | null): boolean {
+  if (!range) return true;
+  return range.toHour > range.fromHour
+    ? hour >= range.fromHour && hour < range.toHour
+    : hour >= range.fromHour || hour < range.toHour;
+}
+
+/** The hours of the range in the order they come in the day (22, 23, 0, 1 for 22 to 2). */
+export function hoursOf(range: HourRange | null): number[] {
+  const start = range?.fromHour ?? 0;
+  return Array.from({ length: 24 }, (_, i) => (start + i) % 24).filter((h) => inHourRange(h, range));
+}
+
+/** The hour of the day (0-23) of a moment, on the restaurant's clock. */
+export function hourIn(date: Date, timeZone: string): number {
+  const text = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(date);
+  return Number(text) % 24;
+}
+
+/** When a dish counts as served for the hourly view: when its KOT went to the kitchen, else when it was ordered. */
+function servedAtOf(item: { kotPrintedAt?: Date | null; createdAt?: Date }): Date | null {
+  return item.kotPrintedAt ?? item.createdAt ?? null;
+}
+
+async function loadSales(ctx: RequestContext, query: { days?: number; from?: string; to?: string } & HourQuery) {
+  const repo = new MenuEngineeringRepository(ctx.restaurantId);
+  const restaurant = await repo.restaurantDay();
+  const period = resolvePeriod(query, restaurant);
+  const zone = resolveZone(restaurant?.timezone);
+  const hours = hourRangeOf(query);
+  const orders = await repo.paidOrderIdsIn(withinPeriod(period));
+  const all = orders.length ? await repo.soldItems(orders.map((o) => o._id)) : [];
+  const items = all
+    .map((item) => {
+      const at = servedAtOf(item);
+      return { item, hour: at ? hourIn(at, zone) : null };
+    })
+    .filter((row) => !hours || (row.hour != null && inHourRange(row.hour, hours)));
+  return { repo, period, zone, hours, items };
+}
+
 export async function menuEngineering(
   ctx: RequestContext,
-  query: { days: number; from?: string; to?: string }
+  query: { days: number; from?: string; to?: string } & HourQuery
 ) {
-  const repo = new MenuEngineeringRepository(ctx.restaurantId);
-  const period = resolvePeriod(query, await repo.restaurantDay());
+  const { repo, period, hours, items: rows } = await loadSales(ctx, query);
   const days = period.dates.length;
   const since = period.start;
-  const [orders, foods, categories, recipes, stock] = await Promise.all([
-    repo.paidOrderIdsIn(withinPeriod(period)),
+  const [foods, categories, recipes, stock] = await Promise.all([
     repo.foods(),
     repo.categories(),
     repo.recipes(),
     repo.stockItems(),
   ]);
-  const items = orders.length ? await repo.soldItems(orders.map((o) => o._id)) : [];
+  const items = rows.map((r) => r.item);
 
   const categoryName = new Map(categories.map((c) => [c._id.toString(), c.name]));
   const avgCost = new Map(stock.map((s) => [s._id.toString(), s.avgCost ?? 0]));
@@ -149,6 +203,7 @@ export async function menuEngineering(
     days,
     from: period.from,
     to: period.to,
+    hours,
     since: since.toISOString(),
     totals: {
       quantity: totalQty,
@@ -159,5 +214,98 @@ export async function menuEngineering(
     thresholds,
     counts,
     dishes: classified.sort((a, b) => b.quantity - a.quantity || a.name.localeCompare(b.name)),
+  };
+}
+
+export interface HourlyDish {
+  /** The dish's id, or "name:<dish name>" for a line whose dish no longer exists. */
+  key: string;
+  name: string;
+  category: string;
+  quantity: number;
+  revenue: number;
+  /** Plates per hour of the day ("0" to "23"), only hours that had some. */
+  byHour: Record<string, number>;
+  /** The hour this dish sold most plates in (the earliest one on a tie). */
+  peakHour: number | null;
+}
+
+/**
+ * Which dishes went out in each hour of the day over the period, with their plates. A dish counts in the hour its
+ * KOT was sent (or the hour it was ordered when it never had a KOT), from paid bills only, less refunded plates.
+ */
+export async function dishesByHour(
+  ctx: RequestContext,
+  query: { days: number; from?: string; to?: string } & HourQuery
+) {
+  const { repo, period, zone, hours, items } = await loadSales(ctx, query);
+  const [foods, categories] = await Promise.all([repo.foods(), repo.categories()]);
+  const categoryName = new Map(categories.map((c) => [c._id.toString(), c.name]));
+  const foodOf = new Map(foods.map((f) => [f._id.toString(), f]));
+
+  const dishes = new Map<string, HourlyDish>();
+  const hourTotals = new Map<number, { quantity: number; revenue: number; orders: Set<string> }>();
+
+  for (const { item, hour } of items) {
+    if (hour == null) continue;
+    const plates = Math.max(0, item.quantity - (item.refundedQty ?? 0));
+    if (plates <= 0) continue;
+    const share = item.quantity > 0 ? plates / item.quantity : 0;
+    const revenue = chargedQtyOf(item) > 0 ? item.total * share : 0;
+
+    const id = item.foodItemId?.toString();
+    const food = id ? foodOf.get(id) : undefined;
+    const key = food ? id! : `name:${item.foodName}`;
+    const dish = dishes.get(key) ?? {
+      key,
+      name: food?.name ?? item.foodName,
+      category: food ? (categoryName.get(food.categoryId.toString()) ?? "") : "",
+      quantity: 0,
+      revenue: 0,
+      byHour: {},
+      peakHour: null,
+    };
+    dish.quantity += plates;
+    dish.revenue += revenue;
+    dish.byHour[String(hour)] = (dish.byHour[String(hour)] ?? 0) + plates;
+    dishes.set(key, dish);
+
+    const slot = hourTotals.get(hour) ?? { quantity: 0, revenue: 0, orders: new Set<string>() };
+    slot.quantity += plates;
+    slot.revenue += revenue;
+    slot.orders.add(item.orderId.toString());
+    hourTotals.set(hour, slot);
+  }
+
+  const order = hoursOf(hours);
+  const rows = [...dishes.values()].map((d) => {
+    let peak: number | null = null;
+    for (const h of order) {
+      const n = d.byHour[String(h)] ?? 0;
+      if (n > 0 && (peak == null || n > d.byHour[String(peak)])) peak = h;
+    }
+    return { ...d, revenue: round2(d.revenue), peakHour: peak };
+  });
+
+  return {
+    days: period.dates.length,
+    from: period.from,
+    to: period.to,
+    timezone: zone,
+    hours,
+    /** Hours that had sales, in the order they come in the day (or in the chosen part of it). */
+    activeHours: order.filter((h) => hourTotals.has(h)),
+    byHour: order
+      .filter((h) => hourTotals.has(h))
+      .map((h) => {
+        const slot = hourTotals.get(h)!;
+        return { hour: h, quantity: slot.quantity, revenue: round2(slot.revenue), orders: slot.orders.size };
+      }),
+    totals: {
+      quantity: rows.reduce((sum, d) => sum + d.quantity, 0),
+      revenue: round2(rows.reduce((sum, d) => sum + d.revenue, 0)),
+      dishes: rows.length,
+    },
+    dishes: rows.sort((a, b) => b.quantity - a.quantity || a.name.localeCompare(b.name)),
   };
 }

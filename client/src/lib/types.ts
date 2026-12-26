@@ -1903,11 +1903,43 @@ export interface MenuEngineeringReport {
   /** The business dates the report covers, "YYYY-MM-DD". */
   from?: string;
   to?: string;
+  /** The part of the day the report keeps to, or null for the whole day. */
+  hours?: HourRange | null;
   since: string;
   totals: { quantity: number; revenue: number; margin: number; dishesWithoutRecipe: number };
   thresholds: { popularityMixPercent: number; avgMargin: number | null };
   counts: Record<DishClass, number>;
   dishes: DishInsight[];
+}
+
+/** A part of the day, from `fromHour`:00 up to (not including) `toHour`:00; it passes midnight when toHour <= fromHour. */
+export interface HourRange {
+  fromHour: number;
+  toHour: number;
+}
+
+export interface HourlyDish {
+  /** The dish's id, or "name:<dish name>" for a dish no longer on the menu. */
+  key: string;
+  name: string;
+  category: string;
+  quantity: number;
+  revenue: number;
+  /** Plates per hour of the day ("0" to "23"), only the hours that had some. */
+  byHour: Record<string, number>;
+  peakHour: number | null;
+}
+
+export interface DishesByHourReport {
+  days: number;
+  from: string;
+  to: string;
+  timezone: string;
+  hours: HourRange | null;
+  activeHours: number[];
+  byHour: { hour: number; quantity: number; revenue: number; orders: number }[];
+  totals: { quantity: number; revenue: number; dishes: number };
+  dishes: HourlyDish[];
 }
 
 export interface MenuRecommendations {

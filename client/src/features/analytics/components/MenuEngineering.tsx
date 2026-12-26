@@ -1,7 +1,7 @@
 import { CircleHelp, Lightbulb, Puzzle, Star, ThumbsDown, Wrench, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import type { DishClass, DishInsight, MenuEngineeringReport } from "../../../lib/types";
+import type { DishClass, DishInsight, HourRange, MenuEngineeringReport } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { MONEY, PERCENT, sheet } from "../../../shared/export/excel";
 import { ExcelButton } from "../../../shared/ui/ExcelButton";
@@ -16,8 +16,11 @@ import {
   TableWrap,
   type BadgeTone,
 } from "../../../shared/ui/ui";
+import { hourRangeText } from "../hours";
 import { formatPeriod } from "../period";
 import { useMenuEngineering } from "../queries";
+import { DishesByHour } from "./DishesByHour";
+import { HourFilter } from "./HourFilter";
 
 const CLASS_INFO: Record<DishClass, { label: string; icon: LucideIcon; tone: BadgeTone; advice: string }> = {
   star: {
@@ -274,7 +277,18 @@ function QuadrantChart({ report }: { report: MenuEngineeringReport }) {
 }
 
 export default function MenuEngineering({ from, to }: { from: string; to: string }) {
-  const query = useMenuEngineering(from, to);
+  const [hours, setHours] = useState<HourRange | null>(null);
+  return (
+    <div className="flex flex-col gap-4">
+      <HourFilter value={hours} onChange={setHours} />
+      <Classification from={from} to={to} hours={hours} />
+      <DishesByHour from={from} to={to} hours={hours} />
+    </div>
+  );
+}
+
+function Classification({ from, to, hours }: { from: string; to: string; hours: HourRange | null }) {
+  const query = useMenuEngineering(from, to, hours);
   const report = query.data;
 
   if (query.error) return <ErrorText>{extractErrorMessage(query.error)}</ErrorText>;
@@ -337,7 +351,7 @@ export default function MenuEngineering({ from, to }: { from: string; to: string
         <CardHeader
           icon={Lightbulb}
           title="Popularity vs profit"
-          description={`Each dot is a dish, from paid bills of the ${report.days === 1 ? "day" : `${report.days} days`} you picked (${formatPeriod(report.from ?? from, report.to ?? to)}). Profit per plate is the average selling price minus recipe cost.`}
+          description={`Each dot is a dish, from paid bills of the ${report.days === 1 ? "day" : `${report.days} days`} you picked (${formatPeriod(report.from ?? from, report.to ?? to)}${report.hours ? `, ${hourRangeText(report.hours)}` : ""}). Profit per plate is the average selling price minus recipe cost.`}
         />
         <QuadrantChart report={report} />
       </Card>
@@ -349,7 +363,7 @@ export default function MenuEngineering({ from, to }: { from: string; to: string
           className="mb-3"
           actions={
             <ExcelButton
-              fileName={`menu-engineering-${report.from ?? from}-to-${report.to ?? to}`}
+              fileName={`menu-engineering-${report.from ?? from}-to-${report.to ?? to}${report.hours ? `-${report.hours.fromHour}h-${report.hours.toHour}h` : ""}`}
               disabled={report.dishes.length === 0}
               sheets={() => [
                 sheet({

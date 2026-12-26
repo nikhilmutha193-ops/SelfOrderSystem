@@ -7,6 +7,9 @@ import { menuEngineeringQuery } from "./menuEngineering.schema";
 import * as service from "./menuEngineering.service";
 
 export const getMenuEngineering = asyncHandler(async (req: Request, res: Response) => {
-  const { days, from, to } = parse(menuEngineeringQuery, req.query);
-  res.json(await service.menuEngineering(getContext(req), { days, from, to }));
+  res.json(await service.menuEngineering(getContext(req), parse(menuEngineeringQuery, req.query)));
+});
+
+export const getDishesByHour = asyncHandler(async (req: Request, res: Response) => {
+  res.json(await service.dishesByHour(getContext(req), parse(menuEngineeringQuery, req.query)));
 });
