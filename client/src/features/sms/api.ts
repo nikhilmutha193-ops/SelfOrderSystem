@@ -1,6 +1,13 @@
 import { api } from "../../shared/api/client";
 
-export type SmsTextKind = "signInCode" | "bookingRequested" | "bookingConfirmed" | "bookingCancelled" | "birthday" | "test";
+export type SmsTextKind =
+  | "signInCode"
+  | "bookingRequested"
+  | "bookingAlert"
+  | "bookingConfirmed"
+  | "bookingCancelled"
+  | "birthday"
+  | "test";
 
 /** One text message's wording, switch, default, placeholders and a preview (Restaurant Settings → Text messages). */
 export interface SmsText {

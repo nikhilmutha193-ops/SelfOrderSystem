@@ -30,6 +30,7 @@ import Restaurant from "../models/Restaurant";
 import TableModel from "../models/Table";
 import { getBusinessDayStart } from "../utils/businessDay";
 import { HttpError } from "../utils/httpError";
+import { assertGuestNearby, locationCheckActive } from "../utils/geo";
 import {
   AuthTokenPayload,
   nowSeconds,
@@ -463,9 +464,8 @@ export const tableLogin = asyncHandler(async (req: Request, res: Response) => {
   if (!code && !qrToken) throw new HttpError(400, "code or token is required");
 
   // The admin can switch either way of signing in to a table off (for example when staff take every order).
-  const loginSettings = (
-    await Restaurant.findById(req.restaurantId).select("tableLoginSettings")
-  )?.tableLoginSettings;
+  const loginRestaurant = await Restaurant.findById(req.restaurantId).select("tableLoginSettings qrLocationCheck");
+  const loginSettings = loginRestaurant?.tableLoginSettings;
   if (qrToken && loginSettings?.allowQrLogin === false) {
     throw new HttpError(
       403,
@@ -490,6 +490,9 @@ export const tableLogin = asyncHandler(async (req: Request, res: Response) => {
       restaurantId: req.restaurantId,
     });
     if (!table) throw new HttpError(401, "Invalid or expired QR code");
+    // The owner can require the phone to be at the restaurant to sign in by QR (Tables page).
+    const locationCheck = loginRestaurant?.toObject().qrLocationCheck;
+    if (locationCheckActive(locationCheck)) assertGuestNearby(locationCheck, req.body?.location);
   } else {
     const tableCode = requireString(code, "code");
     const tablePassword = requireString(password, "password");
@@ -548,10 +551,29 @@ export const tableLogin = asyncHandler(async (req: Request, res: Response) => {
       res.json({ token, table: { id: table._id, code: table.code } });
       return;
     } else {
-      throw new HttpError(
-        409,
-        "You already have an order in progress at this table",
-      );
+      const openOrder = await Order.exists({
+        tableId: table._id,
+        status: { $in: ["open", "billed"] },
+        payAtCounter: { $ne: true },
+      });
+      if (openOrder) {
+        throw new HttpError(
+          409,
+          "You already have an order in progress at this table",
+        );
+      }
+      // The same guest scanned again (a reload, the link opened twice) before ordering anything: there is nothing to
+      // choose between, so they simply carry on with the same visit and can still leave the table.
+      const token = signToken({
+        role: "table",
+        restaurantId: req.restaurantId!,
+        id: table._id.toString(),
+        tableId: table._id.toString(),
+        sessionId: table.sessionId,
+        via: qrToken ? "qr" : "code",
+      });
+      res.json({ token, table: { id: table._id, code: table.code } });
+      return;
     }
   }
 

@@ -6,7 +6,7 @@ import { IOrderItem } from "../../models/OrderItem";
 import { IRestaurant } from "../../models/Restaurant";
 import { charsPerLine, EscPos } from "../../utils/escpos";
 import { qrBitmap, type Bitmap } from "../../utils/escposImage";
-import { InvoiceTotals } from "../../utils/invoice";
+import { adjustmentName, InvoiceTotals } from "../../utils/invoice";
 import { DETAIL_FIELDS, HEADER_FIELDS, invoiceDisplayName, invoiceSubtext, orderFields } from "../../utils/invoiceFields";
 import { mergeKotLines, serveWhenTag } from "../../utils/kotLines";
 import { billPhone } from "../../utils/phone";
@@ -76,6 +76,8 @@ export interface KotTicket {
   reprint?: boolean;
   /** The ticket holds one dish of its round, not all of it. */
   itemOnly?: boolean;
+  /** "Ticket 2 of 4" when the round's dishes are on several tickets, some of them one dish each. */
+  ticketOf?: string;
 }
 
 export function renderKot(ticket: KotTicket): Buffer {
@@ -88,6 +90,7 @@ export function renderKot(ticket: KotTicket): Buffer {
   if (show.header) put(p, settings?.headerText || "Kitchen Order Ticket", fonts.header, true);
   if (ticket.reprint) p.line(ticket.itemOnly ? "*** REPRINT: 1 ITEM ***" : "*** REPRINT ***");
   if (show.token && ticket.tokenNumber != null) put(p, `TOKEN ${ticket.tokenNumber}`, fonts.token, true);
+  if (ticket.ticketOf) p.line(ticket.ticketOf);
   if (show.station && ticket.stationName) put(p, ticket.stationName.toUpperCase(), fonts.header, true);
   if (show.station && ticket.categoryName) put(p, ticket.categoryName.toUpperCase(), fonts.header, true);
   p.align("left").divider();
@@ -249,15 +252,18 @@ export function renderBill(ticket: BillTicket): Buffer {
     if ((totals.packagingCharge ?? 0) > 0) p.row("Packaging", money(totals.packagingCharge), cols);
     for (const extra of totals.extraCharges ?? []) p.row(extra.name, money(extra.amount), cols);
   }
+  // A correction made by hand always prints under its own name: the total would not add up without it.
+  const adjustmentRow = () =>
+    p.row(adjustmentName(totals.adjustmentLabel), `${totals.adjustment > 0 ? "+" : "-"}${money(Math.abs(totals.adjustment))}`, cols);
+  if ((totals.adjustment ?? 0) !== 0 && totals.adjustmentBeforeTax) adjustmentRow();
   if (show.taxBreakdown) {
     p.row("Taxable value", money(totals.taxableAmount), cols);
     for (const tax of totals.taxLines) p.row(`${tax.name} ${tax.percent}%`, money(tax.amount), cols);
   }
   if (show.roundOff && totals.roundOff !== 0)
     p.row("Round off", `${totals.roundOff > 0 ? "+" : ""}${money(totals.roundOff)}`, cols);
-  // A correction made by hand always prints: the total would not add up without it.
-  if ((totals.adjustment ?? 0) !== 0)
-    p.row("Adjustment", `${totals.adjustment > 0 ? "+" : ""}${money(totals.adjustment)}`, cols);
+  // An adjustment saved before 27 December 2026 was added after tax and round off.
+  if ((totals.adjustment ?? 0) !== 0 && !totals.adjustmentBeforeTax) adjustmentRow();
   p.textSize("normal");
 
   const total = fonts.grandTotal;

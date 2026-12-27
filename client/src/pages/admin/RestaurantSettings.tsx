@@ -28,6 +28,7 @@ import { useSearchParams } from "react-router-dom";
 import { currentFinancialYearLabel } from "../../features/orders/status";
 import { ExtraChargesCard } from "../../components/ExtraChargesCard";
 import { KotCategoryGroups } from "../../components/KotCategoryGroups";
+import { KotDishTickets } from "../../components/KotDishTickets";
 import { OnlinePaymentsCard } from "../../features/payments/components/OnlinePaymentsCard";
 import {
   PRINT_FONT_SIZE_LABELS,
@@ -254,6 +255,8 @@ const DEFAULT_KOT_SETTINGS: KotSettings = {
   showJainTag: true,
   splitByCategory: false,
   categoryGroups: [],
+  dishTicketCategoryIds: [],
+  dishTicketPerPlate: false,
   tokenStart: 1,
 };
 
@@ -715,6 +718,8 @@ export default function RestaurantSettings() {
           ...kotSettings,
           // A group needs two categories to mean anything.
           categoryGroups: (kotSettings.categoryGroups ?? []).filter((g) => g.categoryIds.length >= 2),
+          dishTicketCategoryIds: kotSettings.dishTicketCategoryIds ?? [],
+          dishTicketPerPlate: !!kotSettings.dishTicketPerPlate,
         },
         invoiceSettings,
         billingSettings,
@@ -1435,11 +1440,22 @@ export default function RestaurantSettings() {
                 {kotSettings.splitByCategory && (
                   <KotCategoryGroups
                     groups={kotSettings.categoryGroups}
+                    blocked={kotSettings.dishTicketCategoryIds}
                     onChange={(categoryGroups) =>
                       setKotSettings((prev) => ({ ...prev, categoryGroups }))
                     }
                   />
                 )}
+                <KotDishTickets
+                  categoryIds={kotSettings.dishTicketCategoryIds}
+                  perPlate={!!kotSettings.dishTicketPerPlate}
+                  merged={
+                    kotSettings.splitByCategory
+                      ? (kotSettings.categoryGroups ?? []).flatMap((g) => g.categoryIds)
+                      : undefined
+                  }
+                  onChange={(next) => setKotSettings((prev) => ({ ...prev, ...next }))}
+                />
                 <div className="mt-4 max-w-xs">
                   <Field
                     label="First token number of the day"

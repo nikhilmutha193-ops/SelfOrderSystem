@@ -246,7 +246,19 @@ export const adjustmentSchema = z.object({
     .min(-100000, { error: "That amount is too large" })
     .max(100000, { error: "That amount is too large" })
     .refine((n) => n !== 0, { error: "Enter the amount to add or subtract" }),
-  reason,
+  /** The name printed on the invoice. */
+  label: z
+    .string({ error: "Give the adjustment a name, for example Corkage" })
+    .trim()
+    .min(2, { error: "Give the adjustment a name, for example Corkage" })
+    .max(40, { error: "Keep the name under 40 characters" }),
+  /** An optional note for the audit log. */
+  reason: z
+    .string()
+    .trim()
+    .max(200, { error: "Keep the note under 200 characters" })
+    .nullish()
+    .transform((v) => v ?? ""),
 });
 
 export const extraChargeSchema = z.object({

@@ -2,11 +2,14 @@ import { Router } from "express";
 
 import { requireAuth, requireModule } from "../../middleware/auth";
 import {
+  addBookingAlertMobile,
+  browseBookings,
   cancelBooking,
   confirmBooking,
   createBooking,
   createPublicBooking,
   getAvailability,
+  getBookingAlerts,
   getPublicAvailability,
   getPublicSettings,
   getSettings,
@@ -15,7 +18,10 @@ import {
   listTablesForBooking,
   markNoShow,
   markSeated,
+  removeBookingAlertMobile,
   saveSettings,
+  setBookingAlertsEnabled,
+  testBookingAlert,
 } from "./bookings.controller";
 
 const bookingRoutes = Router();
@@ -30,6 +36,12 @@ bookingRoutes.post("/public", createPublicBooking);
 bookingRoutes.use(requireAuth("admin"), requireModule("bookings"));
 bookingRoutes.get("/settings", getSettings);
 bookingRoutes.put("/settings", saveSettings);
+bookingRoutes.get("/browse", browseBookings);
+bookingRoutes.get("/alerts", getBookingAlerts);
+bookingRoutes.put("/alerts", setBookingAlertsEnabled);
+bookingRoutes.post("/alerts/mobiles", addBookingAlertMobile);
+bookingRoutes.delete("/alerts/mobiles/:mobileId", removeBookingAlertMobile);
+bookingRoutes.post("/alerts/test", testBookingAlert);
 bookingRoutes.get("/availability", getAvailability);
 bookingRoutes.get("/summary", getSummary);
 bookingRoutes.get("/", listBookings);

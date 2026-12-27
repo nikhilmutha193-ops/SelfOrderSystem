@@ -1,4 +1,5 @@
 import type { OrderDetailResponse } from "../../lib/types";
+import { adjustmentName, adjustmentPlace } from "../orders/adjustment";
 
 const escape = (value: string) =>
   value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -18,6 +19,7 @@ export function kioskReceiptHtml(detail: OrderDetailResponse, restaurantName: st
     )
     .join("");
   const taxes = totals.taxLines.map((t) => `<tr><td>${escape(t.name)} ${t.percent}%</td><td class="r">${money(t.amount)}</td></tr>`).join("");
+  const adjustmentRow = `<tr><td>${escape(adjustmentName(totals.adjustmentLabel))}</td><td class="r">${money(totals.adjustment ?? 0)}</td></tr>`;
   return `<!doctype html><html><head><meta charset="utf-8"><style>
     @page { size: 80mm auto; margin: 4mm; }
     body { font-family: system-ui, sans-serif; width: 72mm; margin: 0; color: #000; }
@@ -36,9 +38,10 @@ export function kioskReceiptHtml(detail: OrderDetailResponse, restaurantName: st
     <table>${lines}
       <tr><td>Subtotal</td><td class="r">${money(totals.subtotal)}</td></tr>
       ${(totals.packagingCharge ?? 0) > 0 ? `<tr><td>Packaging</td><td class="r">${money(totals.packagingCharge!)}</td></tr>` : ""}
+      ${adjustmentPlace(totals) === "before" ? adjustmentRow : ""}
       ${taxes}
       ${totals.roundOff ? `<tr><td>Round off</td><td class="r">${money(totals.roundOff)}</td></tr>` : ""}
-      ${totals.adjustment ? `<tr><td>Adjustment</td><td class="r">${money(totals.adjustment)}</td></tr>` : ""}
+      ${adjustmentPlace(totals) === "after" ? adjustmentRow : ""}
       <tr class="total"><td>Total</td><td class="r">${money(totals.grandTotal)}</td></tr>
     </table>
     ${order.invoiceNumber ? `<p>Bill ${escape(order.invoiceNumber)}</p>` : ""}

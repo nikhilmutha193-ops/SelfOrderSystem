@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 
 import { extractErrorMessage } from "../../../shared/api/client";
+import { adjustmentAmount, adjustmentName, adjustmentPlace } from "../../orders/adjustment";
 import { customersApi } from "../api";
 
 const rupees = (n: number) => `₹${n.toFixed(2)}`;
@@ -159,12 +160,15 @@ export default function PublicBill() {
           {(totals.extraCharges ?? []).map((c) => (
             <Row key={c.name} label={c.name} value={rupees(c.amount)} />
           ))}
+          {adjustmentPlace(totals) === "before" && (
+            <Row label={adjustmentName(totals.adjustmentLabel)} value={adjustmentAmount(totals.adjustment!)} />
+          )}
           {totals.taxLines.map((t) => (
             <Row key={t.name} label={`${t.name} ${t.percent}%`} value={rupees(t.amount)} />
           ))}
           {totals.roundOff !== 0 && <Row label="Round off" value={rupees(totals.roundOff)} />}
-          {(totals.adjustment ?? 0) !== 0 && (
-            <Row label="Adjustment" value={`${totals.adjustment! > 0 ? "+" : ""}${rupees(totals.adjustment!)}`} />
+          {adjustmentPlace(totals) === "after" && (
+            <Row label={adjustmentName(totals.adjustmentLabel)} value={adjustmentAmount(totals.adjustment!)} />
           )}
           <Row label="Total" value={rupees(totals.grandTotal)} strong />
         </div>

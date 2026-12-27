@@ -12,6 +12,7 @@ import type {
   TableRow,
 } from "../../lib/types";
 import { useTableSession } from "../../lib/useTableSession";
+import { blockText, inAppBrowser, locationBlock, positionErrorText, readBestPosition } from "../../features/tables/geo";
 import {
   activateStoredAuth,
   api,
@@ -83,6 +84,10 @@ export default function TableLogin() {
   // The admin can turn either way of signing in to a table off.
   const [allowQrLogin, setAllowQrLogin] = useState(true);
   const [allowPinLogin, setAllowPinLogin] = useState(true);
+  // The owner can require the phone's location for a QR sign-in: the server says so, and the guest shares it.
+  const [locationAsk, setLocationAsk] = useState<{ kind: string; message: string; token: string } | null>(null);
+  const [locating, setLocating] = useState(false);
+  const lastLocation = useRef<{ lat: number; lng: number; accuracy: number } | null>(null);
 
   useEffect(() => {
     api
@@ -134,10 +139,13 @@ export default function TableLogin() {
       startNewOrder?: boolean;
       continueOrder?: boolean;
       qrTokenOverride?: string;
+      location?: { lat: number; lng: number; accuracy: number };
     } = {},
   ) {
     const tokenToUse = opts.qrTokenOverride ?? qrToken;
+    const location = opts.location ?? lastLocation.current;
     setError(null);
+    setLocationAsk(null);
     setNeedsOrderChoice(false);
     setLoading(true);
     // A guest who is following an order by token number and scans a table: give that table to the order if it
@@ -164,6 +172,7 @@ export default function TableLogin() {
         ...(session.tableId ? { currentTableId: session.tableId } : {}),
         ...(opts.startNewOrder ? { startNewOrder: true } : {}),
         ...(opts.continueOrder ? { continueOrder: true } : {}),
+        ...(tokenToUse && location ? { location } : {}),
       });
       storeToken("table", res.data.token);
       setActiveAuth({ role: "table", token: res.data.token });
@@ -178,6 +187,13 @@ export default function TableLogin() {
       navigate("/order/menu");
     } catch (err) {
       const message = extractErrorMessage(err);
+      const locationKind = (err as { response?: { data?: { location?: string } } }).response?.data?.location;
+      if (tokenToUse && locationKind) {
+        // The QR sign-in needs the phone to be at the restaurant: ask for (or again for) the location.
+        setLocationAsk({ kind: locationKind, message, token: tokenToUse });
+        setLoading(false);
+        return;
+      }
       if (message === OWN_TABLE_OCCUPIED_MESSAGE) {
         // Own table, still occupied - let the guest choose rather than guessing.
         setNeedsOrderChoice(true);
@@ -190,6 +206,22 @@ export default function TableLogin() {
       }
       setError(message);
       setLoading(false);
+    }
+  }
+
+  async function shareLocation() {
+    if (!locationAsk) return;
+    const ask = locationAsk;
+    setLocating(true);
+    try {
+      // Waits for a good (GPS) fix for a few seconds, and falls back to a normal reading indoors.
+      const location = await readBestPosition({ goodEnoughMeters: 30, maxWaitMs: 12_000 });
+      lastLocation.current = location;
+      await attemptLogin({ qrTokenOverride: ask.token, location });
+    } catch (err) {
+      setLocationAsk({ ...ask, kind: "error", message: positionErrorText(err, true) });
+    } finally {
+      setLocating(false);
     }
   }
 
@@ -250,11 +282,17 @@ export default function TableLogin() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scannerOpen]);
 
+  // Sign in from a QR link only once per page load: a second sign-in would start another session and leave the
+  // first one holding the table with nobody able to leave it (React runs effects twice in development).
+  const autoLoginStarted = useRef(false);
+
   useEffect(() => {
     clearExpiredFlag("table");
     const token = activateStoredAuth("table");
 
     if (qrToken) {
+      if (autoLoginStarted.current) return;
+      autoLoginStarted.current = true;
       attemptLogin();
       return;
     }
@@ -408,12 +446,47 @@ export default function TableLogin() {
                   in to continue.
                 </p>
               )}
-              {qrToken && !error && !needsOrderChoice && (
+              {qrToken && !error && !needsOrderChoice && !locationAsk && (
                 <p className="order-note order-note--info">
                   Table identified from QR code — signing you in…
                 </p>
               )}
               {error && <p className="order-note order-note--error">{error}</p>}
+
+              {locationAsk && (
+                <div className="order-choice" data-testid="location-ask">
+                  <p
+                    className={`order-note ${locationAsk.kind === "required" ? "order-note--info" : "order-note--warn"}`}
+                  >
+                    {locationAsk.kind === "required"
+                      ? "To sign in with the table QR code, please share your location so we can check you're at the restaurant."
+                      : locationAsk.message}
+                  </p>
+                  {(() => {
+                    const block = locationBlock() ?? (inAppBrowser() ? "in-app" : null);
+                    return block ? (
+                      <p className="order-note order-note--warn" data-testid="location-block">
+                        {blockText(block)}
+                      </p>
+                    ) : null;
+                  })()}
+                  <div className="order-choice__actions">
+                    <button
+                      className="btn btn--primary btn--lg btn--block"
+                      type="button"
+                      onClick={shareLocation}
+                      disabled={locating || loading}
+                    >
+                      {locating
+                        ? "Finding your location… (a few seconds)"
+                        : locationAsk.kind === "required"
+                          ? "Share location"
+                          : "Try again"}
+                    </button>
+                  </div>
+                  <p className="order-note">We only use it to check you're here. It isn't saved.</p>
+                </div>
+              )}
 
               {needsOrderChoice && (
                 <div className="order-choice">

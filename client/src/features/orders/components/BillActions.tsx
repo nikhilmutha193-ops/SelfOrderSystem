@@ -16,6 +16,7 @@ import {
   useTransferOrder,
 } from "../queries";
 import { orderTypeLabel } from "../status";
+import { adjustmentName } from "../adjustment";
 import AdjustBillDialog from "./AdjustBillDialog";
 
 type Panel = "split" | "merge" | "move" | "discount" | null;
@@ -148,7 +149,7 @@ export default function BillActions({ data }: { data: OrderDetailResponse }) {
         {canAdjust && (
           <Button variant="secondary" size="sm" icon={Diff} onClick={() => setAdjusting(true)}>
             {order.adjustment
-              ? `Adjustment ${order.adjustment.amount > 0 ? "+" : "-"}₹${Math.abs(order.adjustment.amount)}`
+              ? `${adjustmentName(order.adjustment.label)} ${order.adjustment.amount > 0 ? "+" : "-"}₹${Math.abs(order.adjustment.amount)}`
               : "Add / subtract amount"}
           </Button>
         )}

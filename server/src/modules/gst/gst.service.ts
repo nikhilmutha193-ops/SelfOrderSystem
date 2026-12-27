@@ -14,10 +14,12 @@ interface Totals {
   serviceCharge: number;
   packaging: number;
   otherCharges: number;
+  /** Manual corrections made before GST (since 27 December 2026): already inside the taxable value. */
+  taxAdjustment: number;
   taxableValue: number;
   gst: number;
   roundOff: number;
-  /** Manual corrections to the amount to pay, added after tax (not part of the taxable value or the GST). */
+  /** Older manual corrections, added after tax (not part of the taxable value or the GST). */
   adjustment: number;
   invoiceValue: number;
 }
@@ -29,6 +31,7 @@ const emptyTotals = (): Totals => ({
   serviceCharge: 0,
   packaging: 0,
   otherCharges: 0,
+  taxAdjustment: 0,
   taxableValue: 0,
   gst: 0,
   roundOff: 0,
@@ -94,6 +97,9 @@ export async function gstReport(ctx: RequestContext, input: GstReportInput) {
     const gst = round2(taxLines.reduce((sum, t) => sum + t.amount, 0));
     const rate = round2(taxLines.reduce((sum, t) => sum + t.percent, 0));
     const extraTotal = (bill.extraCharges ?? []).reduce((sum, c) => sum + c.amount, 0);
+    // A correction before GST is part of the taxable value; an older one was added after tax and round off.
+    const taxAdjustment = bill.adjustmentBeforeTax ? (bill.adjustment ?? 0) : 0;
+    const lateAdjustment = bill.adjustmentBeforeTax ? 0 : (bill.adjustment ?? 0);
 
     rows.push({
       orderId: order._id,
@@ -111,11 +117,13 @@ export async function gstReport(ctx: RequestContext, input: GstReportInput) {
       serviceCharge: round2(bill.serviceCharge ?? 0),
       packagingCharge: round2(bill.packagingCharge ?? 0),
       otherCharges: round2(extraTotal),
+      taxAdjustment: round2(taxAdjustment),
+      adjustmentLabel: bill.adjustment ? bill.adjustmentLabel || "Adjustment" : "",
       taxableValue: round2(bill.taxableAmount),
       taxLines: taxLines.map((t) => ({ name: t.name, percent: t.percent, amount: round2(t.amount) })),
       gst,
       roundOff: round2(bill.roundOff ?? 0),
-      adjustment: round2(bill.adjustment ?? 0),
+      adjustment: round2(lateAdjustment),
       grandTotal: round2(bill.grandTotal),
       placeOfSupply: bill.placeOfSupply || "",
       sac: bill.sac || "",
@@ -129,10 +137,11 @@ export async function gstReport(ctx: RequestContext, input: GstReportInput) {
       t.serviceCharge += bill.serviceCharge ?? 0;
       t.packaging += bill.packagingCharge ?? 0;
       t.otherCharges += extraTotal;
+      t.taxAdjustment += taxAdjustment;
       t.taxableValue += bill.taxableAmount;
       t.gst += gst;
       t.roundOff += bill.roundOff ?? 0;
-      t.adjustment += bill.adjustment ?? 0;
+      t.adjustment += lateAdjustment;
       t.invoiceValue += bill.grandTotal;
     };
     add(summary);

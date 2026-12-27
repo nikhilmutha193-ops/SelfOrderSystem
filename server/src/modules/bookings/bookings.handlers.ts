@@ -2,6 +2,7 @@ import { on } from "../../core/events";
 import { resolveZone } from "../../utils/businessDay";
 import { sendSms } from "../../utils/sms";
 import { renderSms, smsTextFor } from "../../utils/smsTexts";
+import { alertStaffOfBooking } from "./bookings.alerts";
 import { BookingsRepository } from "./bookings.repository";
 
 function formatSlotTime(date: Date, timeZone: string): string {
@@ -16,6 +17,8 @@ function formatSlotTime(date: Date, timeZone: string): string {
 export function registerBookingHandlers() {
   // A guest's own request (website or table sign-in page): tell them it arrived and will be confirmed.
   on("booking.requested", async ({ restaurantId, bookingId }) => {
+    // The restaurant's own phones hear about it too, when switched on (Bookings → Settings).
+    await alertStaffOfBooking(restaurantId, bookingId);
     const repo = new BookingsRepository(restaurantId);
     const [booking, restaurant] = await Promise.all([repo.findById(bookingId), repo.findRestaurant()]);
     if (!booking) return;

@@ -16,6 +16,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { AreasCard } from "../../features/pricing/components/AreasCard";
+import { QrLocationCard } from "../../features/tables/components/QrLocationCard";
 import { useAreas, useSetTableArea } from "../../features/pricing/queries";
 import { ordersApi } from "../../features/orders/api";
 import { ReservedBadge } from "../../features/bookings/components/ReservedBadge";
@@ -834,6 +835,8 @@ export default function Tables() {
           </div>
         )}
       </Card>
+
+      <QrLocationCard canEdit={canEditTables} />
 
       <AreasCard areas={areas} canEdit={canEditTables} />
 

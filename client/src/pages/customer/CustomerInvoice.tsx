@@ -30,6 +30,7 @@ import {
 } from "../../shared/api/client";
 import { POLL } from "../../shared/api/queryClient";
 import { Badge, Button, Card, ErrorText, Input } from "../../shared/ui/ui";
+import { adjustmentName, adjustmentPlace } from "../../features/orders/adjustment";
 import UpiQr from "../../shared/ui/UpiQr";
 
 const STATUS_TONE = {
@@ -584,6 +585,15 @@ export default function CustomerInvoice() {
             <span>₹{c.amount.toFixed(2)}</span>
           </div>
         ))}
+        {adjustmentPlace(totals) === "before" && (
+          <div className="flex justify-between text-sm text-slate-600">
+            <span>{adjustmentName(totals.adjustmentLabel)}</span>
+            <span>
+              {totals.adjustment! > 0 ? "+" : "-"}₹
+              {Math.abs(totals.adjustment!).toFixed(2)}
+            </span>
+          </div>
+        )}
         {totals.taxLines.map((t) => (
           <div
             key={t.name}
@@ -604,9 +614,9 @@ export default function CustomerInvoice() {
             </span>
           </div>
         )}
-        {(totals.adjustment ?? 0) !== 0 && (
+        {adjustmentPlace(totals) === "after" && (
           <div className="flex justify-between text-sm text-slate-600">
-            <span>Adjustment</span>
+            <span>{adjustmentName(totals.adjustmentLabel)}</span>
             <span>
               {totals.adjustment! > 0 ? "+" : "-"}₹
               {Math.abs(totals.adjustment!).toFixed(2)}

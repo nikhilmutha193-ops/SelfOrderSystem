@@ -3,10 +3,15 @@ import { Request, Response } from "express";
 import { getContext } from "../../core/context";
 import { parse } from "../../core/validate";
 import { asyncHandler } from "../../middleware/errorHandler";
+import * as alerts from "./bookings.alerts";
 import * as bookings from "./bookings.service";
 import {
   availabilityQuery,
+  bookingAlertMobileParams,
+  bookingAlertMobileSchema,
+  bookingAlertsEnabledSchema,
   bookingParams,
+  browseBookingsQuery,
   bookingSettingsSchema,
   cancelBookingSchema,
   confirmBookingSchema,
@@ -86,4 +91,31 @@ export const markNoShow = asyncHandler(async (req: Request, res: Response) => {
 
 export const getSummary = asyncHandler(async (req: Request, res: Response) => {
   res.json(await bookings.bookingSummary(getContext(req)));
+});
+
+export const getBookingAlerts = asyncHandler(async (req: Request, res: Response) => {
+  res.json(await alerts.getBookingAlerts(getContext(req)));
+});
+
+export const setBookingAlertsEnabled = asyncHandler(async (req: Request, res: Response) => {
+  const { enabled } = parse(bookingAlertsEnabledSchema, req.body);
+  res.json(await alerts.setBookingAlertsEnabled(getContext(req), enabled));
+});
+
+export const addBookingAlertMobile = asyncHandler(async (req: Request, res: Response) => {
+  const input = parse(bookingAlertMobileSchema, req.body);
+  res.status(201).json(await alerts.addBookingAlertMobile(getContext(req), input));
+});
+
+export const removeBookingAlertMobile = asyncHandler(async (req: Request, res: Response) => {
+  const { mobileId } = parse(bookingAlertMobileParams, req.params);
+  res.json(await alerts.removeBookingAlertMobile(getContext(req), mobileId));
+});
+
+export const testBookingAlert = asyncHandler(async (req: Request, res: Response) => {
+  res.json(await alerts.sendBookingAlertTest(getContext(req)));
+});
+
+export const browseBookings = asyncHandler(async (req: Request, res: Response) => {
+  res.json(await bookings.browseBookings(getContext(req), parse(browseBookingsQuery, req.query)));
 });

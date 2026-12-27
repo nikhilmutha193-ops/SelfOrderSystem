@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { bookingsApi } from "./api";
+import { bookingsApi, type BrowseParams } from "./api";
 
 export const bookingKeys = {
   all: ["bookings"] as const,
@@ -8,7 +8,35 @@ export const bookingKeys = {
   availability: (date: string) => ["bookings", "availability", date] as const,
   list: (date?: string) => ["bookings", "list", date ?? "today"] as const,
   pos: ["bookings", "pos"] as const,
+  alerts: ["bookings", "alerts"] as const,
 };
+
+/** Requests, Upcoming and History on the admin Bookings page; refreshed every minute. */
+export function useBookingsBrowse(params: BrowseParams) {
+  return useQuery({
+    queryKey: ["bookings", "browse", params],
+    queryFn: () => bookingsApi.browse(params),
+    refetchInterval: 60_000,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Texting new booking requests to the restaurant's phones (Bookings → Settings). */
+export function useBookingAlerts() {
+  return useQuery({ queryKey: bookingKeys.alerts, queryFn: bookingsApi.alerts });
+}
+
+function useAlertsMutation<T>(fn: (input: T) => Promise<import("./api").BookingAlerts>) {
+  const queryClient = useQueryClient();
+  return useMutation({ mutationFn: fn, onSuccess: (data) => queryClient.setQueryData(bookingKeys.alerts, data) });
+}
+
+export const useSetBookingAlertsEnabled = () => useAlertsMutation(bookingsApi.setAlertsEnabled);
+export const useAddBookingAlertMobile = () => useAlertsMutation(bookingsApi.addAlertMobile);
+export const useRemoveBookingAlertMobile = () => useAlertsMutation(bookingsApi.removeAlertMobile);
+export function useTestBookingAlert() {
+  return useMutation({ mutationFn: bookingsApi.testAlert });
+}
 
 /** The admin header's bookings icon, refreshed every minute. */
 export function useBookingSummary(enabled = true) {

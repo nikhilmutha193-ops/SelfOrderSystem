@@ -4,7 +4,8 @@ import { writeAudit } from "../../utils/audit";
 import { assertDayOpen } from "../../utils/dayLock";
 import { assertComplimentaryWithinLimits, complimentaryLimits, freeQtyOf } from "../../utils/complimentaryLimits";
 import { HttpError } from "../../utils/httpError";
-import { computeInvoiceTotals, manualDiscountAmount, round2 } from "../../utils/invoice";
+import { IBillSnapshot } from "../../models/Order";
+import { computeInvoiceTotals, manualDiscountAmount, round2, taxAndRound } from "../../utils/invoice";
 import { detachUnpaidOrders, syncTableState } from "../../utils/tableState";
 import { getOwnedOrder } from "./orders.access";
 import { extraChargesFor, pricingFor, refreshCouponDiscount } from "./orders.billing";
@@ -168,17 +169,19 @@ export async function removeManualDiscount(ctx: RequestContext, orderId: string)
 }
 
 /**
- * A manual correction to the amount to pay on an unpaid order: add rupees or take them off, with a reason. It comes
- * after tax and round off, so the total moves by exactly this much and the GST stays as worked out (a discount that
- * should lower the GST is the manual discount). Taking off counts against the staff discount limit, together with the
- * manual discount already given, so it can't be used to go round it.
+ * A manual correction on an unpaid order: add rupees or take them off, under a name printed on the invoice
+ * ("Corkage", "Breakage"), with an optional note for the audit log. It is part of the taxable value, after discounts and
+ * charges and before GST, so the GST is worked out on it and the amount to pay moves by the adjustment plus its GST.
+ * Taking off counts against the staff discount limit, together with the manual discount already given, so it can't be
+ * used to go round it.
  *
  * It works on an open order and on a billed one that is not paid yet, so it can be done at the till right before
- * settling without reopening the bill: the invoice keeps its number and its saved total changes with it.
+ * settling without reopening the bill: the invoice keeps its number and its saved totals are worked out again with
+ * the tax rates the bill was made with.
  */
 export async function setAdjustment(ctx: RequestContext, orderId: string, input: AdjustmentInput) {
   const order = await getOwnedOrder(ctx, orderId);
-  return applyAdjustment(ctx, order, { amount: input.amount, reason: input.reason });
+  return applyAdjustment(ctx, order, { amount: input.amount, label: input.label, reason: input.reason });
 }
 
 export async function removeAdjustment(ctx: RequestContext, orderId: string) {
@@ -187,10 +190,37 @@ export async function removeAdjustment(ctx: RequestContext, orderId: string) {
   return applyAdjustment(ctx, order, null);
 }
 
+/** A saved bill without its adjustment: the taxable value before it and the total to pay without it. */
+function billWithoutAdjustment(bill: IBillSnapshot) {
+  const adjustment = bill.adjustment ?? 0;
+  if (!adjustment) return { taxable: bill.taxableAmount, payable: bill.grandTotal };
+  if (!bill.adjustmentBeforeTax) return { taxable: bill.taxableAmount, payable: bill.grandTotal - adjustment };
+  const taxable = round2(bill.taxableAmount - adjustment);
+  return { taxable, payable: taxAndRound(taxable, bill.taxLines).payable };
+}
+
+/** The saved bill with a new adjustment (or none) before tax, at the tax rates it was made with. */
+function billWithAdjustment(bill: IBillSnapshot, next: { amount: number; label: string } | null): IBillSnapshot {
+  const { taxable: base } = billWithoutAdjustment(bill);
+  const amount = next ? Math.max(next.amount, -base) : 0;
+  const taxableAmount = round2(base + amount);
+  const { taxLines, roundOff, payable } = taxAndRound(taxableAmount, bill.taxLines);
+  return {
+    ...bill,
+    taxableAmount,
+    taxLines,
+    roundOff,
+    adjustment: amount,
+    adjustmentLabel: amount ? (next?.label ?? "") : "",
+    adjustmentBeforeTax: amount !== 0,
+    grandTotal: payable,
+  };
+}
+
 async function applyAdjustment(
   ctx: RequestContext,
   order: Awaited<ReturnType<typeof getOwnedOrder>>,
-  next: { amount: number; reason: string } | null
+  next: { amount: number; label: string; reason: string } | null
 ) {
   if (order.status !== "open" && order.status !== "billed") {
     throw new HttpError(409, "Only an unpaid order can be adjusted.");
@@ -200,28 +230,30 @@ async function applyAdjustment(
   if (order.status === "billed" && !billed) throw new HttpError(409, "This bill can't be adjusted.");
   if (billed) await assertDayOpen(ctx, order.billedAt, "adjust");
 
-  // What the bill comes to without any adjustment, and what the staff discount limit is measured against.
-  let payable: number;
+  // The taxable value without any adjustment, and what the staff discount limit is measured against.
+  let base: number;
   let discountBase: number;
   let given: number;
   const restaurant = await repo.findRestaurant();
   if (billed) {
-    payable = billed.grandTotal - (billed.adjustment ?? 0);
+    base = billWithoutAdjustment(billed).taxable;
     discountBase = round2(billed.subtotal - (billed.couponDiscount ?? 0));
     given = billed.manualDiscount ?? 0;
   } else {
     const items = (await repo.findItems(order._id)).filter((i) => i.status !== "cancelled");
     if (next && items.length === 0) throw new HttpError(409, "Add items before adjusting the bill");
-    payable = computeInvoiceTotals(items, restaurant?.taxRates ?? [], {
+    base = computeInvoiceTotals(items, restaurant?.taxRates ?? [], {
       ...pricingFor(order, restaurant, items),
       adjustment: 0,
-    }).grandTotal;
+    }).taxableAmount;
     discountBase = round2(items.reduce((sum, i) => sum + i.total, 0) - order.discountAmount);
     given = manualDiscountAmount(order.manualDiscount, discountBase);
   }
 
   if (next && next.amount < 0) {
-    if (-next.amount > payable) throw new HttpError(400, `You can't take off more than the bill: ₹${payable}`);
+    if (-next.amount > base) {
+      throw new HttpError(400, `You can't take off more than the bill before GST: ₹${base.toFixed(2)}`);
+    }
     const admin = ctx.admin ?? (await repo.findAdmin(ctx.auth.id));
     const limit = restaurant?.billingSettings?.maxStaffDiscountPercent ?? 10;
     const percent = discountBase > 0 ? ((given - next.amount) / discountBase) * 100 : 100;
@@ -233,27 +265,30 @@ async function applyAdjustment(
     }
   }
 
-  const was = order.adjustment?.amount;
-  const adjustment = next ? { ...next, by: ctx.auth.id, at: new Date() } : null;
+  const was = order.adjustment;
+  const adjustment = next ? { ...next, beforeTax: true, by: ctx.auth.id, at: new Date() } : null;
+  let total: number | null = null;
   if (billed) {
-    // The saved bill carries the total, so it moves with the adjustment, in one step that only works while unpaid.
-    const bill = { ...billed, adjustment: next?.amount ?? 0, grandTotal: payable + (next?.amount ?? 0) };
+    // The saved bill carries the totals, so they are worked out again, in one step that only works while unpaid.
+    const bill = billWithAdjustment(billed, next);
     if (!(await repo.transitionOrder(order._id, "billed", { adjustment, bill }))) {
       throw new HttpError(409, "This order was just updated by someone else. Refresh and try again.");
     }
     order.set({ adjustment, bill });
+    total = bill.grandTotal;
   } else {
     order.adjustment = adjustment;
     await repo.saveOrder(order);
   }
 
   const money = (n: number) => `${n > 0 ? "+" : "-"}₹${Math.abs(n)}`;
+  const totalText = total == null ? "" : ` (total now ₹${total.toFixed(2)})`;
   await writeAudit(
     ctx,
     "order.adjustment",
     next
-      ? `${next.amount > 0 ? "Added" : "Took off"} ₹${Math.abs(next.amount)} on ${label(order)}: ${next.reason}`
-      : `Removed the ${was === undefined ? "" : `${money(was)} `}adjustment on ${label(order)}`
+      ? `${next.amount > 0 ? "Added" : "Took off"} ₹${Math.abs(next.amount)} as "${next.label}" before GST on ${label(order)}${totalText}${next.reason ? `: ${next.reason}` : ""}`
+      : `Removed the ${was ? `${money(was.amount)} ` : ""}${was?.label ? `"${was.label}" ` : ""}adjustment on ${label(order)}${totalText}`
   );
   return order;
 }

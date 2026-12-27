@@ -68,6 +68,10 @@ export interface KotSettings {
   splitByCategory: boolean;
   /** Categories ticked together print on one ticket when the KOT is split by category. */
   categoryGroups?: KotCategoryGroup[];
+  /** Categories whose dishes each print on a ticket of their own (same token). */
+  dishTicketCategoryIds?: string[];
+  /** With those: one ticket for each plate instead of each dish line. */
+  dishTicketPerPlate?: boolean;
   tokenStart: number;
   /** Details shown and text sizes per paper (58 mm, 80 mm, page). */
   layouts?: PrintLayouts;
@@ -386,10 +390,17 @@ export interface Payment {
   at: string;
 }
 
-/** A manual correction to the amount to pay, in whole rupees: positive adds to the bill, negative takes off. */
+/**
+ * A manual correction in whole rupees: positive adds to the bill, negative takes off. With `beforeTax` (all made since
+ * 27 December 2026) it is part of the taxable value; an older one was added after tax and round off.
+ */
 export interface OrderAdjustment {
   amount: number;
-  reason: string;
+  /** The name printed on the invoice; empty on older ones. */
+  label?: string;
+  /** Optional note, for the audit log. */
+  reason?: string;
+  beforeTax?: boolean;
 }
 
 export interface ManualDiscount {
@@ -627,8 +638,11 @@ export interface InvoiceTotals {
   taxableAmount: number;
   taxLines: InvoiceTaxLine[];
   roundOff: number;
-  /** A manual correction added after tax and round off (already inside grandTotal). */
+  /** A manual correction (already inside grandTotal): before tax when `adjustmentBeforeTax`, else after round off. */
   adjustment?: number;
+  /** Its name for the invoice; empty means "Adjustment". */
+  adjustmentLabel?: string;
+  adjustmentBeforeTax?: boolean;
   grandTotal: number;
 }
 
@@ -1039,8 +1053,10 @@ export interface DayReport {
     taxable: number;
     tax: number;
     roundOff: number;
-    /** Manual corrections to the amount to pay (missing in day reports saved before they existed). */
+    /** Older manual corrections, added after tax (missing in day reports saved before they existed). */
     adjustment?: number;
+    /** Manual corrections made before GST: already inside `taxable`. */
+    taxAdjustment?: number;
     net: number;
   };
   byOrderType: NamedAmount[];
@@ -1684,9 +1700,12 @@ export interface GstTotals {
   serviceCharge: number;
   packaging: number;
   otherCharges: number;
+  /** Manual corrections made before GST: already inside the taxable value. */
+  taxAdjustment: number;
   taxableValue: number;
   gst: number;
   roundOff: number;
+  /** Older manual corrections, added after tax. */
   adjustment: number;
   invoiceValue: number;
 }
@@ -1706,6 +1725,9 @@ export interface GstInvoiceRow {
   serviceCharge: number;
   packagingCharge: number;
   otherCharges: number;
+  /** A manual correction made before GST (inside the taxable value), and its name. */
+  taxAdjustment: number;
+  adjustmentLabel: string;
   taxableValue: number;
   taxLines: { name: string; percent: number; amount: number }[];
   gst: number;
@@ -1862,6 +1884,27 @@ export interface Booking {
   cancelReason: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A booking in the admin Requests, Upcoming or History list. */
+export interface BrowsedBooking extends Booking {
+  /** What happened: its status, or not_seated when its time ended while pending or confirmed. */
+  outcome: BookingStatus | "not_seated";
+  /** Its time has started and it is not seated yet. */
+  late: boolean;
+}
+
+export type BookingsView = "requests" | "upcoming" | "history";
+
+export interface BookingsBrowse {
+  view: BookingsView;
+  today: string;
+  from: string | null;
+  to: string | null;
+  total: number;
+  hasMore: boolean;
+  counts: { requests: number; upcoming: number };
+  bookings: BrowsedBooking[];
 }
 
 export interface BookingAvailabilitySlot {

@@ -94,6 +94,39 @@ export interface ITableLoginSettings {
   manual: IGuestAccess;
 }
 
+/**
+ * QR table sign-in only works from near the restaurant (Tables page). The coordinates are never sent to guest pages;
+ * they only learn whether the check is on (`qrLocationRequired` on `GET /restaurant/public`).
+ */
+export interface IQrLocationCheck {
+  enabled: boolean;
+  lat: number | null;
+  lng: number | null;
+  /** How far from the restaurant a guest may be, in metres (20 to 2000). */
+  radiusMeters: number;
+  /** How precise the reading was that the point was saved from (metres); null when it was typed. */
+  accuracyMeters?: number | null;
+  updatedByName?: string;
+  updatedAt?: Date | null;
+}
+
+/** One of the restaurant's own mobile numbers that new booking requests are texted to (Bookings → Settings). */
+export interface IBookingAlertMobile {
+  _id?: Types.ObjectId;
+  /** "91" + 10 digits. */
+  mobile: string;
+  /** Whose phone it is (optional). */
+  name?: string;
+  addedByName?: string;
+  addedAt?: Date;
+}
+
+/** Text the restaurant's own phones when a guest asks for a table (kept apart from bookingSettings, which is public). */
+export interface IBookingAlerts {
+  enabled: boolean;
+  mobiles: IBookingAlertMobile[];
+}
+
 export type PrintPaperSize = "thermal58" | "thermal80" | "a5" | "a4";
 
 export type PrintFontSize = "compact" | "normal" | "large";
@@ -123,6 +156,10 @@ export interface IKotSettings {
   splitByCategory: boolean;
   /** With the split on: categories listed together share one ticket (each group has two or more). */
   categoryGroups?: { categoryIds: Types.ObjectId[] }[];
+  /** Categories whose dishes each print on a KOT ticket of their own (same token), whatever the split says. */
+  dishTicketCategoryIds?: Types.ObjectId[];
+  /** With those: one ticket for each plate instead of one for each dish line. */
+  dishTicketPerPlate?: boolean;
   /** First token number of each business day. */
   tokenStart: number;
   /** Details shown and text sizes per paper (58 mm, 80 mm, page), see utils/printLayout.ts. */
@@ -333,6 +370,7 @@ export interface IRestaurant {
   taxRates: ITaxRate[];
   qrSettings: IQrSettings;
   tableLoginSettings: ITableLoginSettings;
+  qrLocationCheck: IQrLocationCheck;
   kotSettings: IKotSettings;
   kioskSettings: IKioskSettings;
   invoiceSettings: IInvoiceSettings;
@@ -340,11 +378,15 @@ export interface IRestaurant {
   inventorySettings: IInventorySettings;
   loyaltySettings: ILoyaltySettings;
   bookingSettings: IBookingSettings;
+  bookingAlerts: IBookingAlerts;
   areas: IArea[];
   birthdaySmsSettings: IBirthdaySmsSettings;
   /** The wording of the app's text messages and their switches (utils/smsTexts.ts); empty means the default. */
   smsTexts?: Partial<
-    Record<"signInCode" | "bookingRequested" | "bookingConfirmed" | "bookingCancelled" | "test", { template?: string; enabled?: boolean }>
+    Record<
+      "signInCode" | "bookingRequested" | "bookingAlert" | "bookingConfirmed" | "bookingCancelled" | "test",
+      { template?: string; enabled?: boolean }
+    >
   >;
   backupSchedule: IBackupSchedule;
   maintenance: IMaintenance;
@@ -440,6 +482,8 @@ const kotSettingsSchema = new Schema<IKotSettings>(
       type: [new Schema({ categoryIds: [{ type: Schema.Types.ObjectId, ref: "Category" }] }, { _id: false })],
       default: [],
     },
+    dishTicketCategoryIds: { type: [{ type: Schema.Types.ObjectId, ref: "Category" }], default: [] },
+    dishTicketPerPlate: { type: Boolean, default: false },
     tokenStart: { type: Number, default: 1, min: 1, max: 99999 },
     layouts: { type: Schema.Types.Mixed, default: () => ({}) },
     steps: {
@@ -594,6 +638,21 @@ const restaurantSchema = new Schema<IRestaurant>(
     taxRates: { type: [taxRateSchema], default: [] },
     qrSettings: { type: qrSettingsSchema, default: () => ({}) },
     tableLoginSettings: { type: tableLoginSettingsSchema, default: () => ({}) },
+    qrLocationCheck: {
+      type: new Schema<IQrLocationCheck>(
+        {
+          enabled: { type: Boolean, default: false },
+          lat: { type: Number, default: null, min: -90, max: 90 },
+          lng: { type: Number, default: null, min: -180, max: 180 },
+          radiusMeters: { type: Number, default: 100, min: 20, max: 2000 },
+          accuracyMeters: { type: Number, default: null, min: 0 },
+          updatedByName: { type: String, default: "" },
+          updatedAt: { type: Date, default: null },
+        },
+        { _id: false }
+      ),
+      default: () => ({}),
+    },
     kotSettings: { type: kotSettingsSchema, default: () => ({}) },
     kioskSettings: {
       type: new Schema<IKioskSettings>(
@@ -662,6 +721,26 @@ const restaurantSchema = new Schema<IRestaurant>(
       ),
       default: () => ({}),
     },
+    bookingAlerts: {
+      type: new Schema<IBookingAlerts>(
+        {
+          enabled: { type: Boolean, default: false },
+          mobiles: {
+            type: [
+              new Schema<IBookingAlertMobile>({
+                mobile: { type: String, required: true },
+                name: { type: String, trim: true, default: "" },
+                addedByName: { type: String, default: "" },
+                addedAt: { type: Date, default: Date.now },
+              }),
+            ],
+            default: [],
+          },
+        },
+        { _id: false }
+      ),
+      default: () => ({}),
+    },
     areas: {
       type: [new Schema<IArea>({ name: { type: String, required: true, trim: true } })],
       default: [],
@@ -669,6 +748,7 @@ const restaurantSchema = new Schema<IRestaurant>(
     smsTexts: {
       signInCode: { template: String, enabled: Boolean },
       bookingRequested: { template: String, enabled: Boolean },
+      bookingAlert: { template: String, enabled: Boolean },
       bookingConfirmed: { template: String, enabled: Boolean },
       bookingCancelled: { template: String, enabled: Boolean },
       test: { template: String, enabled: Boolean },

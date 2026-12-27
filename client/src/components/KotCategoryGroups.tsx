@@ -6,6 +6,7 @@ import { api } from "../shared/api/client";
 import { Button, IconButton } from "../shared/ui/ui";
 
 const NO_GROUPS: KotCategoryGroup[] = [];
+const NO_IDS: string[] = [];
 
 /**
  * With "a separate ticket for each category" on, categories ticked in the same group print on one ticket.
@@ -13,9 +14,12 @@ const NO_GROUPS: KotCategoryGroup[] = [];
  */
 export function KotCategoryGroups({
   groups = NO_GROUPS,
+  blocked = NO_IDS,
   onChange,
 }: {
   groups?: KotCategoryGroup[];
+  /** Categories printed one dish per ticket (they can't be merged too). */
+  blocked?: string[];
   onChange: (groups: KotCategoryGroup[]) => void;
 }) {
   const [categories, setCategories] = useState<{ _id: string; name: string }[]>(
@@ -36,7 +40,7 @@ export function KotCategoryGroups({
     };
   }, []);
 
-  const taken = new Set(groups.flatMap((g) => g.categoryIds));
+  const taken = new Set([...groups.flatMap((g) => g.categoryIds), ...blocked]);
 
   function toggle(groupIndex: number, id: string) {
     onChange(

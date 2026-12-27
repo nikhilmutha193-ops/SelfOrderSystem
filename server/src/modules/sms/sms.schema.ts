@@ -13,6 +13,7 @@ export const smsTextsBody = z
   .object({
     signInCode: text.optional(),
     bookingRequested: text.optional(),
+    bookingAlert: text.optional(),
     bookingConfirmed: text.optional(),
     bookingCancelled: text.optional(),
     birthday: text.optional(),

@@ -11,8 +11,8 @@ import { IOrder } from "../models/Order";
 import { IOrderItem } from "../models/OrderItem";
 import { IRestaurant, PrintPaperSize } from "../models/Restaurant";
 import { mergeKotLines, serveWhenTag } from "./kotLines";
-import { InvoiceTotals } from "./invoice";
-import { kotTicketKey, kotTicketLabel } from "./kotGroups";
+import { adjustmentName, InvoiceTotals } from "./invoice";
+import { splitKotTickets } from "./kotGroups";
 import { DEFAULT_SAC } from "./invoiceNumber";
 import { DETAIL_FIELDS, HEADER_FIELDS, invoiceDisplayName, invoiceSubtext, orderFields } from "./invoiceFields";
 import { orderTokenText } from "./orderToken";
@@ -569,6 +569,20 @@ export async function streamInvoicePdf(
         doc.y = ty + 2;
       }
 
+      // A correction made by hand always shows under its own name: the total would not add up without it.
+      const adjustmentRow = () => {
+        ty = drawRow(doc, x0, doc.y, [
+          { text: adjustmentName(totals.adjustmentLabel), width: totalsLabelWidth },
+          {
+            text: `${totals.adjustment > 0 ? "+" : "-"}${Math.abs(totals.adjustment).toFixed(2)}`,
+            width: totalsAmountWidth,
+            align: "right",
+          },
+        ]);
+        doc.y = ty + 2;
+      };
+      if ((totals.adjustment ?? 0) !== 0 && totals.adjustmentBeforeTax) adjustmentRow();
+
       if (show.taxBreakdown) {
         ty = drawRow(doc, x0, doc.y, [
           { text: "Taxable value", width: totalsLabelWidth },
@@ -597,18 +611,8 @@ export async function streamInvoicePdf(
         doc.y = ty + 2;
       }
 
-      // A correction made by hand always shows: the total would not add up without it.
-      if ((totals.adjustment ?? 0) !== 0) {
-        ty = drawRow(doc, x0, doc.y, [
-          { text: "Adjustment", width: totalsLabelWidth },
-          {
-            text: `${totals.adjustment > 0 ? "+" : ""}${totals.adjustment.toFixed(2)}`,
-            width: totalsAmountWidth,
-            align: "right",
-          },
-        ]);
-        doc.y = ty + 2;
-      }
+      // An adjustment saved before 27 December 2026 was added after tax and round off.
+      if ((totals.adjustment ?? 0) !== 0 && !totals.adjustmentBeforeTax) adjustmentRow();
 
       doc.moveDown(0.2);
       doc.fontSize(fz("grandTotal", 11));
@@ -726,24 +730,22 @@ export async function streamKotPdf(
 
   const logo = layout.show.logo ? await resolveLogoBuffer(restaurant.logoUrl) : null;
 
-  // With "split by category" every category is its own ticket on its own page, all with the same token.
-  const sections: { category?: string; items: IOrderItem[] }[] = [];
-  if (settings?.splitByCategory) {
-    const byTicket = new Map<string, IOrderItem[]>();
-    for (const item of items) {
-      const key = kotTicketKey(item, settings.categoryGroups);
-      byTicket.set(key, [...(byTicket.get(key) ?? []), item]);
-    }
-    for (const group of byTicket.values()) sections.push({ category: kotTicketLabel(group), items: group });
-  } else {
-    sections.push({ items });
-  }
+  // Every ticket on a page of its own, all with the same token: one per category with "split by category", and one for
+  // each dish of a "one ticket for each dish" category (a single dish asked for on its own is one ticket already).
+  const rules = items.length === 1 ? { ...settings, dishTicketCategoryIds: [] } : settings;
+  const cut = splitKotTickets(items, rules);
+  const numbered = cut.length > 1 && cut.some((t) => t.own);
+  const sections: { category?: string; items: IOrderItem[]; ticketOf?: string }[] = cut.map((t, i) => ({
+    category: t.label,
+    items: t.items,
+    ticketOf: numbered ? `Ticket ${i + 1} of ${cut.length}` : undefined,
+  }));
 
   await renderToPaper(res, `kot-${order._id}-round${round}.pdf`, paperSize, (doc, x0, usableWidth) => {
     let tallest = 0;
     sections.forEach((section, index) => {
       if (index > 0) doc.addPage();
-      drawKotTicket(doc, x0, usableWidth, section.items, section.category);
+      drawKotTicket(doc, x0, usableWidth, section.items, section.category, section.ticketOf);
       tallest = Math.max(tallest, doc.y);
     });
     return tallest;
@@ -754,7 +756,8 @@ export async function streamKotPdf(
     x0: number,
     usableWidth: number,
     items: IOrderItem[],
-    category?: string
+    category?: string,
+    ticketOf?: string
   ) {
     if (logo) drawLogo(doc, logo, x0, usableWidth);
 
@@ -773,6 +776,7 @@ export async function streamKotPdf(
       doc.font("Helvetica-Bold").fontSize(fz("token", 20)).text(`TOKEN ${tokenNumber}`, { align: "center" });
       doc.font("Helvetica");
     }
+    if (ticketOf) doc.fontSize(fz("orderInfo", 9)).text(ticketOf, { align: "center" });
     if (category && layout.show.station) {
       doc.moveDown(0.2);
       doc.font("Helvetica-Bold").fontSize(fz("header", 13)).text(category.toUpperCase(), { align: "center" });

@@ -64,6 +64,15 @@ export class BookingsRepository {
       .lean();
   }
 
+  /** The Requests, Upcoming and History lists of the admin page (see browseBookings). */
+  browse(filter: FilterQuery<IBooking>, sort: Record<string, 1 | -1>, limit: number) {
+    return Booking.find(this.scoped<IBooking>(filter)).sort(sort).limit(limit).lean();
+  }
+
+  count(filter: FilterQuery<IBooking>) {
+    return Booking.countDocuments(this.scoped<IBooking>(filter));
+  }
+
   /** Requests waiting to be confirmed whose date has not passed. */
   countPendingFrom(today: string) {
     return Booking.countDocuments(this.scoped<IBooking>({ status: "pending", bookingDate: { $gte: today } }));

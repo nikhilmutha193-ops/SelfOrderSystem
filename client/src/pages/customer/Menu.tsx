@@ -164,9 +164,9 @@ export default function Menu() {
   const [pendingRequest, setPendingRequest] = useState<string | null>(null);
   const sendChat = useSendChatMessage();
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
-  // Once a dish is ordered the table can't be left from here (see releaseOwnTableSession on the server).
+  // Once a dish is ordered the table can't be left from here until it is paid (see releaseOwnTableSession).
   const orderPlaced =
-    (myOrders ?? []).some((o) => o.status !== "cancelled" && o.itemCount > 0 && !(o.status === "closed" && o.served)) ||
+    (myOrders ?? []).some((o) => o.status !== "cancelled" && o.status !== "closed" && o.itemCount > 0) ||
     (orderQuery.data?.items ?? []).some((i) => i.status !== "cancelled" && orderQuery.data?.order.status !== "closed");
   const [activeItemCount, setActiveItemCount] = useState<number | null>(null);
   const [leavingTable, setLeavingTable] = useState(false);
@@ -685,8 +685,8 @@ export default function Menu() {
                   )}
                   {orderPlaced ? (
                     <p className="px-3 py-2.5 text-xs text-slate-500">
-                      Your table stays with you once an order is placed. Use Checkout on your order page when you are
-                      done, or ask the staff.
+                      Your table stays with you until your order is paid. Use Checkout on your order page when you
+                      are done, or ask the staff.
                     </p>
                   ) : (
                     <button

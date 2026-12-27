@@ -13,7 +13,7 @@ import { HttpError } from "../../utils/httpError";
 import { resolveLogoBuffer } from "../../utils/pdf";
 import { orderTokenText } from "../../utils/orderToken";
 import { totalsForOrder } from "../orders/orders.billing";
-import { kotTicketKey, kotTicketLabel } from "../../utils/kotGroups";
+import { splitKotTickets } from "../../utils/kotGroups";
 import { renderBill, renderKot, renderTestPage } from "./printing.render";
 import { MAX_ATTEMPTS, PrintingRepository } from "./printing.repository";
 import { PrinterInput } from "./printing.schema";
@@ -250,19 +250,26 @@ export async function enqueueKot(
   const stationName = new Map(stations.map((s) => [s._id.toString(), s.name]));
   const fallback = printers.filter((p) => p.printsUnroutedKots);
 
-  // Optionally one ticket per category; every ticket of the round carries the same token number.
-  const splitByCategory = !!restaurant.kotSettings?.splitByCategory;
-  const categoryGroups = restaurant.kotSettings?.categoryGroups ?? [];
-  const groups = new Map<string, typeof items>();
+  // Each station's dishes, cut into tickets: optionally one per category (with merged categories), and a ticket of its
+  // own for each dish of a "one ticket for each dish" category. Every ticket of the round carries the same token number.
+  const byStation = new Map<string, typeof items>();
   for (const item of items) {
-    const key = `${item.stationId?.toString() ?? ""}|${splitByCategory ? kotTicketKey(item, categoryGroups) : ""}`;
-    groups.set(key, [...(groups.get(key) ?? []), item]);
+    const key = item.stationId?.toString() ?? "";
+    byStation.set(key, [...(byStation.get(key) ?? []), item]);
   }
+  // A dish reprinted on its own is already a ticket of its own.
+  const rules = options.itemId ? { ...restaurant.kotSettings, dishTicketCategoryIds: [] } : restaurant.kotSettings;
+  const tickets = [...byStation].flatMap(([key, stationItems]) =>
+    splitKotTickets(stationItems, rules).map((section) => ({ key, ...section }))
+  );
+  // With dishes on tickets of their own, each slip says how many belong to the token.
+  const numbered = tickets.length > 1 && tickets.some((t) => t.own);
 
   const jobs: Omit<Partial<IPrintJob>, "restaurantId">[] = [];
-  for (const [groupKey, groupItems] of groups) {
-    const key = groupKey.split("|")[0];
-    const category = splitByCategory ? kotTicketLabel(groupItems) : undefined;
+  for (const [index, ticket] of tickets.entries()) {
+    const { key, items: groupItems } = ticket;
+    const category = ticket.label;
+    const ticketOf = numbered ? `Ticket ${index + 1} of ${tickets.length}` : undefined;
     const routed = key ? printers.filter((p) => p.stationIds.some((s) => s.toString() === key)) : [];
     const targets = routed.length ? routed : fallback;
     const station = key ? stationName.get(key) : undefined;
@@ -280,12 +287,13 @@ export async function enqueueKot(
         paperWidth: slipWidth(restaurant.kotSettings?.paperSize, printer),
         reprint: options.reprint,
         itemOnly: !!options.itemId,
+        ticketOf,
       });
       jobs.push({
         printerId: printer._id,
         agentId: printer.agentId,
         kind: "kot",
-        title: `KOT ${groupItems[0].tokenNumber != null ? `T${groupItems[0].tokenNumber} ` : ""}· ${[station, category].filter(Boolean).join(" / ") || label}${options.itemId ? ` · ${groupItems[0].foodName}` : ""}${options.reprint ? " (reprint)" : ""}`,
+        title: `KOT ${groupItems[0].tokenNumber != null ? `T${groupItems[0].tokenNumber} ` : ""}· ${[station, category].filter(Boolean).join(" / ") || label}${options.itemId || ticket.own ? ` · ${groupItems[0].foodName}` : ""}${ticketOf ? ` (${index + 1}/${tickets.length})` : ""}${options.reprint ? " (reprint)" : ""}`,
         data: data.toString("base64"),
         orderId: order._id,
         round,

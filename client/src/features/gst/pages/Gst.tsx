@@ -261,10 +261,11 @@ export default function Gst() {
                   ["Service charge", data.summary.serviceCharge],
                   ["Packaging", data.summary.packaging],
                   ["Other charges", data.summary.otherCharges],
+                  ["Adjustments before GST", data.summary.taxAdjustment ?? 0],
                   ["Taxable value", data.summary.taxableValue],
                   ["GST", data.summary.gst],
                   ["Round off", data.summary.roundOff],
-                  ["Adjustments", data.summary.adjustment],
+                  ["Adjustments after GST (older bills)", data.summary.adjustment],
                   ["Invoice value", data.summary.invoiceValue],
                 ] as const
               ).map(([label, value]) => (

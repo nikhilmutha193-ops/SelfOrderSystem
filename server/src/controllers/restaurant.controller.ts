@@ -21,6 +21,7 @@ import Restaurant, {
 } from "../models/Restaurant";
 import { isValidDayEndTime, isValidTimezone } from "../utils/businessDay";
 import { HttpError } from "../utils/httpError";
+import { locationCheckActive } from "../utils/geo";
 import { computeInvoiceTotals } from "../utils/invoice";
 import { DETAIL_FIELDS, HEADER_FIELDS, orderFields } from "../utils/invoiceFields";
 import { financialYearLabel, INVOICE_PREFIX_PATTERN } from "../utils/invoiceNumber";
@@ -138,12 +139,13 @@ function cleanExtraCharges(raw: unknown): IExtraCharge[] {
 
 export const getRestaurantPublic = asyncHandler(async (req: Request, res: Response) => {
   const restaurant = await Restaurant.findById(req.restaurantId).select(
-    "name nameStyle logoUrl address siteTitle faviconUrl brandColor tableLoginSettings billingSettings.dineInPayment serviceFlow"
+    "name nameStyle logoUrl address siteTitle faviconUrl brandColor tableLoginSettings billingSettings.dineInPayment serviceFlow qrLocationCheck"
   );
   if (!restaurant) throw new HttpError(404, "Restaurant not found");
-  const body = restaurant.toObject();
+  const { qrLocationCheck, ...body } = restaurant.toObject();
   body.tableLoginSettings = { ...body.tableLoginSettings, allowTokenLogin: tokenLoginAllowed(restaurant) };
-  res.json(body);
+  // Guests only learn whether their location is checked, never where the restaurant's point is.
+  res.json({ ...body, qrLocationRequired: locationCheckActive(qrLocationCheck) });
 });
 
 export const getRestaurantSettings = asyncHandler(async (req: Request, res: Response) => {
@@ -349,6 +351,26 @@ export const updateRestaurantSettings = asyncHandler(async (req: Request, res: R
         }
         return { categoryIds: ids as string[] };
       }) as never;
+    }
+    if (kotSettings.dishTicketCategoryIds !== undefined) {
+      const ids = kotSettings.dishTicketCategoryIds as unknown;
+      if (!Array.isArray(ids) || ids.length > 100) throw new HttpError(400, "Choose at most 100 categories");
+      for (const id of ids) {
+        if (typeof id !== "string" || !Types.ObjectId.isValid(id)) throw new HttpError(400, "Invalid category");
+      }
+      kotSettings.dishTicketCategoryIds = [...new Set(ids as string[])] as never;
+    }
+    if (kotSettings.dishTicketPerPlate !== undefined && typeof kotSettings.dishTicketPerPlate !== "boolean") {
+      throw new HttpError(400, "One ticket for each plate must be on or off");
+    }
+    if (kotSettings.dishTicketCategoryIds !== undefined || kotSettings.categoryGroups !== undefined) {
+      // A category is either merged onto a shared ticket or printed dish by dish, not both.
+      const groups = (kotSettings.categoryGroups ?? restaurant.kotSettings?.categoryGroups ?? []) as { categoryIds: unknown[] }[];
+      const merged = new Set(groups.flatMap((g) => g.categoryIds.map(String)));
+      const own = ((kotSettings.dishTicketCategoryIds ?? restaurant.kotSettings?.dishTicketCategoryIds ?? []) as unknown[]).map(String);
+      if (own.some((id) => merged.has(id))) {
+        throw new HttpError(400, "A category can't be merged onto a shared ticket and printed one dish per ticket. Take it out of one of them.");
+      }
     }
     if (kotSettings.steps !== undefined) {
       const steps = kotSettings.steps as Record<string, unknown>;

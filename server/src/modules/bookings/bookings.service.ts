@@ -8,7 +8,7 @@ import { HttpError } from "../../utils/httpError";
 import { displayPhone, normalizePhone } from "../../utils/phone";
 import { writeAudit } from "../../utils/audit";
 import { BookingsRepository } from "./bookings.repository";
-import { BookingSettingsInput, CreateBookingInput, PublicBookingInput } from "./bookings.schema";
+import { BookingSettingsInput, BrowseBookingsQuery, CreateBookingInput, PublicBookingInput } from "./bookings.schema";
 
 const DEFAULT_SETTINGS: IBookingSettings = {
   enabled: false,
@@ -506,5 +506,93 @@ export async function bookingSummary(ctx: RequestContext) {
     today: open.length,
     late: open.some((b) => b.slotStart.getTime() <= now.getTime()),
     pending,
+  };
+}
+
+const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Still waiting to be confirmed, and its time has not ended. */
+const requestFilter = (now: Date) => ({ status: "pending", slotEnd: { $gt: now } });
+/** Pending or confirmed, and its time has not ended. */
+const upcomingFilter = (now: Date) => ({ status: { $in: ["pending", "confirmed"] }, slotEnd: { $gt: now } });
+/** Seated, cancelled or no-show, or pending/confirmed whose time ended without the guests being seated. */
+const historyFilter = (now: Date) => ({
+  $or: [{ status: { $in: ["seated", "cancelled", "no_show"] } }, { status: { $in: ["pending", "confirmed"] }, slotEnd: { $lte: now } }],
+});
+
+/**
+ * The admin Bookings page's lists: every request still to be confirmed (oldest asked first), what is coming up (soonest
+ * first), and the history (newest first, by date range, status and a name or mobile search). Every answer carries the
+ * counts for the tabs.
+ */
+export async function browseBookings(ctx: RequestContext, query: BrowseBookingsQuery) {
+  const repo = new BookingsRepository(ctx.restaurantId);
+  const { timezone } = await settingsFor(repo);
+  const now = new Date();
+  const today = calendarDateLabel(now, timezone);
+
+  const search: Record<string, unknown>[] = [];
+  if (query.q) {
+    const digits = query.q.replace(/\D/g, "");
+    search.push({
+      $or: [
+        { customerName: { $regex: escapeRegex(query.q), $options: "i" } },
+        ...(digits.length >= 3 ? [{ phone: { $regex: escapeRegex(digits) } }] : []),
+      ],
+    });
+  }
+
+  let filter: Record<string, unknown>;
+  let sort: Record<string, 1 | -1>;
+  let from: string | null = null;
+  let to: string | null = null;
+  if (query.view === "requests") {
+    filter = { $and: [requestFilter(now), ...search] };
+    sort = { createdAt: 1 };
+  } else if (query.view === "upcoming") {
+    filter = { $and: [upcomingFilter(now), ...search] };
+    sort = { slotStart: 1 };
+  } else {
+    to = query.to ?? today;
+    from = query.from ?? addDays(to, -29);
+    if (from > to) throw new HttpError(400, "The start date must not be after the end date");
+    const status =
+      query.status === "not_seated"
+        ? { status: { $in: ["pending", "confirmed"] }, slotEnd: { $lte: now } }
+        : query.status
+          ? { status: query.status }
+          : {};
+    filter = { $and: [historyFilter(now), { bookingDate: { $gte: from, $lte: to } }, status, ...search] };
+    sort = { slotStart: -1, _id: -1 };
+  }
+
+  const [rows, total, tables, requests, upcoming] = await Promise.all([
+    repo.browse(filter, sort, query.limit),
+    repo.count(filter),
+    repo.listBookableTables(),
+    repo.count(requestFilter(now)),
+    repo.count(upcomingFilter(now)),
+  ]);
+  const tableCode = new Map(tables.map((t) => [t._id.toString(), t.code]));
+  return {
+    view: query.view,
+    today,
+    from,
+    to,
+    total,
+    hasMore: total > rows.length,
+    counts: { requests, upcoming },
+    bookings: rows.map((b) => {
+      const ended = b.slotEnd <= now;
+      return {
+        ...b,
+        phoneDisplay: displayPhone(b.phone),
+        tableCode: b.tableId ? (tableCode.get(b.tableId.toString()) ?? null) : null,
+        /** What happened, for the history: its status, or not_seated when its time ended while pending or confirmed. */
+        outcome: (b.status === "pending" || b.status === "confirmed") && ended ? "not_seated" : b.status,
+        /** Its time has started but it has not been seated. */
+        late: (b.status === "pending" || b.status === "confirmed") && b.slotStart <= now && !ended,
+      };
+    }),
   };
 }

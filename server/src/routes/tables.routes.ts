@@ -4,6 +4,7 @@ import {
   createTable,
   deleteTable,
   getOwnTable,
+  getQrLocation,
   getTableLoginSettings,
   listAvailableTables,
   listCaptains,
@@ -14,6 +15,7 @@ import {
   setTableNotifyStaff,
   setTableStatus,
   updateTable,
+  updateQrLocation,
   updateTableLoginSettings,
 } from "../controllers/tables.controller";
 import { requireAuth, requireModule } from "../middleware/auth";
@@ -30,6 +32,8 @@ router.get("/captains", requireAuth("admin"), requireModule("tables"), listCapta
 // Registered before the "/:id" routes below, so "settings" is never matched as a table id.
 router.get("/settings", requireAuth("admin"), requireModule("tables"), getTableLoginSettings);
 router.put("/settings", requireAuth("admin"), requireModule("tables"), updateTableLoginSettings);
+router.get("/qr-location", requireAuth("admin"), requireModule("tables"), getQrLocation);
+router.put("/qr-location", requireAuth("admin"), requireModule("tables"), updateQrLocation);
 router.put("/:id/captain", requireAuth("admin"), requireModule("tables"), setTableCaptain);
 router.put("/:id/notify-staff", requireAuth("admin"), requireModule("tables"), setTableNotifyStaff);
 router.post("/", requireAuth("admin"), requireModule("tables"), createTable);

@@ -23,3 +23,14 @@ print-agent/config.json
 
 # Built print agent (see downloads/README.md)
 downloads/*.exe
+
+# Certificates and private keys (local HTTPS with mkcert, scripts/local-https-cert.ps1): never commit them.
+# Only mkcert's public rootCA.pem goes onto a phone, and it is not kept in the project either.
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+rootCA*
+selforder-local-tls/
+client/tls/

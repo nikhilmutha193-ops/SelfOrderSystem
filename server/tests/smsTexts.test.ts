@@ -68,7 +68,7 @@ describe("the wording of the text messages", () => {
   it("starts at the defaults, with a preview from sample values", async () => {
     const res = await texts();
     expect(res.status).toBe(200);
-    expect(res.body.texts.map((t: { kind: string }) => t.kind)).toEqual(["signInCode", "bookingRequested", "bookingConfirmed", "bookingCancelled", "birthday", "test"]);
+    expect(res.body.texts.map((t: { kind: string }) => t.kind)).toEqual(["signInCode", "bookingRequested", "bookingAlert", "bookingConfirmed", "bookingCancelled", "birthday", "test"]);
     const code = await textOf("signInCode");
     expect(code).toMatchObject({ isDefault: true, enabled: true });
     expect(code.preview).toContain("K7M-2QX is your sign-in code for Test Kaffi");

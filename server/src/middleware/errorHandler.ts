@@ -24,5 +24,6 @@ export function errorHandler(err: any, req: Request, res: Response, next: NextFu
   else logger.warn("request error", context);
 
   const message = status >= 500 ? "Something went wrong. Please try again." : err.message || "Request failed";
-  res.status(status).json({ message, requestId: req.requestId });
+  const details = status < 500 && err.details && typeof err.details === "object" ? err.details : {};
+  res.status(status).json({ ...details, message, requestId: req.requestId });
 }

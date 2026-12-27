@@ -89,6 +89,20 @@ server itself (`127.0.0.1:8080`).
 `TLS_EXTRA_SAN=IP:<the server's address>` in `.env` before the first start, and open `https://<address>`. Each device shows a
 one-time certificate warning to accept.
 
+- The certificate is made once and kept in the `client_tls` volume, so changing `TLS_EXTRA_SAN` later does nothing by
+  itself. Make a new one with `docker compose exec client rm /etc/nginx/tls/cert.pem /etc/nginx/tls/key.pem` and
+  `docker compose restart client` (in Git Bash, put `MSYS_NO_PATHCONV=1` in front of the first command).
+- **No warning on a Windows PC used for testing:** install mkcert once (`winget install FiloSottile.mkcert`, then
+  `mkcert -install`, which trusts its own authority on that PC), then run
+  `powershell -ExecutionPolicy Bypass -File scripts\local-https-cert.ps1` (optionally `-Names 192.168.31.194,192.168.31.193`).
+  It makes a certificate for the PC's addresses, `localhost` and `127.0.0.1`, puts it into the client container and
+  restarts it; run it again when the router gives the PC a new address. The files stay in
+  `%LOCALAPPDATA%\selforder-local-tls`, outside the project. For a phone, install mkcert's public `rootCA.pem` (the
+  folder `mkcert -CAROOT` prints) as a CA certificate: Android, Settings → Security → Encryption & credentials → Install
+  a certificate → CA certificate; iPhone, send it as `rootCA.crt`, install the profile, then enable it under
+  Settings → General → About → Certificate Trust Settings. Never copy `rootCA-key.pem`. `mkcert -uninstall` removes the
+  authority from the PC again.
+
 ## 5. Updating
 
 ```sh

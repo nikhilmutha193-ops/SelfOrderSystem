@@ -253,7 +253,9 @@ export async function buildDayReport(ctx: RequestContext, date: string | undefin
       taxable: sum((b) => b.taxableAmount),
       tax: sum((b) => b.taxLines.reduce((s, t) => s + t.amount, 0)),
       roundOff: sum((b) => b.roundOff),
-      adjustment: sum((b) => b.adjustment ?? 0),
+      // Corrections made before GST are inside the taxable value; older ones were added after tax and round off.
+      taxAdjustment: sum((b) => (b.adjustmentBeforeTax ? (b.adjustment ?? 0) : 0)),
+      adjustment: sum((b) => (b.adjustmentBeforeTax ? 0 : (b.adjustment ?? 0))),
       net: sum((b) => b.grandTotal),
     },
     byOrderType: sumBy(paid, (o) => o.orderType, billAmount),

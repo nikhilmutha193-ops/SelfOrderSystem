@@ -9,6 +9,7 @@ import { Badge, Button, Input } from "../../../shared/ui/ui";
 import { WhatsAppBillButton } from "../../customers/components/CustomerPanel";
 import BillActions from "../../orders/components/BillActions";
 import { draftLineTotal, freeQtyOf, type DraftLine } from "../api";
+import { adjustmentAmount, adjustmentName, adjustmentPlace } from "../../orders/adjustment";
 import { CouponRow } from "./CouponDialog";
 
 const rupees = (n: number) => `₹${n.toFixed(2)}`;
@@ -625,6 +626,9 @@ export function OrderPanel({
                 editable={isOpen && !offline && !!order}
               />
             )}
+            {adjustmentPlace(totals) === "before" && (
+              <Row label={adjustmentName(totals.adjustmentLabel)} value={adjustmentAmount(totals.adjustment!)} />
+            )}
             {totals.taxLines.map((t) => (
               <Row
                 key={t.name}
@@ -635,8 +639,8 @@ export function OrderPanel({
             {totals.roundOff !== 0 && (
               <Row label="Round off" value={rupees(totals.roundOff)} />
             )}
-            {(totals.adjustment ?? 0) !== 0 && (
-              <Row label="Adjustment" value={`${totals.adjustment! > 0 ? "+" : ""}${rupees(totals.adjustment!)}`} />
+            {adjustmentPlace(totals) === "after" && (
+              <Row label={adjustmentName(totals.adjustmentLabel)} value={adjustmentAmount(totals.adjustment!)} />
             )}
             {!offline && (
               <Row

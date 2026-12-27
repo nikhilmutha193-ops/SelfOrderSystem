@@ -66,7 +66,10 @@ export interface PaymentLine {
 export interface AdjustmentInput {
   /** Whole rupees: positive adds to the bill, negative takes off. */
   amount: number;
-  reason: string;
+  /** The name printed on the invoice, e.g. Corkage. */
+  label: string;
+  /** Optional note for the audit log. */
+  reason?: string;
 }
 
 export interface DiscountInput {

@@ -10,7 +10,35 @@ export interface CreateBookingInput {
   notes?: string;
 }
 
+/** The restaurant's own phones that new booking requests are texted to (numbers shown hidden, like ******3210). */
+export interface BookingAlerts {
+  enabled: boolean;
+  maxMobiles: number;
+  mobiles: { id: string; mobile: string; name: string; addedByName: string; addedAt: string | null }[];
+}
+
+export interface BookingAlertTest {
+  results: { mobile: string; name: string; ok: boolean; detail: string }[];
+}
+
+export interface BrowseParams {
+  view: import("../../lib/types").BookingsView;
+  from?: string;
+  to?: string;
+  status?: string;
+  q?: string;
+  limit?: number;
+}
+
 export const bookingsApi = {
+  browse: (params: BrowseParams) =>
+    api.get<import("../../lib/types").BookingsBrowse>("/bookings/browse", { params }).then((res) => res.data),
+  alerts: () => api.get<BookingAlerts>("/bookings/alerts").then((res) => res.data),
+  setAlertsEnabled: (enabled: boolean) => api.put<BookingAlerts>("/bookings/alerts", { enabled }).then((res) => res.data),
+  addAlertMobile: (input: { mobile: string; name?: string }) =>
+    api.post<BookingAlerts>("/bookings/alerts/mobiles", input).then((res) => res.data),
+  removeAlertMobile: (id: string) => api.delete<BookingAlerts>(`/bookings/alerts/mobiles/${id}`).then((res) => res.data),
+  testAlert: () => api.post<BookingAlertTest>("/bookings/alerts/test").then((res) => res.data),
   settings: () => api.get<BookingSettings>("/bookings/settings").then((res) => res.data),
   saveSettings: (input: BookingSettings) => api.put<BookingSettings>("/bookings/settings", input).then((res) => res.data),
   availability: (date: string) =>

@@ -10,6 +10,7 @@ import TableModel from "../models/Table";
 import { reservationsByTable } from "../modules/bookings/bookings.service";
 import { writeAudit } from "../utils/audit";
 import { restaurantIsCafe } from "../utils/dineInPayment";
+import { isLatitude, isLongitude, locationCheckActive, QR_RADIUS_DEFAULT, QR_RADIUS_MAX, QR_RADIUS_MIN } from "../utils/geo";
 import { HttpError } from "../utils/httpError";
 import { hashPassword } from "../utils/password";
 import { cancelUnsentOrdersForTables } from "../utils/tableRelease";
@@ -120,6 +121,96 @@ export const updateTableLoginSettings = asyncHandler(async (req: Request, res: R
   }
   await restaurant.save();
   res.json(restaurant.tableLoginSettings);
+});
+
+const qrLocationView = (check: Partial<{ enabled: boolean; lat: number | null; lng: number | null; radiusMeters: number; accuracyMeters?: number | null; updatedByName?: string; updatedAt?: Date | null }> | undefined) => ({
+  enabled: !!check?.enabled,
+  lat: check?.lat ?? null,
+  lng: check?.lng ?? null,
+  radiusMeters: check?.radiusMeters ?? QR_RADIUS_DEFAULT,
+  accuracyMeters: check?.accuracyMeters ?? null,
+  active: locationCheckActive(check),
+  updatedByName: check?.updatedByName ?? "",
+  updatedAt: check?.updatedAt ?? null,
+  limits: { min: QR_RADIUS_MIN, max: QR_RADIUS_MAX, default: QR_RADIUS_DEFAULT },
+});
+
+/** The QR sign-in location check (Tables page). */
+export const getQrLocation = asyncHandler(async (req: Request, res: Response) => {
+  const restaurant = await Restaurant.findById(req.restaurantId).select("qrLocationCheck");
+  if (!restaurant) throw new HttpError(404, "Restaurant not found");
+  res.json(qrLocationView(restaurant.toObject().qrLocationCheck));
+});
+
+export const updateQrLocation = asyncHandler(async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as {
+    enabled?: unknown;
+    lat?: unknown;
+    lng?: unknown;
+    radiusMeters?: unknown;
+    accuracyMeters?: unknown;
+  };
+  const restaurant = await Restaurant.findById(req.restaurantId);
+  if (!restaurant) throw new HttpError(404, "Restaurant not found");
+  const was = qrLocationView(restaurant.toObject().qrLocationCheck);
+  const next = {
+    enabled: was.enabled,
+    lat: was.lat,
+    lng: was.lng,
+    radiusMeters: was.radiusMeters,
+    accuracyMeters: was.accuracyMeters,
+  };
+
+  if (body.lat !== undefined || body.lng !== undefined) {
+    if (body.lat === null && body.lng === null) {
+      next.lat = null;
+      next.lng = null;
+    } else {
+      const lat = typeof body.lat === "string" ? Number(body.lat) : body.lat;
+      const lng = typeof body.lng === "string" ? Number(body.lng) : body.lng;
+      if (!isLatitude(lat) || !isLongitude(lng)) {
+        throw new HttpError(400, "Enter a latitude from -90 to 90 and a longitude from -180 to 180");
+      }
+      next.lat = Math.round(lat * 1e6) / 1e6;
+      next.lng = Math.round(lng * 1e6) / 1e6;
+    }
+    // Typed coordinates have no reading behind them; a phone's reading says how precise it was.
+    const acc = Number(body.accuracyMeters);
+    next.accuracyMeters =
+      next.lat != null && body.accuracyMeters != null && Number.isFinite(acc) && acc >= 0 ? Math.round(acc) : null;
+  }
+  if (body.radiusMeters !== undefined) {
+    const r = Number(body.radiusMeters);
+    if (!Number.isInteger(r) || r < QR_RADIUS_MIN || r > QR_RADIUS_MAX) {
+      throw new HttpError(400, `The allowed distance must be a whole number of metres from ${QR_RADIUS_MIN} to ${QR_RADIUS_MAX}`);
+    }
+    next.radiusMeters = r;
+  }
+  if (body.enabled !== undefined) next.enabled = body.enabled === true;
+  if (next.enabled && (next.lat == null || next.lng == null)) {
+    throw new HttpError(400, "Set the restaurant's location before turning the check on");
+  }
+
+  const admin = await Admin.findById(req.auth?.id).select("username");
+  restaurant.set("qrLocationCheck", {
+    ...next,
+    updatedByName: admin?.username ?? "",
+    updatedAt: new Date(),
+  });
+  await restaurant.save();
+
+  const changes: string[] = [];
+  if (was.enabled !== next.enabled) changes.push(next.enabled ? "turned on" : "turned off");
+  if (was.lat !== next.lat || was.lng !== next.lng) {
+    changes.push(
+      next.lat == null
+        ? "location cleared"
+        : `location set to ${next.lat}, ${next.lng}${next.accuracyMeters != null ? ` (reading accurate to ${next.accuracyMeters} m)` : ""}`
+    );
+  }
+  if (was.radiusMeters !== next.radiusMeters) changes.push(`distance ${was.radiusMeters} m → ${next.radiusMeters} m`);
+  if (changes.length) await writeAudit(req, "tables.qrLocation", `QR sign-in location check: ${changes.join(", ")}`);
+  res.json(qrLocationView(restaurant.toObject().qrLocationCheck));
 });
 
 export const listAvailableTables = asyncHandler(async (req: Request, res: Response) => {
@@ -306,8 +397,9 @@ export const releaseOwnTableSession = asyncHandler(async (req: Request, res: Res
   });
   if (!table) return res.json({ released: false });
 
-  // Once an order is placed the table is the restaurant's to release, not the guest's: it still has food or a
-  // bill on it. A guest who is done uses Checkout; the one way out here is when everything is paid and served.
+  // Once an order is placed the table is the restaurant's to release, not the guest's, while a bill is still to be
+  // paid. A guest who is done uses Checkout. Once every order of the session is paid the guest may leave, even if
+  // the kitchen has not marked every dish served yet (pay first): the paid order stays on the kitchen's queue.
   const sessionOrders = await Order.find({
     tableId: table._id,
     sessionId: table.sessionId,
@@ -319,7 +411,7 @@ export const releaseOwnTableSession = asyncHandler(async (req: Request, res: Res
   }).select("orderId status");
   const stillOpen = sessionOrders.some((order) => {
     const own = dishes.filter((item) => item.orderId.equals(order._id));
-    return own.length > 0 && (order.status !== "closed" || own.some((item) => item.status !== "served"));
+    return own.length > 0 && order.status !== "closed";
   });
   if (stillOpen) {
     throw new HttpError(

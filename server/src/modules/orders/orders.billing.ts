@@ -72,6 +72,8 @@ export function pricingFor(
     manualDiscount: order.manualDiscount,
     loyaltyDiscount: order.loyaltyRedeem?.amount ?? 0,
     adjustment: order.adjustment?.amount ?? 0,
+    adjustmentLabel: order.adjustment?.label ?? "",
+    adjustmentBeforeTax: !!order.adjustment?.beforeTax,
     serviceChargePercent: order.serviceChargeWaived ? 0 : (restaurant?.billingSettings?.serviceChargePercent ?? 0),
   };
 }
@@ -109,6 +111,8 @@ export function totalsForOrder(
       taxLines: bill.taxLines.map(({ name, percent, base, amount }) => ({ name, percent, base, amount })),
       roundOff: bill.roundOff,
       adjustment: bill.adjustment ?? 0,
+      adjustmentLabel: bill.adjustmentLabel ?? "",
+      adjustmentBeforeTax: !!bill.adjustmentBeforeTax,
       grandTotal: bill.grandTotal,
     };
   }
@@ -136,6 +140,8 @@ export function snapshotFromTotals(
     taxLines: totals.taxLines,
     roundOff: totals.roundOff,
     adjustment: totals.adjustment,
+    adjustmentLabel: totals.adjustmentLabel,
+    adjustmentBeforeTax: totals.adjustmentBeforeTax,
     grandTotal: totals.grandTotal,
     sac: restaurant.invoiceSettings?.sacCode || DEFAULT_SAC,
     placeOfSupply: restaurant.invoiceSettings?.placeOfSupply ?? "",

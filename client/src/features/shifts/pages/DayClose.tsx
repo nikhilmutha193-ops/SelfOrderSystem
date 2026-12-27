@@ -148,10 +148,13 @@ export default function DayClose() {
                 ["Discounts", rupees(r.totals.discounts)],
                 ["Service charge", rupees(r.totals.serviceCharge)],
                 ["Packaging", rupees(r.totals.packagingCharge ?? 0)],
+                ...((r.totals.taxAdjustment ?? 0) !== 0
+                  ? [["Adjustments before GST", rupees(r.totals.taxAdjustment ?? 0)]]
+                  : []),
                 ["Taxable value", rupees(r.totals.taxable)],
                 ["Tax", rupees(r.totals.tax)],
                 ["Round off", rupees(r.totals.roundOff)],
-                ...((r.totals.adjustment ?? 0) !== 0 ? [["Adjustments", rupees(r.totals.adjustment ?? 0)]] : []),
+                ...((r.totals.adjustment ?? 0) !== 0 ? [["Adjustments after GST", rupees(r.totals.adjustment ?? 0)]] : []),
                 ["Net sales", rupees(r.totals.net)],
               ].map(([label, value]) => (
                 <div key={label}>

@@ -79,6 +79,7 @@ import {
   useSetServiceCharge,
   useVoidBill,
 } from "../queries";
+import { adjustmentName, adjustmentPlace } from "../adjustment";
 import { itemRefundMark, orderStatusBadge, orderTypeLabel, refundAmounts } from "../status";
 
 type BillDialog = "reopen" | "cancelBill" | "void" | null;
@@ -842,6 +843,14 @@ export default function OrderDetail({
               />
             ))
           : (totals.extraCharges ?? []).map((c) => <ChargeRow key={c.name} label={c.name} amount={c.amount} busy={false} />)}
+        {adjustmentPlace(totals) === "before" && (
+          <div className="flex justify-between text-slate-600" title={order.adjustment?.reason}>
+            <dt>{adjustmentName(totals.adjustmentLabel)}</dt>
+            <dd className="tabular-nums">
+              {totals.adjustment! > 0 ? "+" : "-"}₹{Math.abs(totals.adjustment!).toFixed(2)}
+            </dd>
+          </div>
+        )}
         <div className="flex justify-between text-slate-600">
           <dt>Taxable value</dt>
           <dd className="tabular-nums">₹{totals.taxableAmount.toFixed(2)}</dd>
@@ -862,9 +871,9 @@ export default function OrderDetail({
             </dd>
           </div>
         )}
-        {(totals.adjustment ?? 0) !== 0 && (
+        {adjustmentPlace(totals) === "after" && (
           <div className="flex justify-between text-slate-600" title={order.adjustment?.reason}>
-            <dt>Adjustment</dt>
+            <dt>{adjustmentName(totals.adjustmentLabel)}</dt>
             <dd className="tabular-nums">
               {totals.adjustment! > 0 ? "+" : "-"}₹{Math.abs(totals.adjustment!).toFixed(2)}
             </dd>

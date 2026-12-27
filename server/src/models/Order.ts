@@ -46,10 +46,18 @@ export interface IBillTaxLine {
   amount: number;
 }
 
-/** A manual correction to the amount to pay, in whole rupees: positive adds to the bill, negative takes off. */
+/**
+ * A manual correction in whole rupees, positive adds to the bill, negative takes off. With `beforeTax` (every
+ * adjustment made since 27 December 2026) it is part of the taxable value, so GST is worked out on it; one saved before
+ * has no `beforeTax` and is added after tax and round off, as it was then.
+ */
 export interface IOrderAdjustment {
   amount: number;
-  reason: string;
+  /** The name printed on the invoice ("Corkage", "Breakage"...). Empty on adjustments made before it existed. */
+  label?: string;
+  /** An optional note, kept in the audit log only. */
+  reason?: string;
+  beforeTax?: boolean;
   by?: string;
   at?: Date;
 }
@@ -69,8 +77,14 @@ export interface IBillSnapshot {
   taxableAmount: number;
   taxLines: IBillTaxLine[];
   roundOff: number;
-  /** Manual correction added after tax and round off (see IOrderAdjustment); already inside grandTotal. */
+  /**
+   * Manual correction (see IOrderAdjustment). With `adjustmentBeforeTax` it is inside `taxableAmount`; without it, it
+   * was added after tax and round off. Either way it is already inside grandTotal.
+   */
   adjustment?: number;
+  /** The adjustment's name, printed on the invoice; empty means "Adjustment". */
+  adjustmentLabel?: string;
+  adjustmentBeforeTax?: boolean;
   grandTotal: number;
   sac: string;
   placeOfSupply: string;
@@ -185,7 +199,9 @@ const manualDiscountSchema = new Schema<IManualDiscount>(
 const adjustmentSchema = new Schema<IOrderAdjustment>(
   {
     amount: { type: Number, required: true },
-    reason: { type: String, required: true, trim: true },
+    label: { type: String, trim: true, default: "" },
+    reason: { type: String, trim: true, default: "" },
+    beforeTax: { type: Boolean, default: false },
     by: { type: String },
     at: { type: Date },
   },
@@ -214,6 +230,8 @@ const billSnapshotSchema = new Schema<IBillSnapshot>(
     },
     roundOff: { type: Number, default: 0 },
     adjustment: { type: Number, default: 0 },
+    adjustmentLabel: { type: String, default: "" },
+    adjustmentBeforeTax: { type: Boolean, default: false },
     grandTotal: { type: Number, required: true },
     sac: { type: String, default: "" },
     placeOfSupply: { type: String, default: "" },

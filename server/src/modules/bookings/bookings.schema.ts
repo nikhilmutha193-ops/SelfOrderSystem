@@ -68,6 +68,20 @@ export const createBookingSchema = z.object({
 
 export const listBookingsQuery = z.object({ date: blankToUndefined(bookingDate) });
 
+/** Requests, Upcoming and History on the admin Bookings page. */
+export const browseBookingsQuery = z.object({
+  view: z.enum(["requests", "upcoming", "history"], { error: "Choose requests, upcoming or history" }),
+  /** History only: calendar dates, both included (default: the last 30 days). */
+  from: blankToUndefined(bookingDate),
+  to: blankToUndefined(bookingDate),
+  /** History only. */
+  status: blankToUndefined(z.enum(["seated", "cancelled", "no_show", "not_seated"], { error: "Unknown status" })),
+  /** A name or part of a mobile number. */
+  q: blankToUndefined(z.string().trim().max(60)),
+  limit: z.coerce.number().int().min(1).max(1000).default(100),
+});
+export type BrowseBookingsQuery = z.output<typeof browseBookingsQuery>;
+
 export const confirmBookingSchema = z.object({ tableId: objectId("Choose a table") });
 
 // Every cancellation says why: the guest is told the reason in the cancellation text.
@@ -99,3 +113,13 @@ export type ConfirmBookingInput = z.output<typeof confirmBookingSchema>;
 export type CancelBookingInput = z.output<typeof cancelBookingSchema>;
 export type PosSeatInput = z.output<typeof posSeatSchema>;
 export type PublicBookingInput = z.output<typeof publicBookingSchema>;
+
+/** Texting new booking requests to the restaurant's own phones (Bookings → Settings). */
+export const bookingAlertsEnabledSchema = z.object({
+  enabled: z.boolean({ error: "enabled must be true or false" }),
+});
+export const bookingAlertMobileSchema = z.object({
+  mobile: z.string({ error: "Enter a valid 10-digit mobile number" }).trim().min(1, { error: "Enter a valid 10-digit mobile number" }).max(20),
+  name: z.string().trim().max(40, { error: "Keep the name under 40 characters" }).nullish().transform((v) => v ?? ""),
+});
+export const bookingAlertMobileParams = z.object({ mobileId: z.string().regex(/^[a-f0-9]{24}$/i, { error: "That number is not on the list" }) });

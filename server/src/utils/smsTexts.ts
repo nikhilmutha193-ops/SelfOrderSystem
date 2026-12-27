@@ -5,7 +5,14 @@ import { IRestaurant } from "../models/Restaurant";
  * default (the wording used before templates existed), the placeholders it may use, and optionally an on/off switch.
  * The WhatsApp sign-in code is not here: its wording is a template approved by Meta through Fast2SMS.
  */
-export type SmsTextKind = "signInCode" | "bookingRequested" | "bookingConfirmed" | "bookingCancelled" | "birthday" | "test";
+export type SmsTextKind =
+  | "signInCode"
+  | "bookingRequested"
+  | "bookingAlert"
+  | "bookingConfirmed"
+  | "bookingCancelled"
+  | "birthday"
+  | "test";
 
 export interface SmsTextSpec {
   label: string;
@@ -42,6 +49,31 @@ export const SMS_TEXTS: Record<SmsTextKind, SmsTextSpec> = {
     default: "Hi {name}, we have your request for a table for {guests} at {restaurant} on {date} at {time}. We will text you once it is confirmed.",
     switchable: true,
     sample: { name: "Ravi", restaurant: "Benne Kaffi", date: "2026-12-31", time: "8:00 pm", guests: "4" },
+  },
+  bookingAlert: {
+    label: "New booking request (to the restaurant)",
+    placeholders: {
+      name: "the guest's name",
+      phone: "the guest's mobile number",
+      guests: "the number of guests",
+      date: "the booking date",
+      time: "the booking time",
+      note: "the guest's note, when there is one",
+      restaurant: "the restaurant name",
+    },
+    required: [],
+    default: "New table booking request: {name} ({phone}), {guests} guests on {date} at {time}. {note} Confirm it in the admin. - {restaurant}",
+    // Switched on and off with the numbers, in Bookings → Settings.
+    switchable: false,
+    sample: {
+      name: "Ravi",
+      phone: "98450 12345",
+      guests: "4",
+      date: "2026-12-31",
+      time: "8:00 pm",
+      note: 'Note: "Window seat please".',
+      restaurant: "Benne Kaffi",
+    },
   },
   bookingConfirmed: {
     label: "Table booking confirmed",

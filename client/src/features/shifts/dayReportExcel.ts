@@ -38,13 +38,14 @@ export function dayReportSheets(r: DayReport): AnySheet[] {
     { label: "Discounts", amount: -t.discounts },
     { label: "Service charge", amount: t.serviceCharge },
     { label: "Packaging", amount: t.packagingCharge ?? 0 },
+    ...((t.taxAdjustment ?? 0) !== 0 ? [{ label: "Adjustments before GST", amount: t.taxAdjustment ?? 0 }] : []),
     { label: "Taxable value", amount: t.taxable },
     ...r.taxes.map((x) => ({
       label: `${x.name} ${x.percent}%`,
       amount: x.amount,
     })),
     { label: "Round off", amount: t.roundOff },
-    ...((t.adjustment ?? 0) !== 0 ? [{ label: "Adjustments", amount: t.adjustment ?? 0 }] : []),
+    ...((t.adjustment ?? 0) !== 0 ? [{ label: "Adjustments after GST", amount: t.adjustment ?? 0 }] : []),
     { label: "Net sales", amount: t.net },
     { label: "Voided bills", amount: r.voids.amount, count: r.voids.count },
     {

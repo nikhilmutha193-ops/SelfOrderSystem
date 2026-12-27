@@ -14,6 +14,7 @@ import { useOrderCustomer } from "../../customers/queries";
 import { PaytmQrPanel } from "../../payments/components/PaytmQrPanel";
 import { payOnline } from "../../payments/payOnline";
 import { ordersApi } from "../api";
+import { adjustmentName } from "../adjustment";
 import AdjustBillDialog from "./AdjustBillDialog";
 import {
   orderKeys,
@@ -231,7 +232,7 @@ function ChargesPanel({ orderId }: { orderId: string }) {
       )}
       {row(
         "adjustment",
-        "Adjustment",
+        adjusted !== 0 ? adjustmentName(totals.adjustmentLabel) : "Adjustment (before GST)",
         adjusted !== 0 ? `${adjusted > 0 ? "+" : "-"}${rupees(Math.abs(adjusted))}` : "none",
         <span className="flex gap-1.5">
           <Button
