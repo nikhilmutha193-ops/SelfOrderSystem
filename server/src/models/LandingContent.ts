@@ -1,10 +1,5 @@
-import { Schema, model, Types } from "mongoose";
+import { model, Schema, Types } from "mongoose";
 
-/**
- * Editable copy for the public landing page - one document per restaurant.
- * Kept separate from Restaurant so the marketing copy can grow without
- * bloating the record every order lookup already loads.
- */
 export interface ILandingLink {
   label: string;
   url: string;
@@ -23,20 +18,26 @@ export interface ILandingContent {
     showSubtitle: boolean;
     primaryLabel: string;
     secondaryLabel: string;
-    /** Blank means "use the design's own colour". */
+    /** The two buttons under the headline: shown or hidden, and where they go ("" = the order page / the menu section). */
+    primaryShow: boolean;
+    primaryUrl: string;
+    secondaryShow: boolean;
+    secondaryUrl: string;
     eyebrowColor: string;
     headlineColor: string;
     subtitleColor: string;
-    /** Per-slide artwork. A portrait `mobileUrl` avoids cropping on phones. */
     slides: { desktopUrl: string; mobileUrl: string }[];
-    /** "" keeps the design's own default for that tier (centered on phones,
-     *  left on tablet/desktop) - each screen size is set independently. */
     textAlignMobile: "" | "left" | "center" | "right";
     textAlignDesktop: "" | "left" | "center" | "right";
-    /** "" keeps the design's own default (bottom on phones, centered from
-     *  tablet up) - set independently per screen size, like the horizontal one. */
     verticalAlignMobile: "" | "top" | "center" | "bottom";
     verticalAlignDesktop: "" | "top" | "center" | "bottom";
+  };
+
+  /** The "Book a table" button (shown only while table booking is on): its text and where it shows. */
+  bookButton: {
+    show: boolean;
+    label: string;
+    where: "hero" | "menu" | "both";
   };
 
   serve: {
@@ -53,6 +54,27 @@ export interface ILandingContent {
     title: string;
     lead: string;
     ctaLabel: string;
+    /** The order button under the dishes, and the "View the menu card" button next to it. */
+    showCta: boolean;
+    showCardButton: boolean;
+  };
+
+  todaySpecial: {
+    enabled: boolean;
+    eyebrow: string;
+    title: string;
+    lead: string;
+  };
+
+  /** "What our guests say": the feedback marked Show on website (Admin > Feedback), the guests' own and Google's. */
+  reviews: {
+    enabled: boolean;
+    eyebrow: string;
+    title: string;
+    lead: string;
+    /** How many show at most (1 to 12). */
+    maxItems: number;
+    showGoogle: boolean;
   };
 
   story: {
@@ -70,6 +92,11 @@ export interface ILandingContent {
     enabled: boolean;
     eyebrow: string;
     title: string;
+    /** The "Dining in? Order from your table" card that sits after the outlets. */
+    showOrderCard: boolean;
+    orderCardEyebrow: string;
+    orderCardTitle: string;
+    orderCardText: string;
     items: {
       city: string;
       area: string;
@@ -77,7 +104,37 @@ export interface ILandingContent {
       hours: string;
       mapUrl: string;
       comingSoon: boolean;
+      /** Kept in the admin but not shown on the page. */
+      hidden: boolean;
     }[];
+  };
+
+  /** Photos of the printed menu card, shown as a gallery (tap to enlarge). */
+  menuCard: {
+    enabled: boolean;
+    eyebrow: string;
+    title: string;
+    lead: string;
+    images: { imageUrl: string; caption: string }[];
+  };
+
+  /** What Google and social apps read: page title, description, keywords and the share picture. */
+  seo: {
+    title: string;
+    description: string;
+    keywords: string;
+    imageUrl: string;
+    structuredData: boolean;
+  };
+
+  /** HTML the owner pastes in (maps, widgets, analytics, site verification). */
+  embed: {
+    items: { name: string; code: string; position: "head" | "page" | "end"; visible: boolean }[];
+  };
+
+  /** The links in the top menu and the footer. Empty means the standard ones. */
+  nav: {
+    items: { label: string; href: string; visible: boolean }[];
   };
 
   reels: {
@@ -122,6 +179,10 @@ const landingContentSchema = new Schema<ILandingContent>(
       showSubtitle: { type: Boolean, default: true },
       primaryLabel: { type: String, default: "Order Now" },
       secondaryLabel: { type: String, default: "Explore Menu" },
+      primaryShow: { type: Boolean, default: true },
+      primaryUrl: { type: String, default: "" },
+      secondaryShow: { type: Boolean, default: true },
+      secondaryUrl: { type: String, default: "" },
       eyebrowColor: { type: String, default: "" },
       headlineColor: { type: String, default: "" },
       subtitleColor: { type: String, default: "" },
@@ -133,6 +194,12 @@ const landingContentSchema = new Schema<ILandingContent>(
       textAlignDesktop: { type: String, enum: ["", "left", "center", "right"], default: "" },
       verticalAlignMobile: { type: String, enum: ["", "top", "center", "bottom"], default: "" },
       verticalAlignDesktop: { type: String, enum: ["", "top", "center", "bottom"], default: "" },
+    },
+
+    bookButton: {
+      show: { type: Boolean, default: true },
+      label: { type: String, default: "Book a table", trim: true, maxlength: 30 },
+      where: { type: String, enum: ["hero", "menu", "both"], default: "both" },
     },
 
     serve: {
@@ -152,6 +219,24 @@ const landingContentSchema = new Schema<ILandingContent>(
       title: { type: String, default: "Crowd favourites" },
       lead: { type: String, default: "A taste of what keeps our regulars coming back." },
       ctaLabel: { type: String, default: "See the full menu" },
+      showCta: { type: Boolean, default: true },
+      showCardButton: { type: Boolean, default: true },
+    },
+
+    todaySpecial: {
+      enabled: { type: Boolean, default: true },
+      eyebrow: { type: String, default: "Fresh Today" },
+      title: { type: String, default: "Today's Specials" },
+      lead: { type: String, default: "Chef's picks, made fresh for today." },
+    },
+
+    reviews: {
+      enabled: { type: Boolean, default: true },
+      eyebrow: { type: String, default: "Testimonials" },
+      title: { type: String, default: "What our guests say" },
+      lead: { type: String, default: "" },
+      maxItems: { type: Number, default: 6 },
+      showGoogle: { type: Boolean, default: true },
     },
 
     story: {
@@ -169,6 +254,13 @@ const landingContentSchema = new Schema<ILandingContent>(
       enabled: { type: Boolean, default: true },
       eyebrow: { type: String, default: "Visit Us" },
       title: { type: String, default: "Find us" },
+      showOrderCard: { type: Boolean, default: true },
+      orderCardEyebrow: { type: String, default: "Dining in?" },
+      orderCardTitle: { type: String, default: "Order from your table" },
+      orderCardText: {
+        type: String,
+        default: "Scan the QR code on your table to browse the menu and order without waiting.",
+      },
       items: {
         type: [
           new Schema(
@@ -179,8 +271,57 @@ const landingContentSchema = new Schema<ILandingContent>(
               hours: String,
               mapUrl: String,
               comingSoon: { type: Boolean, default: false },
+              hidden: { type: Boolean, default: false },
             },
-            { _id: false },
+            { _id: false }
+          ),
+        ],
+        default: [],
+      },
+    },
+
+    menuCard: {
+      enabled: { type: Boolean, default: true },
+      eyebrow: { type: String, default: "Our Menu" },
+      title: { type: String, default: "The menu card" },
+      lead: { type: String, default: "" },
+      images: {
+        type: [new Schema({ imageUrl: String, caption: { type: String, default: "" } }, { _id: false })],
+        default: [],
+      },
+    },
+
+    seo: {
+      title: { type: String, default: "" },
+      description: { type: String, default: "" },
+      keywords: { type: String, default: "" },
+      imageUrl: { type: String, default: "" },
+      structuredData: { type: Boolean, default: true },
+    },
+
+    embed: {
+      items: {
+        type: [
+          new Schema(
+            {
+              name: { type: String, default: "" },
+              code: { type: String, default: "" },
+              position: { type: String, enum: ["head", "page", "end"], default: "page" },
+              visible: { type: Boolean, default: true },
+            },
+            { _id: false }
+          ),
+        ],
+        default: [],
+      },
+    },
+
+    nav: {
+      items: {
+        type: [
+          new Schema(
+            { label: String, href: String, visible: { type: Boolean, default: true } },
+            { _id: false }
           ),
         ],
         default: [],
@@ -213,7 +354,7 @@ const landingContentSchema = new Schema<ILandingContent>(
       socials: { type: [linkSchema], default: [] },
     },
   },
-  { timestamps: true },
+  { timestamps: true }
 );
 
 export default model<ILandingContent>("LandingContent", landingContentSchema);

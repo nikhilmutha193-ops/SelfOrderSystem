@@ -1,25 +1,34 @@
-import { randomBytes, createHash, timingSafeEqual } from "crypto";
+import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import { Request, Response } from "express";
+
+import { asyncHandler } from "../middleware/errorHandler";
 import Admin from "../models/Admin";
 import OAuthAuthCode from "../models/OAuthAuthCode";
-import { asyncHandler } from "../middleware/errorHandler";
+import {
+  claimSecondStep,
+  recordSecondStep,
+  recordWrongCode,
+  requiresTwoStep,
+  sendSignInCode,
+} from "../modules/otp/otp.service";
 import { HttpError } from "../utils/httpError";
+import { nowSeconds, signToken } from "../utils/jwt";
+import { assertSecondStepOpen, noteWrongSecondStep } from "../utils/otp";
 import { comparePassword } from "../utils/password";
-import { signToken } from "../utils/jwt";
 
-/**
- * OAuth 2.1 Authorization Code + PKCE flow, so an external client (an MCP host such as
- * Claude, or any other integration) can obtain a bearer token scoped to one admin's
- * existing permissions - without ever seeing that admin's password. The issued token is
- * the same JWT shape used by the regular admin login, so it works unchanged with the
- * existing requireAuth/requireModule middleware on every other route.
- *
- * Redirect URIs are validated against an explicit allow-list (OAUTH_ALLOWED_REDIRECT_URIS,
- * comma-separated, exact match) rather than accepted as-is, since accepting any client-
- * supplied redirect_uri is an open-redirect / token-theft vector.
- */
+interface AuthorizeParams {
+  client_id?: unknown;
+  redirect_uri?: unknown;
+  response_type?: unknown;
+  state?: unknown;
+  code_challenge?: unknown;
+  code_challenge_method?: unknown;
+  scope?: unknown;
+}
 
-const CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes - authorization codes are meant to be used immediately
+const CODE_TTL_MS = 5 * 60 * 1000;
+
+// 5 minutes - authorization codes are meant to be used immediately
 const ACCESS_TOKEN_EXPIRES_IN = process.env.JWT_EXPIRES_IN || "8h";
 
 function allowedRedirectUris(): string[] {
@@ -37,7 +46,10 @@ function isAllowedRedirectUri(uri: string): boolean {
 }
 
 function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
+  return s.replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string
+  );
 }
 
 function renderLoginPage(opts: {
@@ -48,8 +60,11 @@ function renderLoginPage(opts: {
   codeChallengeMethod: string;
   scope: string;
   error?: string;
+  /** Good news for the person signing in: a code was texted to them. */
+  notice?: string;
+  username?: string;
 }): string {
-  const { clientId, redirectUri, state, codeChallenge, codeChallengeMethod, scope, error } = opts;
+  const { clientId, redirectUri, state, codeChallenge, codeChallengeMethod, scope, error, notice, username } = opts;
   return `<!doctype html>
 <html>
 <head>
@@ -64,6 +79,7 @@ function renderLoginPage(opts: {
     label { display: block; font-size: 13px; font-weight: 600; color: #334155; margin-bottom: 4px; }
     input[type=text], input[type=password] { width: 100%; box-sizing: border-box; padding: 9px 10px; margin-bottom: 14px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; }
     button { width: 100%; padding: 10px; background: #ea580c; color: #fff; border: none; border-radius: 8px; font-weight: 600; font-size: 14px; cursor: pointer; }
+    .notice { background: #f0fdf4; color: #166534; font-size: 13px; padding: 8px 10px; border-radius: 8px; margin-bottom: 14px; }
     .error { background: #fef2f2; color: #b91c1c; font-size: 13px; padding: 8px 10px; border-radius: 8px; margin-bottom: 14px; }
     .client { font-size: 12px; color: #94a3b8; margin-top: 16px; text-align: center; }
   </style>
@@ -73,10 +89,13 @@ function renderLoginPage(opts: {
     <h1>Authorize access</h1>
     <p class="sub">Sign in with your admin account to let this application act with your permissions.</p>
     ${error ? `<div class="error">${escapeHtml(error)}</div>` : ""}
+    ${notice ? `<div class="notice">${escapeHtml(notice)}</div>` : ""}
     <label for="username">Username</label>
-    <input type="text" id="username" name="username" autocomplete="username" required autofocus />
+    <input type="text" id="username" name="username" autocomplete="username" value="${escapeHtml(username ?? "")}" required ${username ? "" : "autofocus"} />
     <label for="password">Password</label>
     <input type="password" id="password" name="password" autocomplete="current-password" required />
+    <label for="otp">Sign-in code <span style="font-weight:400;color:#64748b">(only if your login uses one)</span></label>
+    <input type="text" id="otp" name="otp" autocomplete="one-time-code" autocapitalize="characters" maxlength="7" placeholder="ABC-123" />
     <input type="hidden" name="client_id" value="${escapeHtml(clientId)}" />
     <input type="hidden" name="redirect_uri" value="${escapeHtml(redirectUri)}" />
     <input type="hidden" name="state" value="${escapeHtml(state)}" />
@@ -90,16 +109,6 @@ function renderLoginPage(opts: {
 </html>`;
 }
 
-interface AuthorizeParams {
-  client_id?: unknown;
-  redirect_uri?: unknown;
-  response_type?: unknown;
-  state?: unknown;
-  code_challenge?: unknown;
-  code_challenge_method?: unknown;
-  scope?: unknown;
-}
-
 function parseAuthorizeParams(q: AuthorizeParams) {
   const clientId = typeof q.client_id === "string" ? q.client_id : "";
   const redirectUri = typeof q.redirect_uri === "string" ? q.redirect_uri : "";
@@ -111,7 +120,6 @@ function parseAuthorizeParams(q: AuthorizeParams) {
   return { clientId, redirectUri, responseType, state, codeChallenge, codeChallengeMethod, scope };
 }
 
-/** GET /oauth/authorize - shows the login/consent form. POST - verifies credentials and redirects with a code. */
 export const oauthAuthorize = asyncHandler(async (req: Request, res: Response) => {
   const source = req.method === "GET" ? req.query : req.body;
   const { clientId, redirectUri, responseType, state, codeChallenge, codeChallengeMethod, scope } =
@@ -121,9 +129,10 @@ export const oauthAuthorize = asyncHandler(async (req: Request, res: Response) =
     throw new HttpError(400, "Only response_type=code is supported");
   }
   if (!redirectUri || !isAllowedRedirectUri(redirectUri)) {
-    // Do not redirect on a bad/unregistered redirect_uri - that is exactly the open-redirect
-    // case this allow-list exists to prevent. Show a plain error instead.
-    throw new HttpError(400, "Unknown or unregistered redirect_uri. Ask the site owner to add it to OAUTH_ALLOWED_REDIRECT_URIS.");
+    throw new HttpError(
+      400,
+      "Unknown or unregistered redirect_uri. Ask the site owner to add it to OAUTH_ALLOWED_REDIRECT_URIS."
+    );
   }
   if (!clientId) throw new HttpError(400, "client_id is required");
   if (codeChallengeMethod !== "S256" || !codeChallenge) {
@@ -157,6 +166,63 @@ export const oauthAuthorize = asyncHandler(async (req: Request, res: Response) =
     return;
   }
 
+  // A login that was given sign-in codes needs one here too, or this page would be a way round the second step.
+  if (requiresTwoStep(admin)) {
+    assertSecondStepOpen(admin._id.toString());
+    const typed = typeof req.body?.otp === "string" ? req.body.otp.trim() : "";
+    if (!typed) {
+      // Nothing typed yet: text the code if a mobile number is set, and ask for the password again with it.
+      const texted = await sendSignInCode(req.restaurantId!, "admin", admin, "two-step");
+      if (texted.status !== "none") {
+        const failed = texted.status === "failed";
+        res
+          .status(failed ? 401 : 200)
+          .type("html")
+          .send(
+            renderLoginPage({
+              clientId,
+              redirectUri,
+              state,
+              codeChallenge,
+              codeChallengeMethod,
+              scope,
+              username: admin.username,
+              ...(failed
+                ? { error: "The code could not be sent. Ask the person who authorises your sign-ins for a code, or use the owner's master key." }
+                : {
+                    notice:
+                      texted.status === "sent"
+                        ? `A code was ${texted.channel === "whatsapp" ? "sent on WhatsApp" : texted.channel === "mixed" ? "sent" : "texted"} to ${texted.sentTo}. Enter your password again with the code.`
+                        : `A code was sent to ${texted.sentTo} a moment ago. Enter your password again with the code.`,
+                  }),
+            })
+          );
+        return;
+      }
+    }
+    const used = typed ? await claimSecondStep(req.restaurantId!, admin, typed) : null;
+    if (!used) {
+      noteWrongSecondStep(admin._id.toString());
+      await recordWrongCode(req.restaurantId!, admin);
+      res
+        .status(401)
+        .type("html")
+        .send(
+          renderLoginPage({
+            clientId,
+            redirectUri,
+            state,
+            codeChallenge,
+            codeChallengeMethod,
+            scope,
+            error: "Enter a valid sign-in code. Ask the person who authorises your sign-ins for one.",
+          })
+        );
+      return;
+    }
+    await recordSecondStep(req.restaurantId!, { name: admin.username, adminId: admin._id.toString() }, used);
+  }
+
   const code = randomBytes(32).toString("base64url");
   await OAuthAuthCode.create({
     code,
@@ -175,7 +241,6 @@ export const oauthAuthorize = asyncHandler(async (req: Request, res: Response) =
   res.redirect(redirect.toString());
 });
 
-/** POST /oauth/token - exchanges an authorization code (+ PKCE verifier) for a bearer token. */
 export const oauthToken = asyncHandler(async (req: Request, res: Response) => {
   const grantType = req.body?.grant_type;
   if (grantType !== "authorization_code") {
@@ -211,9 +276,13 @@ export const oauthToken = asyncHandler(async (req: Request, res: Response) => {
   const admin = await Admin.findById(record.adminId);
   if (!admin) throw new HttpError(401, "This admin account no longer exists");
 
-  // Same JWT shape as a normal admin login, so it works unchanged with every existing
-  // requireAuth("admin") + requireModule(...) route - no separate authorization path to maintain.
-  const accessToken = signToken({ role: "admin", restaurantId: record.restaurantId.toString(), id: admin._id.toString() });
+  const accessToken = signToken({
+    role: "admin",
+    restaurantId: record.restaurantId.toString(),
+    id: admin._id.toString(),
+    tv: admin.tokenVersion ?? 0,
+    sst: nowSeconds(),
+  });
 
   res.json({
     access_token: accessToken,
@@ -223,7 +292,6 @@ export const oauthToken = asyncHandler(async (req: Request, res: Response) => {
   });
 });
 
-/** Best-effort parse of jsonwebtoken's "8h"/"3600"/"30m" style expiresIn into seconds, for the token response. */
 function expiresInSeconds(expiresIn: string): number {
   const match = /^(\d+)([smhd])?$/.exec(expiresIn.trim());
   if (!match) return 28800; // 8h fallback
@@ -233,12 +301,6 @@ function expiresInSeconds(expiresIn: string): number {
   return n * mult;
 }
 
-/**
- * Demo/testing callback - this app's own stand-in "client" redirect target, so the full
- * authorize -> token round trip can be exercised end-to-end against this same deployment
- * before a real external client (e.g. an MCP host) is registered. Not used by production
- * clients, which register their own redirect_uri.
- */
 export const oauthDemoCallback = asyncHandler(async (req: Request, res: Response) => {
   const code = typeof req.query.code === "string" ? req.query.code : "";
   const state = typeof req.query.state === "string" ? req.query.state : "";

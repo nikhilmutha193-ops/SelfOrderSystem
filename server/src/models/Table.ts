@@ -1,6 +1,6 @@
-import { Schema, model, Types } from "mongoose";
+import { model, Schema, Types } from "mongoose";
 
-export type TableStatus = "available" | "occupied";
+export type TableStatus = "available" | "occupied" | "awaiting_payment";
 
 export interface ITable {
   _id: Types.ObjectId;
@@ -9,14 +9,14 @@ export interface ITable {
   passwordHash: string;
   password: string;
   status: TableStatus;
-  /** Identifies the guest session currently seated here; cleared when the table is released. */
   sessionId?: string;
-  /** When the table became occupied; drives auto-release. Cleared when it is freed. */
   occupiedAt?: Date;
-  /** A walk-in/counter table: shared, never marked occupied, no PIN gate on seating. */
   isGuest: boolean;
-  /** Overrides the restaurant's auto-release window for this table. null follows the default. */
   autoReleaseMinutes?: number | null;
+  captainId?: Types.ObjectId | null;
+  areaId?: Types.ObjectId | null;
+  /** Whether guests at this table see the "Need something? Tap to notify staff" buttons. */
+  showNotifyStaff?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -27,11 +27,14 @@ const tableSchema = new Schema<ITable>(
     code: { type: String, required: true, trim: true },
     passwordHash: { type: String, required: true },
     password: { type: String, required: true },
-    status: { type: String, enum: ["available", "occupied"], default: "available" },
+    status: { type: String, enum: ["available", "occupied", "awaiting_payment"], default: "available" },
     sessionId: { type: String, default: null },
     occupiedAt: { type: Date, default: null },
     isGuest: { type: Boolean, default: false },
     autoReleaseMinutes: { type: Number, default: null, min: 0 },
+    captainId: { type: Schema.Types.ObjectId, ref: "Admin", default: null },
+    areaId: { type: Schema.Types.ObjectId, default: null },
+    showNotifyStaff: { type: Boolean, default: true },
   },
   { timestamps: true }
 );

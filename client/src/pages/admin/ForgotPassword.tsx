@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, extractErrorMessage } from "../../lib/apiClient";
-import { Button, Card, ErrorText, Input } from "../../components/ui";
+
+import { api, extractErrorMessage } from "../../shared/api/client";
+import { Button, Card, ErrorText, Input } from "../../shared/ui/ui";
 
 export default function ForgotPassword() {
   const [username, setUsername] = useState("");
@@ -83,7 +84,7 @@ export default function ForgotPassword() {
               />
             </label>
             <ErrorText>{error}</ErrorText>
-            {message && <p className="text-sm text-green-700">{message}</p>}
+            {message && <p className="text-sm font-medium text-emerald-700">{message}</p>}
             <Button type="submit" disabled={loading}>
               {loading ? "Updating..." : "Reset password"}
             </Button>

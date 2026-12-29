@@ -1,7 +1,9 @@
-import { Request, Response, NextFunction } from "express";
+import { NextFunction, Request, Response } from "express";
+
 import Admin, { IAdmin } from "../models/Admin";
+import Chef from "../models/Chef";
 import TableModel from "../models/Table";
-import { verifyToken, AuthTokenPayload, Role } from "../utils/jwt";
+import { AuthTokenPayload, Role, verifyToken } from "../utils/jwt";
 import { ModuleKey } from "../utils/permissions";
 
 declare global {
@@ -28,15 +30,25 @@ export function requireAuth(...roles: Role[]) {
         return res.status(403).json({ message: "Insufficient permissions" });
       }
 
-      // A table token stays cryptographically valid after staff release the table,
-      // so check the seating is still the one the token was issued for.
+      if (payload.role === "admin" || payload.role === "chef") {
+        const account =
+          payload.role === "admin"
+            ? await Admin.findById(payload.id)
+            : await Chef.findById(payload.id).select("tokenVersion");
+        if (!account) {
+          return res.status(401).json({ message: "This account no longer exists" });
+        }
+        if ((account.tokenVersion ?? 0) !== (payload.tv ?? 0)) {
+          return res.status(401).json({ message: "Your session has ended. Please sign in again." });
+        }
+        if (payload.role === "admin") req.admin = account as IAdmin;
+      }
+
       if (payload.role === "table" && payload.tableId) {
         const table = await TableModel.findById(payload.tableId).select("sessionId isGuest");
         if (!table) {
           return res.status(401).json({ message: "This table session has ended" });
         }
-        // Guest tables host several walk-ins at once, so there is no single seating
-        // to match against; their sessions end with the token or the order.
         if (!table.isGuest && (!table.sessionId || table.sessionId !== payload.sessionId)) {
           return res.status(401).json({ message: "This table session has ended" });
         }
@@ -52,11 +64,6 @@ export function requireAuth(...roles: Role[]) {
 
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-/**
- * Gates a route on one admin module. Permissions are read from the database per
- * request rather than the token, so revoking access takes effect immediately.
- * Non-admin roles pass through - requireAuth already scoped them.
- */
 export function requireModule(module: ModuleKey) {
   return async (req: Request, res: Response, next: NextFunction) => {
     if (req.auth?.role !== "admin") return next();

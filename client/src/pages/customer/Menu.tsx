@@ -1,21 +1,49 @@
+import axios from "axios";
+import { useQuery } from "@tanstack/react-query";
+import { Flame, Menu as MenuIcon, ScanLine, SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, clearStoredToken, extractErrorMessage, setActiveAuth } from "../../lib/apiClient";
-import { useTableSession } from "../../lib/useTableSession";
-import { Button, ErrorText, Input, Select, Textarea } from "../../components/ui";
-import ChatFab from "../../components/ChatFab";
-import DishDialog, { type DishAddPayload } from "../../components/DishDialog";
-import { BestsellerTag, FoodTypeIcon, RatingChip } from "../../components/FoodBadges";
-import QuickRequests from "../../components/QuickRequests";
-import { ReviewDialog, StarPicker } from "../../components/ReviewFab";
-import { tr, LANGS, loadLang, saveLang, type Lang } from "../../lib/i18n";
-import { newId } from "../../lib/id";
-import type { CartLine, MenuCategory, MenuFoodItem, OrderDetailResponse } from "../../lib/types";
 
-/** Door-with-arrow "leave" glyph, icon-only so it doesn't compete with "My order" for space. */
+import DishDialog, { type DishAddPayload } from "../../components/DishDialog";
+import { EditDetailsDialog } from "../../components/EditDetailsDialog";
+import { GuestDetailsDialog, type GuestDetails } from "../../components/GuestDetailsDialog";
+import { BestsellerTag, FoodTypeIcon, RatingChip } from "../../components/FoodBadges";
+import { PairingRow, PopularStrip } from "../../components/MenuSuggestions";
+import { FeedbackPanel, ReviewDialog, StarPicker } from "../../components/ReviewFab";
+import ChatFab from "../../features/chat/components/ChatFab";
+import QuickRequests from "../../features/chat/components/QuickRequests";
+import { useSendChatMessage } from "../../features/chat/queries";
+import { ordersApi } from "../../features/orders/api";
+import { useAddOrderItems, useMyOrders, useOrder } from "../../features/orders/queries";
+import { LANGS, loadLang, saveLang, tr, ui, type Lang } from "../../lib/i18n";
+import { isGuestAlias } from "../../lib/guestName";
+import { newId } from "../../lib/id";
+import { suggestionsFor } from "../../lib/recommendations";
+import { SERVE_WHEN_LABEL, type CartLine, type MenuCategory, type MenuFoodItem, type MenuRecommendations } from "../../lib/types";
+import { useDineInPayment } from "../../lib/useDineInPayment";
+import { useGuestAccess } from "../../lib/useGuestAccess";
+import { TokenTrackDialog, useTokenTrackAllowed } from "../../components/TokenTrackDialog";
+import { ServedReleasePrompt } from "../../components/ServedReleasePrompt";
+import { useServiceFlow } from "../../lib/useServiceFlow";
+import { useTableSession } from "../../lib/useTableSession";
+import { api, clearStoredToken, extractErrorMessage, setActiveAuth, storeToken } from "../../shared/api/client";
+import { POLL } from "../../shared/api/queryClient";
+import { Button, ErrorText, Input, Select, Textarea } from "../../shared/ui/ui";
+
+type SortOption = "recommended" | "priceLowHigh" | "priceHighLow" | "nameAsc" | "bestsellerFirst";
+
 function LeaveIcon({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden
+    >
       <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
       <path d="M16 17l5-5-5-5" />
       <path d="M21 12H9" />
@@ -23,16 +51,40 @@ function LeaveIcon({ className }: { className?: string }) {
   );
 }
 
-/** Outline star, for the "rate us" affordance - filled stars are reserved for an actual rating. */
-function StarOutlineIcon({ className }: { className?: string }) {
+function UserIcon({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
-      <path d="M12 2.5l2.9 6.6 7.1.6-5.4 4.7 1.7 7-6.3-3.8-6.3 3.8 1.7-7-5.4-4.7 7.1-.6z" />
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden
+    >
+      <path d="M20 21a8 8 0 1 0-16 0" />
+      <circle cx="12" cy="7.5" r="4.5" />
     </svg>
   );
 }
 
-type SortOption = "recommended" | "priceLowHigh" | "priceHighLow" | "nameAsc" | "bestsellerFirst";
+function StarOutlineIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden
+    >
+      <path d="M12 2.5l2.9 6.6 7.1.6-5.4 4.7 1.7 7-6.3-3.8-6.3 3.8 1.7-7-5.4-4.7 7.1-.6z" />
+    </svg>
+  );
+}
 
 function sortItems(sortBy: SortOption, items: MenuFoodItem[]): MenuFoodItem[] {
   const copy = [...items];
@@ -50,8 +102,6 @@ function sortItems(sortBy: SortOption, items: MenuFoodItem[]): MenuFoodItem[] {
   }
 }
 
-/** Order-item statuses that still count as "active" - not yet served or cancelled, so still
- *  with the kitchen or waiting to be picked up. Used to warn before leaving the table. */
 const ACTIVE_ITEM_STATUSES = new Set(["pending", "preparing", "ready"]);
 
 const SORT_LABELS: Record<SortOption, string> = {
@@ -63,26 +113,64 @@ const SORT_LABELS: Record<SortOption, string> = {
 };
 
 export default function Menu() {
-  const { orderId } = useTableSession();
+  const { orderId, tableId, via } = useTableSession();
+  const access = useGuestAccess();
+  const addOrderItems = useAddOrderItems();
+  const orderQuery = useOrder(orderId, POLL.guestInvoice);
+  // The cafe flow is pay-first too (the public setting only holds the dine-in choice).
+  const dineInPayment = useDineInPayment();
+  const serviceFlow = useServiceFlow();
+  const payFirst = dineInPayment === "upfront" || serviceFlow === "cafe";
+  // Paying when ordering: once an order is paid, the guest's next order is a new one.
+  const paidOrder = payFirst && orderQuery.data?.order.status === "closed" ? orderQuery.data.order : null;
+  const billReady = !!orderQuery.data && orderQuery.data.order.status !== "open" && !paidOrder;
   const navigate = useNavigate();
   const [menu, setMenu] = useState<MenuCategory[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
+  // A cart line the guest is changing (spice, Jain, notes, add-ons...) before placing the order.
+  const [editingLineId, setEditingLineId] = useState<string | null>(null);
   const [showCart, setShowCart] = useState(false);
   const [detailFood, setDetailFood] = useState<MenuFoodItem | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [trackOpen, setTrackOpen] = useState(false);
+  // Only for a table that has no order yet; once an order exists, "My order" already shows it.
+  // The table code is known from the sign-in, so it shows before the first order exists.
+  const ownTable = useQuery({
+    queryKey: ["guest", "table", tableId ?? ""],
+    queryFn: () =>
+      api.get<{ code: string | null; showNotifyStaff?: boolean }>("/tables/session").then((res) => res.data),
+    enabled: !!tableId,
+    staleTime: 60_000,
+  });
+  const myOrders = useMyOrders(!!orderId && via !== "token", POLL.guestInvoice).data;
+  const tableCode = orderQuery.data?.tableCode ?? ownTable.data?.code ?? null;
+  // Every round of this table session has its own token, so show them all.
+  const tokenNumbers = [
+    ...new Set([
+      ...(orderQuery.data?.items ?? [])
+        .filter((i) => i.status !== "cancelled" && i.tokenNumber != null)
+        .map((i) => i.tokenNumber as number),
+      ...(orderId ? (myOrders ?? []) : []).filter((o) => o.status !== "cancelled").flatMap((o) => o.tokens),
+    ]),
+  ].sort((a, b) => a - b);
+  const tokenText = tokenNumbers.length ? `${tokenNumbers.length > 1 ? "Tokens" : "Token"} ${tokenNumbers.join(", ")}` : "";
+  const canTrackToken = useTokenTrackAllowed() && via !== "token" && !orderId;
+  const [guestOpen, setGuestOpen] = useState(false);
+  const [pendingRequest, setPendingRequest] = useState<string | null>(null);
+  const sendChat = useSendChatMessage();
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
-  /** Items still pending/preparing/ready (not yet served or cancelled) on the current order,
-   *  checked right before showing the leave-table confirmation. null = not checked/unknown yet. */
+  // Once a dish is ordered the table can't be left from here until it is paid (see releaseOwnTableSession).
+  const orderPlaced =
+    (myOrders ?? []).some((o) => o.status !== "cancelled" && o.status !== "closed" && o.itemCount > 0) ||
+    (orderQuery.data?.items ?? []).some((i) => i.status !== "cancelled" && orderQuery.data?.order.status !== "closed");
   const [activeItemCount, setActiveItemCount] = useState<number | null>(null);
   const [leavingTable, setLeavingTable] = useState(false);
   const leavingRef = useRef(false);
-  // Quick "rate your visit" built into the leave-table dialog itself, since leaving is exactly
-  // when a guest's opinion of the visit is freshest. Entirely optional - leaving works with no
-  // rating picked. Name is pulled from the order (fetched alongside the active-item check)
-  // rather than asked again, since the guest already gave it at check-in.
   const [leaveRating, setLeaveRating] = useState(0);
   const [leaveComment, setLeaveComment] = useState("");
   const [leaveCustomerName, setLeaveCustomerName] = useState("");
@@ -98,8 +186,8 @@ export default function Menu() {
   const navRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!orderId) {
-      navigate("/order/details", { replace: true });
+    if (!tableId && !orderId) {
+      navigate("/order", { replace: true });
       return;
     }
     api
@@ -110,13 +198,47 @@ export default function Menu() {
       })
       .catch((err) => setError(extractErrorMessage(err)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orderId]);
+  }, [tableId, orderId]);
+
+  const recsQuery = useQuery({
+    queryKey: ["menu", "recommendations"],
+    queryFn: () => api.get<MenuRecommendations>("/menu/recommendations").then((r) => r.data),
+    enabled: !!tableId || !!orderId,
+    staleTime: 5 * 60 * 1000,
+  });
+  const recs = recsQuery.data;
+  const foodById = useMemo(() => {
+    const map = new Map<string, MenuFoodItem>();
+    for (const c of menu) for (const sub of c.subcategories) for (const food of sub.foodItems) map.set(food._id, food);
+    return map;
+  }, [menu]);
+  const popularFoods = useMemo(
+    () => (recs?.popular ?? []).map((id) => foodById.get(id)).filter((f): f is MenuFoodItem => Boolean(f)),
+    [recs, foodById],
+  );
+  const popularRank = useMemo(() => new Map(popularFoods.slice(0, 3).map((f, i) => [f._id, i + 1])), [popularFoods]);
+  const pairingFoods = useMemo(
+    () =>
+      suggestionsFor(
+        recs,
+        cart.map((l) => l.foodItemId),
+      )
+        .map((id) => foodById.get(id))
+        .filter((f): f is MenuFoodItem => Boolean(f)),
+    [recs, cart, foodById],
+  );
 
   const cartTotal = useMemo(() => cart.reduce((sum, l) => sum + l.price * l.quantity, 0), [cart]);
   const cartCount = useMemo(() => cart.reduce((sum, l) => sum + l.quantity, 0), [cart]);
 
   // The "plain" line for a dish: no modifiers and no note. Customized picks live on their own lines.
-  const isPlain = (l: CartLine) => (!l.modifiers || l.modifiers.length === 0) && !l.note;
+  const isPlain = (l: CartLine) => (!l.modifiers || l.modifiers.length === 0) && !l.note && !l.isJain && !l.isPacked && !l.serveWhen;
+
+  // Cart lines keep the English name; show them in the guest's language when the dish has a translation.
+  function lineName(line: CartLine) {
+    const food = foodById.get(line.foodItemId);
+    return food ? tr(food, lang, "name") : line.name;
+  }
 
   function getCartQty(foodItemId: string) {
     return cart.find((l) => l.foodItemId === foodItemId && isPlain(l))?.quantity ?? 0;
@@ -130,7 +252,16 @@ export default function Menu() {
         next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
         return next;
       }
-      return [...prev, { lineId: newId(), foodItemId: food._id, name: food.name, price: food.price, quantity: 1 }];
+      return [
+        ...prev,
+        {
+          lineId: newId(),
+          foodItemId: food._id,
+          name: food.name,
+          price: food.price,
+          quantity: 1,
+        },
+      ];
     });
   }
 
@@ -145,7 +276,6 @@ export default function Menu() {
     });
   }
 
-  /** Adds a customized dish (from the dialog) as its own cart line. */
   function addCustomized(food: MenuFoodItem, payload: DishAddPayload) {
     const unitPrice = food.price + payload.modifiers.reduce((s, m) => s + m.priceDelta, 0);
     setCart((prev) => [
@@ -158,47 +288,162 @@ export default function Menu() {
         quantity: payload.quantity,
         modifiers: payload.modifiers,
         note: payload.note || undefined,
+        isJain: payload.isJain || undefined,
+        serveWhen: payload.serveWhen || undefined,
+        isPacked: payload.isPacked || undefined,
       },
     ]);
   }
 
-  /** Card ADD: dishes with options open the dialog; plain dishes add straight to the cart. */
   function quickAddOrOpen(food: MenuFoodItem) {
-    if ((food.modifierGroups?.length ?? 0) > 0) setDetailFood(food);
+    if (!access.placeOrder) return;
+    if ((food.modifierGroups?.length ?? 0) > 0 || food.askServeTiming) setDetailFood(food);
     else incrementCart(food);
+  }
+
+  const editingLine = cart.find((l) => l.lineId === editingLineId) ?? null;
+  const editingFood = editingLine ? (foodById.get(editingLine.foodItemId) ?? null) : null;
+  const editingInitial = useMemo(
+    () =>
+      editingLine
+        ? {
+            quantity: editingLine.quantity,
+            note: editingLine.note ?? "",
+            modifiers: editingLine.modifiers ?? [],
+            isJain: !!editingLine.isJain,
+            serveWhen: editingLine.serveWhen ?? null,
+            isPacked: !!editingLine.isPacked,
+          }
+        : undefined,
+    // Only the line being edited matters; cart changes elsewhere must not reset the dialog.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [editingLineId],
+  );
+
+  function updateLine(food: MenuFoodItem, payload: DishAddPayload) {
+    const unitPrice = food.price + payload.modifiers.reduce((s, m) => s + m.priceDelta, 0);
+    setCart((prev) =>
+      prev.map((l) =>
+        l.lineId === editingLineId
+          ? {
+              ...l,
+              price: unitPrice,
+              quantity: payload.quantity,
+              modifiers: payload.modifiers,
+              note: payload.note || undefined,
+              isJain: payload.isJain || undefined,
+              serveWhen: payload.serveWhen || undefined,
+              isPacked: payload.isPacked || undefined,
+            }
+          : l,
+      ),
+    );
   }
 
   function removeLine(idx: number) {
     setCart((prev) => prev.filter((_, i) => i !== idx));
   }
 
-  /** Actually submits the cart - only called once the guest confirms in the review popup. */
+  async function submitItems(targetOrderId: string) {
+    await addOrderItems.mutateAsync({
+      orderId: targetOrderId,
+      items: cart.map((l) => ({
+        foodItemId: l.foodItemId,
+        quantity: l.quantity,
+        note: l.note,
+        isJain: l.isJain || undefined,
+        serveWhen: l.serveWhen || undefined,
+        isPacked: l.isPacked || undefined,
+        modifiers: l.modifiers?.map((m) => ({
+          groupName: m.groupName,
+          label: m.label,
+        })),
+      })),
+    });
+    setCart([]);
+    setReviewOpen(false);
+    navigate("/order/invoice");
+  }
+
   async function placeOrder() {
-    if (cart.length === 0 || !orderId) return;
+    if (cart.length === 0) return;
+    if (paidOrder) {
+      setConfirming(true);
+      setError(null);
+      try {
+        await startOrderAndPlace({
+          customerName: paidOrder.customerName || "Guest",
+          members: paidOrder.members || 1,
+          customerPhone: paidOrder.customerPhone || undefined,
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : extractErrorMessage(err));
+      } finally {
+        setConfirming(false);
+      }
+      return;
+    }
+    // The order is only created once the guest has given the required details.
+    if (!orderId) {
+      const needsDetails = Object.values(access.required).some(Boolean);
+      if (needsDetails) {
+        setReviewOpen(false);
+        setGuestOpen(true);
+        return;
+      }
+      setConfirming(true);
+      setError(null);
+      try {
+        await startOrderAndPlace({ customerName: "Guest", members: 1 });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : extractErrorMessage(err));
+      } finally {
+        setConfirming(false);
+      }
+      return;
+    }
     setConfirming(true);
     setError(null);
     try {
-      await api.post(`/orders/${orderId}/items`, {
-        items: cart.map((l) => ({
-          foodItemId: l.foodItemId,
-          quantity: l.quantity,
-          note: l.note,
-          modifiers: l.modifiers?.map((m) => ({ groupName: m.groupName, label: m.label })),
-        })),
-      });
-      setCart([]);
-      setReviewOpen(false);
-      navigate("/order/invoice");
+      await submitItems(orderId);
     } catch (err) {
       setError(extractErrorMessage(err));
+      orderQuery.refetch();
     } finally {
       setConfirming(false);
     }
   }
 
-  /** Opens the leave-table confirmation, checking first whether any items are still active so
-   *  the dialog can warn about them rather than understating what "leave" actually means here.
-   *  Also resets and primes the built-in "rate your visit" fields for this fresh open. */
+  async function startOrderAndPlace(details: GuestDetails, request: string | null = pendingRequest) {
+    try {
+      const started = await ordersApi.startDineIn(details);
+      storeToken("table", started.token);
+      setActiveAuth({ role: "table", token: started.token });
+      if (request) {
+        await sendChat.mutateAsync({ orderId: started.order._id, message: request });
+        setPendingRequest(null);
+      } else {
+        await submitItems(started.order._id);
+      }
+      setGuestOpen(false);
+    } catch (err) {
+      throw new Error(extractErrorMessage(err));
+    }
+  }
+
+  // A quick request ("call waiter", ...) before the first order: chat needs an order, so one is started
+  // for the table without asking for personal details (those are only asked when placing an order).
+  async function requestWithoutOrder(message: string) {
+    setPendingRequest(message);
+    try {
+      await startOrderAndPlace({ customerName: "Guest", members: 1 }, message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : extractErrorMessage(err));
+    } finally {
+      setPendingRequest(null);
+    }
+  }
+
   async function openLeaveConfirm() {
     setLeaveConfirmOpen(true);
     setActiveItemCount(null);
@@ -206,21 +451,15 @@ export default function Menu() {
     setLeaveComment("");
     if (!orderId) return;
     try {
-      const res = await api.get<OrderDetailResponse>(`/orders/${orderId}`);
-      const active = res.data.items.filter((it) => ACTIVE_ITEM_STATUSES.has(it.status)).length;
+      const detail = await ordersApi.get(orderId);
+      const active = detail.items.filter((it) => ACTIVE_ITEM_STATUSES.has(it.status)).length;
       setActiveItemCount(active);
-      setLeaveCustomerName(res.data.order.customerName || "");
+      setLeaveCustomerName(detail.order.customerName || "");
     } catch {
       // Non-critical - the dialog still works without the extra warning if this fails.
     }
   }
 
-  /**
-   * Leaves and frees this table for the next guest, same as an admin releasing it: anything
-   * not yet sent to the kitchen is cancelled with the seating; anything already fired stays
-   * open for staff to settle. The active-order check above already warned about that before
-   * this runs, so by the time it's called the guest has chosen to proceed anyway.
-   */
   async function leaveTable() {
     if (leavingRef.current) return; // guards a double-tap from firing the release twice
     leavingRef.current = true;
@@ -236,18 +475,25 @@ export default function Menu() {
         // Non-critical - a failed review submission shouldn't block leaving the table.
       }
     }
-    try {
-      await api.patch("/tables/session/release");
-    } catch {
-      /* non-critical - the table auto-releases later if this doesn't go through */
+    if (tableId) {
+      try {
+        await api.patch("/tables/session/release");
+      } catch (err) {
+        // The table is refused (an order was placed meanwhile): stay signed in rather than abandon it.
+        if (axios.isAxiosError(err) && err.response?.status === 409) {
+          setError(extractErrorMessage(err));
+          setLeaveConfirmOpen(false);
+          setLeavingTable(false);
+          leavingRef.current = false;
+          return;
+        }
+      }
     }
     clearStoredToken("table");
     setActiveAuth(null);
     try {
       localStorage.removeItem("selforder_table_code");
-    } catch {
-      /* ignore - the code just won't be prefilled next time */
-    }
+    } catch {}
     navigate("/order", { replace: true });
   }
 
@@ -268,11 +514,12 @@ export default function Menu() {
                 if (bestsellerOnly && !food.isBestseller) return false;
                 if (vegOnly && (food.foodType ?? "veg") !== "veg") return false;
                 if (query) {
-                  const hay = `${food.name} ${food.description ?? ""} ${tr(food, lang, "name")} ${tr(food, lang, "description")}`.toLowerCase();
+                  const hay =
+                    `${food.name} ${food.description ?? ""} ${tr(food, lang, "name")} ${tr(food, lang, "description")}`.toLowerCase();
                   if (!hay.includes(query)) return false;
                 }
                 return true;
-              })
+              }),
             ),
           }))
           .filter((sub) => sub.foodItems.length > 0),
@@ -280,14 +527,13 @@ export default function Menu() {
       .filter((category) => category.subcategories.length > 0);
   }, [menu, search, sortBy, bestsellerOnly, vegOnly, lang]);
 
-  /**
-   * Sorting inside each subcategory looks broken, because most hold only one or two
-   * dishes. While a sort or filter is on, the grouping is dropped and every match is
-   * shown as one list ordered across the whole menu.
-   */
   const flatResults = useMemo(
-    () => sortItems(sortBy, filteredMenu.flatMap((c) => c.subcategories.flatMap((sub) => sub.foodItems))),
-    [filteredMenu, sortBy]
+    () =>
+      sortItems(
+        sortBy,
+        filteredMenu.flatMap((c) => c.subcategories.flatMap((sub) => sub.foodItems)),
+      ),
+    [filteredMenu, sortBy],
   );
 
   useEffect(() => {
@@ -305,7 +551,7 @@ export default function Menu() {
           if (id) setActiveCategoryId(id);
         }
       },
-      { rootMargin: "-120px 0px -70% 0px", threshold: 0 }
+      { rootMargin: "-120px 0px -70% 0px", threshold: 0 },
     );
     sections.forEach(([, el]) => el && observer.observe(el));
     return () => observer.disconnect();
@@ -313,7 +559,10 @@ export default function Menu() {
 
   function scrollToCategory(categoryId: string) {
     setActiveCategoryId(categoryId);
-    sectionRefs.current[categoryId]?.scrollIntoView({ behavior: "smooth", block: "start" });
+    sectionRefs.current[categoryId]?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
   }
 
   function clearFilters() {
@@ -325,150 +574,261 @@ export default function Menu() {
 
   return (
     <div className="mx-auto max-w-3xl pb-32">
-      <div className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/95 backdrop-blur">
-        <div className="flex items-center justify-between gap-3 px-4 pt-4">
+      <TokenTrackDialog forceOpen={trackOpen} onForceClose={() => setTrackOpen(false)} />
+      <ServedReleasePrompt />
+      {billReady && (
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+          <span>
+            Your bill
+            {orderQuery.data?.order.invoiceNumber ? ` ${orderQuery.data.order.invoiceNumber}` : ""} is ready, so
+            ordering is closed. Ask staff if you'd like to add something.
+          </span>
+          <Button className="rounded-xl" onClick={() => navigate("/order/invoice")}>
+            View bill
+          </Button>
+        </div>
+      )}
+      <div className="border-b border-slate-200/80 bg-white">
+        <div className="flex items-center justify-between gap-3 px-4 pb-3 pt-4">
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900">Menu</h1>
-            <p className="text-xs text-slate-500">Tap a dish for details</p>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900">
+              {access.showMenu ? ui(lang, "menu") : "Feedback"}
+            </h1>
+            <p className="text-xs text-slate-500">
+              {access.showMenu ? ui(lang, "tapDish") : "Tell us how we are doing"}
+            </p>
+            {(tableCode || tokenText) && (
+              <p className="mt-1 flex flex-wrap gap-1.5 text-xs font-semibold">
+                {tableCode && (
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-slate-700">Table {tableCode}</span>
+                )}
+                {tokenText && (
+                  <span className="rounded-md bg-orange-50 px-2 py-0.5 text-orange-800">{tokenText}</span>
+                )}
+              </p>
+            )}
           </div>
-          <div className="flex items-center gap-2">
-            <select
-              value={lang}
-              onChange={(e) => {
-                const l = e.target.value as Lang;
-                setLang(l);
-                saveLang(l);
-              }}
-              aria-label="Menu language"
-              className="min-h-[36px] rounded-xl border border-slate-300 px-2 text-sm"
-            >
-              {LANGS.map((l) => (
-                <option key={l.code} value={l.code}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
-            <Button variant="secondary" className="rounded-xl" onClick={() => navigate("/order/invoice")}>
-              My order
-            </Button>
+          <div className="relative flex items-center gap-2">
+            {canTrackToken && (
+              <Button variant="secondary" className="rounded-xl" aria-label="Track by token" onClick={() => setTrackOpen(true)}>
+                <ScanLine className="h-4 w-4" aria-hidden="true" /> <span className="hidden min-[430px]:inline">Track by token</span>
+              </Button>
+            )}
+            {access.showMenu && (
+              <Button variant="secondary" className="rounded-xl" onClick={() => navigate("/order/invoice")}>
+                {ui(lang, "myOrder")}
+              </Button>
+            )}
             <button
               type="button"
-              onClick={() => setFeedbackOpen(true)}
-              aria-label="Rate us"
-              title="Rate us"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-300 text-slate-500 hover:bg-slate-50 hover:text-amber-500"
+              onClick={() => setOptionsOpen((v) => !v)}
+              aria-label="More options"
+              aria-expanded={optionsOpen}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-50"
             >
-              <StarOutlineIcon className="h-[18px] w-[18px]" />
+              <MenuIcon className="h-[18px] w-[18px]" />
             </button>
-            <button
-              type="button"
-              onClick={openLeaveConfirm}
-              aria-label="Leave table"
-              title="Leave table"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-300 text-slate-500 hover:bg-red-50 hover:text-red-600"
-            >
-              <LeaveIcon className="h-[18px] w-[18px]" />
-            </button>
+            {optionsOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setOptionsOpen(false)} aria-hidden="true" />
+                <div
+                  role="menu"
+                  className="absolute right-0 top-11 z-40 w-60 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+                >
+                  {access.showMenu && (
+                    <label className="flex items-center justify-between gap-3 px-3 py-2 text-sm text-slate-700">
+                      Language
+                      <select
+                        value={lang}
+                        onChange={(e) => {
+                          const l = e.target.value as Lang;
+                          setLang(l);
+                          saveLang(l);
+                        }}
+                        aria-label="Menu language"
+                        className="min-h-[36px] rounded-lg border border-slate-300 px-2 text-sm"
+                      >
+                        {LANGS.map((l) => (
+                          <option key={l.code} value={l.code}>
+                            {l.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {orderId && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOptionsOpen(false);
+                        setDetailsOpen(true);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50"
+                    >
+                      <UserIcon className="h-[18px] w-[18px]" />{" "}
+                      {isGuestAlias(orderQuery.data?.order.customerName) ? "Add your name and details" : "Add your details"}
+                    </button>
+                  )}
+                  {access.showRateUs && access.showFeedback && access.showMenu && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOptionsOpen(false);
+                        setFeedbackOpen(true);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50"
+                    >
+                      <StarOutlineIcon className="h-[18px] w-[18px]" /> Rate us
+                    </button>
+                  )}
+                  {orderPlaced ? (
+                    <p className="px-3 py-2.5 text-xs text-slate-500">
+                      Your table stays with you until your order is paid. Use Checkout on your order page when you
+                      are done, or ask the staff.
+                    </p>
+                  ) : (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOptionsOpen(false);
+                        openLeaveConfirm();
+                      }}
+                      className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm text-red-600 hover:bg-red-50"
+                    >
+                      <LeaveIcon className="h-[18px] w-[18px]" /> Leave table
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
           </div>
-        </div>
-
-        <div className="relative px-4 pt-3">
-          <svg
-            aria-hidden
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            className="pointer-events-none absolute left-7 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-            style={{ marginTop: "0.375rem" }}
-          >
-            <circle cx="11" cy="11" r="7" />
-            <path d="M20 20l-3.5-3.5" strokeLinecap="round" />
-          </svg>
-          <Input
-            className="!pl-9 rounded-xl"
-            placeholder="Search for dishes..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch("")}
-              aria-label="Clear search"
-              className="absolute right-6 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center text-slate-400 hover:text-slate-600"
-              style={{ marginTop: "0.375rem" }}
-            >
-              ✕
-            </button>
-          )}
-        </div>
-
-        {!isFiltering && menu.length > 0 && (
-          <div ref={navRef} className="mt-3 flex gap-2 overflow-x-auto px-4 pb-1">
-            {menu.map((category) => (
-              <button
-                key={category._id}
-                onClick={() => scrollToCategory(category._id)}
-                className={`min-h-[36px] shrink-0 whitespace-nowrap rounded-xl px-3.5 text-sm font-semibold transition-colors ${
-                  activeCategoryId === category._id
-                    ? "bg-orange-600 text-white shadow-sm"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                }`}
-              >
-                {tr(category, lang, "name")}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="flex items-center gap-2 overflow-x-auto px-4 py-2">
-          <button
-            onClick={() => setVegOnly((v) => !v)}
-            aria-pressed={vegOnly}
-            className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-sm font-semibold transition-colors ${
-              vegOnly ? "border-green-600 bg-green-50 text-green-700" : "border-slate-300 text-slate-600 hover:bg-slate-50"
-            }`}
-          >
-            <FoodTypeIcon type="veg" size={12} /> Veg
-          </button>
-          <button
-            onClick={() => setBestsellerOnly((v) => !v)}
-            aria-pressed={bestsellerOnly}
-            className={`min-h-[36px] shrink-0 whitespace-nowrap rounded-xl border px-3 text-sm font-semibold transition-colors ${
-              bestsellerOnly
-                ? "border-amber-500 bg-amber-50 text-amber-700"
-                : "border-slate-300 text-slate-600 hover:bg-slate-50"
-            }`}
-          >
-            ★ Bestsellers
-          </button>
-          <Select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortOption)}
-            className="!w-auto min-h-[36px] shrink-0 rounded-xl !py-1 text-sm"
-          >
-            {(Object.keys(SORT_LABELS) as SortOption[]).map((opt) => (
-              <option key={opt} value={opt}>
-                Sort: {SORT_LABELS[opt]}
-              </option>
-            ))}
-          </Select>
-          {isFiltering && (
-            <button onClick={clearFilters} className="shrink-0 px-1 text-sm font-semibold text-orange-700 underline">
-              Clear
-            </button>
-          )}
         </div>
       </div>
 
-      <QuickRequests />
+      {access.showMenu && (
+        <div className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/95 backdrop-blur">
+          <div className="relative px-4 pt-3">
+            <svg
+              aria-hidden
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              className="pointer-events-none absolute left-7 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+              style={{ marginTop: "0.375rem" }}
+            >
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-3.5-3.5" strokeLinecap="round" />
+            </svg>
+            <Input
+              className="!pl-9 rounded-xl"
+              placeholder={ui(lang, "search")}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                aria-label="Clear search"
+                className="absolute right-6 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center text-slate-400 hover:text-slate-600"
+                style={{ marginTop: "0.375rem" }}
+              >
+                ✕
+              </button>
+            )}
+          </div>
+
+          {!isFiltering && menu.length > 0 && (
+            <div ref={navRef} className="mt-3 flex gap-2 overflow-x-auto px-4 pb-1">
+              {menu.map((category) => (
+                <button
+                  key={category._id}
+                  onClick={() => scrollToCategory(category._id)}
+                  className={`min-h-[36px] shrink-0 whitespace-nowrap rounded-xl px-3.5 text-sm font-semibold transition-colors ${
+                    activeCategoryId === category._id
+                      ? "bg-orange-600 text-white shadow-sm"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {tr(category, lang, "name")}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 overflow-x-auto px-4 py-2">
+            <button
+              onClick={() => setVegOnly((v) => !v)}
+              aria-pressed={vegOnly}
+              className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-sm font-semibold transition-colors ${
+                vegOnly
+                  ? "border-green-600 bg-green-50 text-green-700"
+                  : "border-slate-300 text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              <FoodTypeIcon type="veg" size={12} /> {ui(lang, "veg")}
+            </button>
+            <button
+              onClick={() => setBestsellerOnly((v) => !v)}
+              aria-pressed={bestsellerOnly}
+              className={`min-h-[36px] shrink-0 whitespace-nowrap rounded-xl border px-3 text-sm font-semibold transition-colors ${
+                bestsellerOnly
+                  ? "border-amber-500 bg-amber-50 text-amber-700"
+                  : "border-slate-300 text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              {ui(lang, "bestsellers")}
+            </button>
+            <Select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortOption)}
+              className="!w-auto min-h-[36px] shrink-0 rounded-xl !py-1 text-sm"
+            >
+              {(Object.keys(SORT_LABELS) as SortOption[]).map((opt) => (
+                <option key={opt} value={opt}>
+                  {ui(lang, "sort")}: {ui(lang, opt)}
+                </option>
+              ))}
+            </Select>
+            {isFiltering && (
+              <button onClick={clearFilters} className="shrink-0 px-1 text-sm font-semibold text-orange-700 underline">
+                {ui(lang, "clear")}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {ownTable.data?.showNotifyStaff !== false && <QuickRequests onNeedOrder={requestWithoutOrder} />}
+
+      {!isFiltering && access.showMenu && access.placeOrder && (
+        <PopularStrip
+          foods={popularFoods}
+          lang={lang}
+          cartQty={(id) => cart.filter((l) => l.foodItemId === id).reduce((n, l) => n + l.quantity, 0)}
+          onAdd={quickAddOrOpen}
+          onOpen={setDetailFood}
+        />
+      )}
 
       <div className="px-4 pt-2">
         <ErrorText>{error}</ErrorText>
       </div>
 
-      <div className="flex flex-col gap-6 px-4 pt-2">
+      {!access.showMenu && (
+        <div className="mx-4 mt-4 flex flex-col gap-4">
+          <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-center text-sm text-slate-600">
+            The menu is not available on this device. Please ask the staff for help.
+          </p>
+          {access.showFeedback && <FeedbackPanel defaultName={orderQuery.data?.order.customerName ?? ""} />}
+        </div>
+      )}
+
+      <div className={`flex flex-col gap-6 px-4 pt-2 ${access.showMenu ? "" : "hidden"}`}>
         {isFiltering ? (
           <div>
             <p className="mb-2 text-sm text-slate-500">
@@ -478,6 +838,7 @@ export default function Menu() {
             <div className="grid gap-3 sm:grid-cols-2">
               {flatResults.map((food) => (
                 <FoodCard
+                  canOrder={access.placeOrder}
                   key={food._id}
                   food={food}
                   lang={lang}
@@ -485,6 +846,7 @@ export default function Menu() {
                   onAdd={quickAddOrOpen}
                   onDecrement={decrementCart}
                   onOpen={setDetailFood}
+                  popularRank={popularRank.get(food._id)}
                 />
               ))}
             </div>
@@ -497,7 +859,7 @@ export default function Menu() {
               ref={(el) => {
                 sectionRefs.current[category._id] = el;
               }}
-              className="scroll-mt-32"
+              className="scroll-mt-44"
             >
               <h2 className="mb-3 text-xl font-bold tracking-tight text-slate-900">{tr(category, lang, "name")}</h2>
               {category.subcategories.map((sub) => (
@@ -510,6 +872,7 @@ export default function Menu() {
                   <div className="grid gap-3 sm:grid-cols-2">
                     {sub.foodItems.map((food) => (
                       <FoodCard
+                        canOrder={access.placeOrder}
                         key={food._id}
                         food={food}
                         lang={lang}
@@ -517,6 +880,7 @@ export default function Menu() {
                         onAdd={quickAddOrOpen}
                         onDecrement={decrementCart}
                         onOpen={setDetailFood}
+                        popularRank={popularRank.get(food._id)}
                       />
                     ))}
                   </div>
@@ -528,7 +892,10 @@ export default function Menu() {
         {menu.length === 0 && !error && (
           <div className="grid gap-3 sm:grid-cols-2" aria-label="Loading menu">
             {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="flex animate-pulse items-center gap-3 rounded-xl border border-slate-200 bg-white p-3">
+              <div
+                key={i}
+                className="flex animate-pulse items-center gap-3 rounded-xl border border-slate-200 bg-white p-3"
+              >
                 <div className="h-20 w-20 shrink-0 rounded-xl bg-slate-100" />
                 <div className="flex-1 space-y-2">
                   <div className="h-3 w-16 rounded bg-slate-100" />
@@ -541,7 +908,9 @@ export default function Menu() {
         )}
         {menu.length > 0 && filteredMenu.length === 0 && (
           <div className="py-12 text-center">
-            <p className="text-4xl" aria-hidden>🍽️</p>
+            <p className="text-4xl" aria-hidden>
+              🍽️
+            </p>
             <p className="mt-2 text-sm font-medium text-slate-600">No dishes match your search or filters.</p>
             <button onClick={clearFilters} className="mt-2 text-sm font-semibold text-orange-700 underline">
               Clear filters
@@ -551,18 +920,52 @@ export default function Menu() {
       </div>
 
       <DishDialog
+        allowPack
         food={detailFood}
         lang={lang}
+        canOrder={access.placeOrder}
         onAdd={addCustomized}
         onClose={() => setDetailFood(null)}
       />
 
+      <DishDialog
+        allowPack
+        food={editingFood}
+        initial={editingInitial}
+        submitLabel="Update"
+        lang={lang}
+        canOrder={access.placeOrder}
+        onAdd={updateLine}
+        onClose={() => setEditingLineId(null)}
+      />
+
+      <GuestDetailsDialog
+        open={guestOpen}
+        required={access.required}
+        onClose={() => {
+          setGuestOpen(false);
+          setPendingRequest(null);
+        }}
+        onSubmit={startOrderAndPlace}
+      />
+
       <ReviewDialog open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
+
+      {orderId && (
+        <EditDetailsDialog
+          open={detailsOpen}
+          onClose={() => setDetailsOpen(false)}
+          orderId={orderId}
+          defaultName={orderQuery.data?.order.customerName ?? ""}
+          defaultPhone={(orderQuery.data?.order.customerPhone ?? "").replace(/\D/g, "").slice(-10)}
+          defaultBirthday={orderQuery.data?.order.customerBirthday ?? ""}
+          defaultMarketingConsent={orderQuery.data?.order.customerMarketingConsent ?? false}
+        />
+      )}
 
       {leaveConfirmOpen && (
         <div
           className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 p-4 sm:items-center"
-          onClick={() => setLeaveConfirmOpen(false)}
         >
           <div
             className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl"
@@ -577,37 +980,45 @@ export default function Menu() {
               <p className="mt-2 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
                 <span aria-hidden>⚠️</span>
                 <span>
-                  Active order in progress - {activeItemCount} item{activeItemCount === 1 ? "" : "s"} still on the way
-                  from the kitchen. Anything not yet sent will be cancelled; anything already being prepared stays
-                  with staff to serve.
+                  Active order in progress - {activeItemCount} item
+                  {activeItemCount === 1 ? "" : "s"} still on the way from the kitchen. Anything not yet sent will be
+                  cancelled; anything already being prepared stays with staff to serve.
                 </span>
               </p>
             )}
 
             <p className="mt-1.5 text-sm text-slate-500">
-              This frees the table for other guests - you can sign back in from this table's QR code or code
-              anytime.
+              This frees the table for other guests - you can sign back in from this table's QR code or code anytime.
             </p>
 
-            <div className="mt-3 rounded-lg border border-slate-200 p-3">
-              <p className="text-sm font-medium text-slate-700">Rate your visit</p>
-              <p className="mt-0.5 text-xs text-slate-400">Optional - tap a star to leave a quick review as you go.</p>
-              <div className="mt-2">
-                <StarPicker value={leaveRating} onChange={setLeaveRating} />
+            {access.showFeedback && (
+              <div className="mt-3 rounded-lg border border-slate-200 p-3">
+                <p className="text-sm font-medium text-slate-700">Rate your visit</p>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Optional - tap a star to leave a quick review as you go.
+                </p>
+                <div className="mt-2">
+                  <StarPicker value={leaveRating} onChange={setLeaveRating} />
+                </div>
+                {leaveRating > 0 && (
+                  <Textarea
+                    className="mt-2"
+                    rows={2}
+                    value={leaveComment}
+                    onChange={(e) => setLeaveComment(e.target.value)}
+                    placeholder="Anything you'd like to add? (optional)"
+                  />
+                )}
               </div>
-              {leaveRating > 0 && (
-                <Textarea
-                  className="mt-2"
-                  rows={2}
-                  value={leaveComment}
-                  onChange={(e) => setLeaveComment(e.target.value)}
-                  placeholder="Anything you'd like to add? (optional)"
-                />
-              )}
-            </div>
+            )}
 
             <div className="mt-4 flex gap-2">
-              <Button variant="secondary" className="flex-1" onClick={() => setLeaveConfirmOpen(false)} disabled={leavingTable}>
+              <Button
+                variant="secondary"
+                className="flex-1"
+                onClick={() => setLeaveConfirmOpen(false)}
+                disabled={leavingTable}
+              >
                 Cancel
               </Button>
               <Button variant="danger" className="flex-1" onClick={leaveTable} disabled={leavingTable}>
@@ -620,7 +1031,7 @@ export default function Menu() {
 
       {cartCount === 0 && <ChatFab />}
 
-      {cartCount > 0 && (
+      {cartCount > 0 && !billReady && (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur shadow-[0_-4px_20px_rgba(0,0,0,0.08)]">
           <div className="mx-auto max-w-3xl px-4 py-3">
             {showCart && (
@@ -629,20 +1040,31 @@ export default function Menu() {
                   <div key={line.lineId} className="flex items-center justify-between gap-2 text-sm">
                     <span className="min-w-0 flex-1 text-slate-700">
                       <span className="truncate">
-                        {line.name} <span className="text-slate-400">x {line.quantity}</span>
+                        {lineName(line)} <span className="text-slate-400">x {line.quantity}</span>
                       </span>
-                      {(line.modifiers?.length || line.note) && (
+                      {(line.modifiers?.length || line.note || line.isJain || line.isPacked || line.serveWhen) && (
                         <span className="block truncate text-xs text-slate-400">
-                          {[...(line.modifiers?.map((m) => m.label) ?? []), line.note].filter(Boolean).join(", ")}
+                          {[line.isJain ? "Jain" : "", line.isPacked ? "Pack" : "", line.serveWhen ? SERVE_WHEN_LABEL[line.serveWhen] : "", ...(line.modifiers?.map((m) => m.label) ?? []), line.note]
+                            .filter(Boolean)
+                            .join(", ")}
                         </span>
                       )}
                     </span>
                     <span className="font-semibold tabular-nums text-slate-800">
                       ₹{(line.price * line.quantity).toFixed(2)}
                     </span>
+                    {foodById.has(line.foodItemId) && (
+                      <button
+                        className="shrink-0 px-1 text-xs font-semibold text-orange-700"
+                        aria-label={`Customize ${lineName(line)}`}
+                        onClick={() => setEditingLineId(line.lineId)}
+                      >
+                        Edit
+                      </button>
+                    )}
                     <button
                       className="flex h-9 w-9 items-center justify-center text-red-600"
-                      aria-label={`Remove ${line.name}`}
+                      aria-label={`Remove ${lineName(line)}`}
                       onClick={() => removeLine(idx)}
                     >
                       ✕
@@ -651,15 +1073,23 @@ export default function Menu() {
                 ))}
               </div>
             )}
+            {showCart && pairingFoods.length > 0 && (
+              <div className="mb-3">
+                <PairingRow foods={pairingFoods} lang={lang} onAdd={quickAddOrOpen} onCustomize={setDetailFood} />
+              </div>
+            )}
             <div className="flex items-center gap-3">
-              <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => setShowCart((v) => !v)}>
+              <button
+                className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                onClick={() => setShowCart((v) => !v)}
+              >
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-600 text-sm font-bold text-white">
                   {cartCount}
                 </span>
                 <span className="min-w-0">
                   <span className="block text-sm font-bold tabular-nums text-slate-900">₹{cartTotal.toFixed(2)}</span>
                   <span className="block text-xs font-medium text-orange-700 underline">
-                    {showCart ? "Hide items" : "View items"}
+                    {showCart ? ui(lang, "hideItems") : ui(lang, "viewItems")}
                   </span>
                 </span>
               </button>
@@ -671,17 +1101,17 @@ export default function Menu() {
         </div>
       )}
 
-      {reviewOpen && (
+      {/* Hidden while a dish is being edited, so the two popups never sit on top of each other. */}
+      {reviewOpen && !editingLineId && (
         <div
           className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 p-4 sm:items-center"
-          onClick={() => !confirming && setReviewOpen(false)}
         >
           <div
             className="flex w-full max-w-md flex-col rounded-2xl bg-white p-4 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-1 flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-800">Confirm your order</h2>
+              <h2 className="text-base font-bold text-slate-800">{ui(lang, "confirmOrder")}</h2>
               <button
                 type="button"
                 className="text-slate-400 hover:text-slate-600"
@@ -692,27 +1122,42 @@ export default function Menu() {
                 ✕
               </button>
             </div>
-            <p className="mb-3 text-xs text-slate-500">Check everything below before it goes to the kitchen.</p>
+            <p className="mb-3 text-xs text-slate-500">{ui(lang, "checkBelow")}</p>
 
             <div className="flex max-h-72 flex-col gap-2 overflow-y-auto rounded-xl bg-slate-50 p-2">
               {cart.map((line, idx) => (
-                <div key={line.lineId} className="flex items-center justify-between gap-2 rounded-lg bg-white px-2 py-2 text-sm shadow-sm">
+                <div
+                  key={line.lineId}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-white px-2 py-2 text-sm shadow-sm"
+                >
                   <span className="min-w-0 flex-1 text-slate-700">
                     <span className="block truncate font-medium">
-                      {line.name} <span className="font-normal text-slate-400">x {line.quantity}</span>
+                      {lineName(line)} <span className="font-normal text-slate-400">x {line.quantity}</span>
                     </span>
-                    {(line.modifiers?.length || line.note) && (
+                    {(line.modifiers?.length || line.note || line.isJain || line.isPacked || line.serveWhen) && (
                       <span className="block truncate text-xs text-slate-400">
-                        {[...(line.modifiers?.map((m) => m.label) ?? []), line.note].filter(Boolean).join(", ")}
+                        {[line.isJain ? "Jain" : "", line.isPacked ? "Pack" : "", line.serveWhen ? SERVE_WHEN_LABEL[line.serveWhen] : "", ...(line.modifiers?.map((m) => m.label) ?? []), line.note]
+                          .filter(Boolean)
+                          .join(", ")}
                       </span>
                     )}
                   </span>
                   <span className="shrink-0 font-semibold tabular-nums text-slate-800">
                     ₹{(line.price * line.quantity).toFixed(2)}
                   </span>
+                  {foodById.has(line.foodItemId) && (
+                    <button
+                      className="shrink-0 px-1 text-xs font-semibold text-orange-700 disabled:opacity-50"
+                      aria-label={`Customize ${lineName(line)}`}
+                      onClick={() => setEditingLineId(line.lineId)}
+                      disabled={confirming}
+                    >
+                      Edit
+                    </button>
+                  )}
                   <button
                     className="flex h-8 w-8 shrink-0 items-center justify-center text-red-600"
-                    aria-label={`Remove ${line.name}`}
+                    aria-label={`Remove ${lineName(line)}`}
                     onClick={() => removeLine(idx)}
                     disabled={confirming}
                   >
@@ -720,29 +1165,36 @@ export default function Menu() {
                   </button>
                 </div>
               ))}
-              {cart.length === 0 && (
-                <p className="py-6 text-center text-sm text-slate-400">Your cart is empty.</p>
-              )}
+              {cart.length === 0 && <p className="py-6 text-center text-sm text-slate-400">{ui(lang, "cartEmpty")}</p>}
             </div>
 
+            {pairingFoods.length > 0 && (
+              <div className="mt-3">
+                <PairingRow
+                  foods={pairingFoods}
+                  lang={lang}
+                  onAdd={quickAddOrOpen}
+                  onCustomize={setDetailFood}
+                  title="Add something to go with it?"
+                />
+              </div>
+            )}
+
             <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3 text-sm font-bold text-slate-900">
-              <span>Total</span>
+              <span>{ui(lang, "total")}</span>
               <span className="tabular-nums">₹{cartTotal.toFixed(2)}</span>
             </div>
 
             <ErrorText>{error}</ErrorText>
 
+            {payFirst && <p className="mt-2 text-xs text-slate-500">{ui(lang, "payFirstNote")}</p>}
+
             <div className="mt-3 flex gap-2">
-              <Button
-                variant="secondary"
-                className="flex-1"
-                onClick={() => setReviewOpen(false)}
-                disabled={confirming}
-              >
-                Add more items
+              <Button variant="secondary" className="flex-1" onClick={() => setReviewOpen(false)} disabled={confirming}>
+                {ui(lang, "addMore")}
               </Button>
               <Button className="flex-1" onClick={placeOrder} disabled={confirming || cart.length === 0}>
-                {confirming ? "Placing..." : "Confirm & place order"}
+                {confirming ? ui(lang, "placing") : ui(lang, "confirmPlace")}
               </Button>
             </div>
           </div>
@@ -759,13 +1211,17 @@ function FoodCard({
   onAdd,
   onDecrement,
   onOpen,
+  popularRank,
+  canOrder = true,
 }: {
+  canOrder?: boolean;
   food: MenuFoodItem;
   lang: Lang;
   cartQty: number;
   onAdd: (food: MenuFoodItem) => void;
   onDecrement: (foodItemId: string) => void;
   onOpen: (food: MenuFoodItem) => void;
+  popularRank?: number;
 }) {
   const qty = cartQty;
   const name = tr(food, lang, "name");
@@ -791,23 +1247,40 @@ function FoodCard({
           <RatingChip rating={displayRating} />
           {food.reviewCount ? <span className="text-[10px] text-slate-400">({food.reviewCount})</span> : null}
           {food.isBestseller && <BestsellerTag emoji={food.bestsellerEmoji} />}
+          {popularRank && (
+            <span className="inline-flex items-center gap-0.5 rounded-md bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold text-orange-700">
+              <Flame size={11} aria-hidden="true" />
+              Most ordered
+            </span>
+          )}
         </div>
 
         <p className="mt-1 text-[15px] font-semibold leading-snug text-slate-900">{name}</p>
         <p className="mt-0.5 text-sm font-bold text-slate-800">₹{food.price.toFixed(2)}</p>
 
-        {description && <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500">{description}</p>}
-        <span className="mt-1 inline-block text-[11px] font-semibold text-orange-600">More details</span>
+        {(food.components ?? []).length > 0 && (
+          <p className="mt-1 text-xs font-medium text-orange-700">
+            Combo: {food.components!.map((p) => (p.quantity > 1 ? `${p.quantity}× ${p.name}` : p.name)).join(" + ")}
+          </p>
+        )}
+        {description && (
+          <p
+            className={`mt-1 text-xs leading-relaxed text-slate-500 ${canOrder ? "line-clamp-2" : "whitespace-pre-line"}`}
+          >
+            {description}
+          </p>
+        )}
+        <span className="mt-1 inline-block text-[11px] font-semibold text-orange-600">{ui(lang, "moreDetails")}</span>
       </button>
 
-      <div className="w-24 shrink-0">
+      <div className={`flex w-24 shrink-0 flex-col gap-1 ${canOrder ? "" : "hidden"}`}>
         {qty === 0 || hasOptions ? (
           <button
             onClick={() => onAdd(food)}
             className="flex h-11 w-full flex-col items-center justify-center rounded-xl border border-orange-600 bg-white text-sm font-bold tracking-wide text-orange-600 shadow-sm hover:bg-orange-50"
           >
-            ADD
-            {hasOptions && <span className="text-[9px] font-medium normal-case">customize</span>}
+            {ui(lang, "add")}
+            {hasOptions && <span className="text-[9px] font-medium normal-case">{ui(lang, "customize")}</span>}
           </button>
         ) : (
           <div className="flex h-11 w-full items-center justify-between rounded-xl bg-orange-600 px-0.5 text-white shadow-sm">
@@ -828,6 +1301,15 @@ function FoodCard({
             </button>
           </div>
         )}
+        <button
+          type="button"
+          onClick={() => onOpen(food)}
+          aria-label={`Customize ${name}`}
+          className="flex min-h-[32px] w-full items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-600"
+        >
+          <SlidersHorizontal size={13} aria-hidden="true" />
+          {ui(lang, "customizeBtn")}
+        </button>
       </div>
     </div>
   );

@@ -1,23 +1,26 @@
 import { Types } from "mongoose";
+
 import Order from "../models/Order";
 import OrderItem from "../models/OrderItem";
 
-/**
- * Cancels guest-placed open orders on the given tables whose items never reached
- * the kitchen. Two kinds are deliberately spared:
- * - anything with a printed KOT, since that food was cooked and still has to be settled;
- * - counter orders, which staff raised (and usually took payment for) at the till, so
- *   they run through the kitchen regardless of who is sitting at the table.
- * Returns how many orders were cancelled.
- */
-export async function cancelUnsentOrdersForTables(tableIds: Types.ObjectId[]): Promise<number> {
+/** `includeCounter`: the cafe flow also drops unpaid counter orders that never reached the kitchen. */
+export async function cancelUnsentOrdersForTables(
+  tableIds: Types.ObjectId[],
+  options: { includeCounter?: boolean } = {}
+): Promise<number> {
   if (tableIds.length === 0) return 0;
 
-  const open = await Order.find({ tableId: { $in: tableIds }, status: "open", source: { $ne: "counter" } }).select("_id");
+  const open = await Order.find({ tableId: { $in: tableIds }, status: "open", ...(!options.includeCounter && { source: { $ne: "counter" } }) }).select(
+    "_id"
+  );
   if (open.length === 0) return 0;
 
   const openIds = open.map((o) => o._id);
-  const sent = await OrderItem.find({ orderId: { $in: openIds }, kotRound: { $ne: null } }).distinct("orderId");
+  // A dish with no station is served directly (no KOT), but the order already reached the kitchen's side.
+  const sent = await OrderItem.find({
+    orderId: { $in: openIds },
+    $or: [{ kotRound: { $ne: null } }, { servedDirect: true }],
+  }).distinct("orderId");
   const sentKeys = new Set(sent.map((id) => id.toString()));
   const toCancel = openIds.filter((id) => !sentKeys.has(id.toString()));
   if (toCancel.length === 0) return 0;

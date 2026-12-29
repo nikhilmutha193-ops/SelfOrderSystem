@@ -1,6 +1,11 @@
-import { useEffect, useState } from "react";
-import { api, extractErrorMessage } from "../../lib/apiClient";
-import { Button, Card, ErrorText } from "../../components/ui";
+import { useEffect, useMemo, useState } from "react";
+
+import { useAdmin } from "../../lib/adminAuth";
+import { api, extractErrorMessage } from "../../shared/api/client";
+import { confirmDialog } from "../../shared/ui/confirm";
+import { usePageTour, type TourStep } from "../../shared/ui/PageTour";
+import { Button, Card, ErrorText, Input, PageHeader, Switch } from "../../shared/ui/ui";
+import DatabaseConnection from "./DatabaseConnection";
 
 interface RestoreSummary {
   message: string;
@@ -15,9 +20,22 @@ interface BackupRecordDto {
   createdAt: string;
 }
 
+interface CollectionDto {
+  key: string;
+  label: string;
+  count: number;
+}
+
+interface ResetResult {
+  message: string;
+  removed: Record<string, number>;
+  backupFilename: string | null;
+}
+
 interface ScheduleDto {
   enabled: boolean;
   time: string;
+  times: string[];
   lastRunAt?: string;
 }
 
@@ -40,6 +58,15 @@ async function downloadBlobResponse(res: { data: BlobPart; headers: Record<strin
 }
 
 export default function Backup() {
+  const { profile } = useAdmin();
+  const isOwner = !!profile?.isOwner;
+  const [collections, setCollections] = useState<CollectionDto[]>([]);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [resetPassword, setResetPassword] = useState("");
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetResult, setResetResult] = useState<ResetResult | null>(null);
+
   const [records, setRecords] = useState<BackupRecordDto[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -53,7 +80,7 @@ export default function Backup() {
   const [rowError, setRowError] = useState<string | null>(null);
   const [rowResult, setRowResult] = useState<RestoreSummary | null>(null);
 
-  const [schedule, setSchedule] = useState<ScheduleDto>({ enabled: false, time: "02:00" });
+  const [schedule, setSchedule] = useState<ScheduleDto>({ enabled: false, time: "02:00", times: ["02:00"] });
   const [scheduleSaving, setScheduleSaving] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [scheduleSaved, setScheduleSaved] = useState(false);
@@ -63,6 +90,58 @@ export default function Backup() {
   const [restoring, setRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [restoreResult, setRestoreResult] = useState<RestoreSummary | null>(null);
+
+  async function loadCollections() {
+    try {
+      const res = await api.get<CollectionDto[]>("/backup/collections");
+      setCollections(res.data);
+    } catch {
+      // non-fatal - the reset card simply stays empty
+    }
+  }
+
+  // Orders and order items always go together, so ticking one ticks the other.
+  function togglePicked(key: string) {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      const group = key === "orders" || key === "orderItems" ? ["orders", "orderItems"] : [key];
+      const on = !next.has(key);
+      for (const k of group) {
+        if (on) next.add(k);
+        else next.delete(k);
+      }
+      // The invoice counters make no sense once the orders are kept.
+      if (!next.has("orders")) next.delete("invoiceCounters");
+      return next;
+    });
+  }
+
+  async function resetSelected() {
+    if (picked.size === 0 || !resetPassword) return;
+    const names = collections.filter((c) => picked.has(c.key)).map((c) => c.label);
+    if (
+      !(await confirmDialog({
+        title: "Reset this data?",
+        message: `${names.join(", ")} will be emptied for good. Everything else stays.`,
+        confirmLabel: "Reset data",
+      }))
+    )
+      return;
+    setResetError(null);
+    setResetResult(null);
+    setResetting(true);
+    try {
+      const res = await api.post<ResetResult>("/backup/reset", { collections: [...picked], password: resetPassword });
+      setResetResult(res.data);
+      setPicked(new Set());
+      setResetPassword("");
+      await Promise.all([loadCollections(), loadRecords()]);
+    } catch (err) {
+      setResetError(extractErrorMessage(err));
+    } finally {
+      setResetting(false);
+    }
+  }
 
   async function loadRecords() {
     setLoadingList(true);
@@ -80,7 +159,7 @@ export default function Backup() {
   async function loadSchedule() {
     try {
       const res = await api.get<ScheduleDto>("/backup/schedule");
-      setSchedule(res.data);
+      setSchedule({ ...res.data, times: res.data.times?.length ? res.data.times : [res.data.time] });
     } catch {
       // non-fatal - schedule section just falls back to its defaults
     }
@@ -89,13 +168,13 @@ export default function Backup() {
   useEffect(() => {
     loadRecords();
     loadSchedule();
+    if (isOwner) loadCollections();
     api
       .get<{ serverStorage: boolean }>("/backup/capabilities")
       .then((res) => setServerStorage(res.data.serverStorage))
       .catch(() => setServerStorage(true)); // assume available; the button's own error still guards it
-  }, []);
+  }, [isOwner]);
 
-  /** Build-and-download in the browser; needs no server storage, so it works everywhere. */
   async function downloadNow() {
     setGenError(null);
     setDownloadingNow(true);
@@ -136,7 +215,14 @@ export default function Backup() {
   }
 
   async function restoreRecord(record: BackupRecordDto) {
-    if (!confirm(`Restore "${record.filename}"? This replaces this restaurant's current menu, tables, chefs, team, awards, coupons, reviews, orders and chat history with what's in the backup.`)) return;
+    if (
+      !(await confirmDialog({
+        title: "Restore this backup?",
+        message: `${record.filename} replaces this restaurant's current menu, tables, orders, customers, bookings, inventory, staff and website content.`,
+        confirmLabel: "Restore backup",
+      }))
+    )
+      return;
     setRowError(null);
     setRowResult(null);
     setBusyId(record._id);
@@ -151,7 +237,14 @@ export default function Backup() {
   }
 
   async function removeRecord(record: BackupRecordDto) {
-    if (!confirm(`Delete "${record.filename}"? This cannot be undone.`)) return;
+    if (
+      !(await confirmDialog({
+        title: "Delete this backup?",
+        message: `${record.filename} is removed from the server. This can't be undone.`,
+        confirmLabel: "Delete backup",
+      }))
+    )
+      return;
     setRowError(null);
     setBusyId(record._id);
     try {
@@ -169,7 +262,7 @@ export default function Backup() {
     setScheduleSaved(false);
     setScheduleSaving(true);
     try {
-      const res = await api.put<ScheduleDto>("/backup/schedule", { enabled: schedule.enabled, time: schedule.time });
+      const res = await api.put<ScheduleDto>("/backup/schedule", { enabled: schedule.enabled, times: schedule.times });
       setSchedule(res.data);
       setScheduleSaved(true);
     } catch (err) {
@@ -188,7 +281,15 @@ export default function Backup() {
 
   async function restoreFromUpload() {
     if (!file || !confirmed) return;
-    if (!confirm("This replaces this restaurant's current menu, tables, chefs, team, awards, coupons, reviews, orders and chat history with what's in the file. Continue?")) return;
+    if (
+      !(await confirmDialog({
+        title: "Restore from this file?",
+        message:
+          "This replaces this restaurant's current menu, tables, orders, customers, bookings, inventory, staff and website content with what's in the file.",
+        confirmLabel: "Restore",
+      }))
+    )
+      return;
 
     setRestoreError(null);
     setRestoreResult(null);
@@ -212,18 +313,53 @@ export default function Backup() {
     }
   }
 
-  return (
-    <div className="flex flex-col gap-6">
-      <h1 className="text-2xl font-bold text-slate-800">Backup &amp; Restore</h1>
-      <p className="text-sm text-slate-500">
-        Generate snapshots of this restaurant's data (menu, tables, chefs, team, awards, coupons, reviews, orders and
-        chat history), stored on the server so they can be downloaded or restored later - into this same database,
-        or a fresh one after migrating servers. Admin logins are not included; you always sign in with your current
-        admin account.
-      </p>
+  const tourSteps: TourStep[] = useMemo(
+    () => [
+      {
+        target: "backup-generate",
+        title: "Generate a backup",
+        description: "Download a snapshot straight to your device, or (where supported) keep a copy on the server too.",
+      },
+      ...(serverStorage
+        ? [
+            {
+              target: "backup-schedule",
+              title: "Automatic daily backup",
+              description: "Turn on a daily automatic backup at a time you choose.",
+            },
+            {
+              target: "backup-list",
+              title: "Backups on this server",
+              description: "Download, restore or delete a past backup. Restoring replaces this restaurant's current data.",
+            },
+          ]
+        : []),
+      {
+        target: "backup-upload",
+        title: "Restore from an uploaded file",
+        description: "For migrating servers: upload a backup JSON file downloaded elsewhere to restore it here.",
+      },
+    ],
+    [serverStorage]
+  );
+  usePageTour(tourSteps);
 
-      <Card>
-        <h2 className="mb-2 text-lg font-semibold text-slate-800">Generate a backup</h2>
+  return (
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 sm:gap-6">
+      <PageHeader
+        title="Backup & Restore"
+        description={
+          <>
+            Generate snapshots of this restaurant's data (menu, tables, orders, customers, bookings, inventory, staff
+            and website content), stored on the server so they can be downloaded or restored later - into this same
+            database, or a fresh one after migrating servers. Admin logins are not included; you always sign in with
+            your current admin account.
+          </>
+        }
+      />
+
+      <Card data-tour="backup-generate">
+        <h2 className="mb-3 text-base font-semibold text-slate-900">Generate a backup</h2>
         <p className="mb-3 text-sm text-slate-500">
           <strong>Download backup</strong> saves the snapshot straight to your device and works on any host.
           {serverStorage
@@ -244,129 +380,162 @@ export default function Backup() {
       </Card>
 
       {serverStorage && (
-      <Card>
-        <h2 className="mb-2 text-lg font-semibold text-slate-800">Automatic daily backup</h2>
-        <p className="mb-3 text-sm text-slate-500">When enabled, a backup is generated automatically every day at the chosen time.</p>
-        <ErrorText>{scheduleError}</ErrorText>
-        <div className="flex flex-wrap items-center gap-4">
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input
-              type="checkbox"
-              checked={schedule.enabled}
-              onChange={(e) => {
-                setSchedule((s) => ({ ...s, enabled: e.target.checked }));
-                setScheduleSaved(false);
-              }}
-            />
-            Enabled
-          </label>
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            Time
-            <input
-              type="time"
-              className="rounded-md border border-slate-300 px-2 py-1 text-sm"
-              value={schedule.time}
-              onChange={(e) => {
-                setSchedule((s) => ({ ...s, time: e.target.value }));
-                setScheduleSaved(false);
-              }}
-            />
-          </label>
-          <Button onClick={saveSchedule} disabled={scheduleSaving} className="self-start">
-            {scheduleSaving ? "Saving..." : "Save schedule"}
-          </Button>
-          {scheduleSaved && <span className="text-sm text-green-700">Saved</span>}
-        </div>
-        {schedule.lastRunAt && (
-          <p className="mt-2 text-xs text-slate-400">Last automatic run: {new Date(schedule.lastRunAt).toLocaleString()}</p>
-        )}
-      </Card>
+        <Card data-tour="backup-schedule">
+          <h2 className="mb-3 text-base font-semibold text-slate-900">Automatic daily backup</h2>
+          <p className="mb-3 text-sm text-slate-500">
+            When enabled, a backup is generated automatically every day at each of the times below (up to 6).
+          </p>
+          <ErrorText>{scheduleError}</ErrorText>
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-3">
+              <Switch
+                id="backup-enabled"
+                checked={schedule.enabled}
+                onChange={(v) => {
+                  setSchedule((s) => ({ ...s, enabled: v }));
+                  setScheduleSaved(false);
+                }}
+              />
+              <label htmlFor="backup-enabled" className="text-sm font-medium text-slate-700">
+                Enabled
+              </label>
+            </div>
+            <div className="flex flex-col gap-2">
+              <span className="text-sm font-medium text-slate-700">Times each day</span>
+              {schedule.times.map((t, index) => (
+                <div key={index} className="flex items-center gap-2">
+                  <Input
+                    type="time"
+                    className="!w-36"
+                    value={t}
+                    onChange={(e) => {
+                      const next = schedule.times.map((x, i) => (i === index ? e.target.value : x));
+                      setSchedule((s) => ({ ...s, times: next }));
+                      setScheduleSaved(false);
+                    }}
+                  />
+                  {schedule.times.length > 1 && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        setSchedule((s) => ({ ...s, times: s.times.filter((_, i) => i !== index) }));
+                        setScheduleSaved(false);
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  )}
+                </div>
+              ))}
+              {schedule.times.length < 6 && (
+                <Button
+                  variant="secondary"
+                  className="self-start"
+                  onClick={() => {
+                    setSchedule((s) => ({ ...s, times: [...s.times, "14:00"] }));
+                    setScheduleSaved(false);
+                  }}
+                >
+                  Add another time
+                </Button>
+              )}
+            </div>
+            <Button onClick={saveSchedule} disabled={scheduleSaving} className="self-start">
+              {scheduleSaving ? "Saving..." : "Save schedule"}
+            </Button>
+            {scheduleSaved && <span className="text-sm font-medium text-emerald-700">Saved</span>}
+          </div>
+          {schedule.lastRunAt && (
+            <p className="mt-2 text-xs text-slate-400">
+              Last automatic run: {new Date(schedule.lastRunAt).toLocaleString()}
+            </p>
+          )}
+        </Card>
       )}
 
       {serverStorage && (
-      <Card>
-        <h2 className="mb-2 text-lg font-semibold text-slate-800">Backups on this server</h2>
-        <ErrorText>{listError}</ErrorText>
-        <ErrorText>{rowError}</ErrorText>
-        {rowResult && (
-          <div className="mb-3 rounded-md bg-green-50 px-3 py-2 text-sm text-green-800">
-            <p className="font-medium">{rowResult.message}</p>
-            <ul className="mt-1 grid grid-cols-2 gap-x-4 gap-y-0.5 sm:grid-cols-3">
-              {Object.entries(rowResult.summary).map(([key, count]) => (
-                <li key={key}>
-                  {key}: {count}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {loadingList ? (
-          <p className="text-sm text-slate-500">Loading...</p>
-        ) : records.length === 0 ? (
-          <p className="text-sm text-slate-500">No backups yet - generate one above.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-500">
-                  <th className="py-2 pr-3 font-medium">File</th>
-                  <th className="py-2 pr-3 font-medium">Created</th>
-                  <th className="py-2 pr-3 font-medium">Trigger</th>
-                  <th className="py-2 pr-3 font-medium">Size</th>
-                  <th className="py-2 pr-3 font-medium">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {records.map((record) => (
-                  <tr key={record._id} className="border-b border-slate-100">
-                    <td className="py-2 pr-3 font-mono text-xs text-slate-700">{record.filename}</td>
-                    <td className="py-2 pr-3 text-slate-600">{new Date(record.createdAt).toLocaleString()}</td>
-                    <td className="py-2 pr-3 text-slate-600 capitalize">{record.trigger}</td>
-                    <td className="py-2 pr-3 text-slate-600">{formatSize(record.sizeBytes)}</td>
-                    <td className="py-2 pr-3">
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          variant="secondary"
-                          disabled={busyId === record._id}
-                          onClick={() => downloadRecord(record)}
-                        >
-                          Download
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          disabled={busyId === record._id}
-                          onClick={() => restoreRecord(record)}
-                        >
-                          Restore
-                        </Button>
-                        <Button variant="danger" disabled={busyId === record._id} onClick={() => removeRecord(record)}>
-                          Delete
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
+        <Card data-tour="backup-list">
+          <h2 className="mb-3 text-base font-semibold text-slate-900">Backups on this server</h2>
+          <ErrorText>{listError}</ErrorText>
+          <ErrorText>{rowError}</ErrorText>
+          {rowResult && (
+            <div className="mb-3 rounded-md bg-green-50 px-3 py-2 text-sm text-green-800">
+              <p className="font-medium">{rowResult.message}</p>
+              <ul className="mt-1 grid grid-cols-2 gap-x-4 gap-y-0.5 sm:grid-cols-3">
+                {Object.entries(rowResult.summary).map(([key, count]) => (
+                  <li key={key}>
+                    {key}: {count}
+                  </li>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
+              </ul>
+            </div>
+          )}
+          {loadingList ? (
+            <p className="text-sm text-slate-500">Loading...</p>
+          ) : records.length === 0 ? (
+            <p className="text-sm text-slate-500">No backups yet - generate one above.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500">
+                    <th>File</th>
+                    <th>Created</th>
+                    <th>Trigger</th>
+                    <th>Size</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {records.map((record) => (
+                    <tr key={record._id} className="border-b border-slate-100">
+                      <td className="pr-3 font-mono text-xs text-slate-700">{record.filename}</td>
+                      <td className="pr-3 text-slate-600">{new Date(record.createdAt).toLocaleString()}</td>
+                      <td className="pr-3 text-slate-600 capitalize">{record.trigger}</td>
+                      <td className="pr-3 text-slate-600">{formatSize(record.sizeBytes)}</td>
+                      <td className="pr-3">
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            variant="secondary"
+                            disabled={busyId === record._id}
+                            onClick={() => downloadRecord(record)}
+                          >
+                            Download
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            disabled={busyId === record._id}
+                            onClick={() => restoreRecord(record)}
+                          >
+                            Restore
+                          </Button>
+                          <Button
+                            variant="danger"
+                            disabled={busyId === record._id}
+                            onClick={() => removeRecord(record)}
+                          >
+                            Delete
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
       )}
 
-      <Card>
-        <h2 className="mb-2 text-lg font-semibold text-slate-800">Restore from an uploaded file</h2>
+      <Card data-tour="backup-upload">
+        <h2 className="mb-3 text-base font-semibold text-slate-900">Restore from an uploaded file</h2>
         <p className="mb-3 text-sm text-slate-500">
           For migrating from a different server: upload a backup JSON file downloaded from there. This replaces this
-          restaurant's current menu, tables, chefs, team, awards, coupons, reviews, orders and chat history with
+          restaurant's current menu, tables, orders, customers, bookings, inventory, staff and website content with
           what's in the file.
         </p>
         <div className="flex flex-col gap-3">
-          <input
-            type="file"
-            accept="application/json,.json"
-            onChange={handleFile}
-            className="text-sm text-slate-600"
-          />
+          <input type="file" accept="application/json,.json" onChange={handleFile} className="text-sm text-slate-600" />
           {file && (
             <label className="flex items-start gap-2 text-sm text-slate-700">
               <input
@@ -380,7 +549,7 @@ export default function Backup() {
           )}
           <ErrorText>{restoreError}</ErrorText>
           {restoreResult && (
-            <div className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-800">
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">
               <p className="font-medium">{restoreResult.message}</p>
               <ul className="mt-1 grid grid-cols-2 gap-x-4 gap-y-0.5 sm:grid-cols-3">
                 {Object.entries(restoreResult.summary).map(([key, count]) => (
@@ -401,6 +570,69 @@ export default function Backup() {
           </Button>
         </div>
       </Card>
+
+      {isOwner && <DatabaseConnection />}
+
+      {isOwner && (
+        <Card data-tour="backup-reset">
+          <h2 className="mb-3 text-base font-semibold text-slate-900">Reset data</h2>
+          <p className="mb-3 text-sm text-slate-500">
+            Permanently empty the collections you tick, for example to clear test orders before going live.
+            {serverStorage
+              ? " A backup is saved on the server first, so you can restore it from the list above."
+              : " This host can't keep a backup copy, so use Download backup above first."}{" "}
+            Orders and order items are reset together, and the invoice counters can only be reset with the orders.
+          </p>
+          <ErrorText>{resetError}</ErrorText>
+          {resetResult && (
+            <div className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">
+              <p className="font-medium">
+                Data reset{resetResult.backupFilename ? `. Backup saved as ${resetResult.backupFilename}.` : "."}
+              </p>
+              <ul className="mt-1 grid grid-cols-2 gap-x-4 gap-y-0.5 sm:grid-cols-3">
+                {Object.entries(resetResult.removed).map(([key, count]) => (
+                  <li key={key}>
+                    {key}: {count} removed
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
+            {collections.map((c) => (
+              <label key={c.key} className="flex items-center gap-2 py-1 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={picked.has(c.key)}
+                  onChange={() => togglePicked(c.key)}
+                  disabled={c.count === 0 && !picked.has(c.key)}
+                />
+                <span className="flex-1">{c.label}</span>
+                <span className="text-xs tabular-nums text-slate-400">{c.count}</span>
+              </label>
+            ))}
+          </div>
+          <div className="mt-4 flex flex-wrap items-end gap-3">
+            <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
+              Your admin password
+              <Input
+                type="password"
+                className="!w-56"
+                value={resetPassword}
+                onChange={(e) => setResetPassword(e.target.value)}
+                autoComplete="current-password"
+              />
+            </label>
+            <Button
+              variant="danger"
+              onClick={resetSelected}
+              disabled={picked.size === 0 || !resetPassword || resetting}
+            >
+              {resetting ? "Resetting..." : `Reset ${picked.size} selected`}
+            </Button>
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

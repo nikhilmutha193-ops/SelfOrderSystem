@@ -1,16 +1,20 @@
 import { Request, Response } from "express";
-import Order from "../models/Order";
-import OrderItem from "../models/OrderItem";
-import FoodItem from "../models/FoodItem";
-import Restaurant from "../models/Restaurant";
-import AuditLog from "../models/AuditLog";
+
 import { asyncHandler } from "../middleware/errorHandler";
+import AuditLog from "../models/AuditLog";
+import FoodItem from "../models/FoodItem";
+import Order from "../models/Order";
+import OrderItem, { IOrderItem } from "../models/OrderItem";
+import Refund from "../models/Refund";
+import Restaurant from "../models/Restaurant";
 import { HttpError } from "../utils/httpError";
+import { kotStepsOf } from "../utils/kotSteps";
+import { businessDateLabel } from "../utils/businessDay";
+import { resolvePeriod, withinPeriod } from "../utils/dateRange";
 import { computeInvoiceTotals } from "../utils/invoice";
 
 const DEFAULT_TZ = "Asia/Kolkata";
 
-/** Local date "YYYY-MM-DD" and hour (0-23) of an instant in the restaurant's timezone. */
 function localParts(at: Date, timeZone: string): { date: string; hour: number } {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone,
@@ -21,32 +25,31 @@ function localParts(at: Date, timeZone: string): { date: string; hour: number } 
     hour12: false,
   }).formatToParts(at);
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return { date: `${get("year")}-${get("month")}-${get("day")}`, hour: (Number(get("hour")) % 24) || 0 };
+  return { date: `${get("year")}-${get("month")}-${get("day")}`, hour: Number(get("hour")) % 24 || 0 };
 }
 
-/**
- * Revenue and mix over the last N days (default 14), computed from closed (paid) orders.
- * Grand totals mirror the invoice logic (subtotal - discount + tax) so the numbers match
- * what guests were actually charged. Days/hours are bucketed in the restaurant's timezone.
- */
 export const getSalesAnalytics = asyncHandler(async (req: Request, res: Response) => {
-  const days = Math.min(90, Math.max(1, Number((req.query as { days?: string }).days) || 14));
-  const restaurant = await Restaurant.findById(req.restaurantId).select("taxRates timezone");
+  const q = req.query as { days?: string; from?: string; to?: string };
+  const restaurant = await Restaurant.findById(req.restaurantId).select("taxRates timezone dayEndTime");
   const tz = restaurant?.timezone || DEFAULT_TZ;
   const taxRates = restaurant?.taxRates || [];
+  // Either a date range (from and to, both days counted, up to a year) or the last `days` days.
+  const period = resolvePeriod({ days: q.days ? Number(q.days) : undefined, from: q.from, to: q.to }, restaurant);
+  const days = period.dates.length;
 
-  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
   const orders = await Order.find({
     restaurantId: req.restaurantId,
     status: "closed",
-    checkoutTime: { $gte: since },
+    checkoutTime: withinPeriod(period),
   })
-    .select("orderType checkoutTime discountAmount")
+    .select("orderType checkoutTime discountAmount bill")
     .lean();
 
   const orderIds = orders.map((o) => o._id);
-  const items = await OrderItem.find({ orderId: { $in: orderIds } }).select("orderId status total foodName quantity").lean();
-  const itemsByOrder = new Map<string, { status: string; total: number }[]>();
+  const items = await OrderItem.find({ orderId: { $in: orderIds } })
+    .select("orderId status total foodName quantity refundedQty")
+    .lean();
+  const itemsByOrder = new Map<string, Pick<IOrderItem, "status" | "total">[]>();
   for (const it of items) {
     const key = it.orderId.toString();
     if (!itemsByOrder.has(key)) itemsByOrder.set(key, []);
@@ -59,10 +62,14 @@ export const getSalesAnalytics = asyncHandler(async (req: Request, res: Response
   let totalRevenue = 0;
 
   for (const o of orders) {
-    const grand = computeInvoiceTotals(itemsByOrder.get(o._id.toString()) as any, taxRates, o.discountAmount).grandTotal;
+    const grand =
+      o.bill?.grandTotal ??
+      computeInvoiceTotals(itemsByOrder.get(o._id.toString()) ?? [], taxRates, o.discountAmount).grandTotal;
     totalRevenue += grand;
     const when = o.checkoutTime ? new Date(o.checkoutTime) : new Date();
-    const { date, hour } = localParts(when, tz);
+    const { hour } = localParts(when, tz);
+    // Days are business days (they end at the restaurant's day end time), like the rest of the reports.
+    const date = businessDateLabel(when, restaurant?.dayEndTime, tz);
     const d = byDay.get(date) ?? { revenue: 0, orders: 0 };
     d.revenue += grand;
     d.orders += 1;
@@ -75,28 +82,68 @@ export const getSalesAnalytics = asyncHandler(async (req: Request, res: Response
     byType.set(o.orderType, t);
   }
 
-  // Top dishes by quantity across the same closed orders.
+  // Refunds are taken off on the day they were given, by the type of the order they belong to.
+  const refunds = await Refund.find({ restaurantId: req.restaurantId, createdAt: withinPeriod(period) })
+    .select("orderId amount createdAt")
+    .lean();
+  const refundOrderTypes = new Map(orders.map((o) => [o._id.toString(), o.orderType]));
+  const unknownOrderIds = refunds.map((r) => r.orderId).filter((id) => !refundOrderTypes.has(id.toString()));
+  if (unknownOrderIds.length > 0) {
+    const older = await Order.find({ _id: { $in: unknownOrderIds } }).select("orderType").lean();
+    for (const o of older) refundOrderTypes.set(o._id.toString(), o.orderType);
+  }
+  const refundsByDay = new Map<string, number>();
+  let totalRefunds = 0;
+  for (const r of refunds) {
+    totalRefunds += r.amount;
+    const { hour } = localParts(new Date(r.createdAt), tz);
+    const date = businessDateLabel(new Date(r.createdAt), restaurant?.dayEndTime, tz);
+    refundsByDay.set(date, (refundsByDay.get(date) ?? 0) + r.amount);
+    byHour[hour].revenue -= r.amount;
+    const type = refundOrderTypes.get(r.orderId.toString());
+    if (type) {
+      const t = byType.get(type) ?? { revenue: 0, orders: 0 };
+      t.revenue -= r.amount;
+      byType.set(type, t);
+    }
+  }
+
+  // Top dishes by quantity across the same closed orders, less what was refunded.
   const dish = new Map<string, { name: string; qty: number; revenue: number }>();
   for (const it of items) {
     if (it.status === "cancelled") continue;
+    const kept = Math.max(0, it.quantity - (it.refundedQty ?? 0));
+    if (kept === 0) continue;
     const key = it.foodName;
     const d = dish.get(key) ?? { name: it.foodName, qty: 0, revenue: 0 };
-    d.qty += it.quantity;
-    d.revenue += it.total;
+    d.qty += kept;
+    d.revenue += (it.total * kept) / it.quantity;
     dish.set(key, d);
   }
 
   // A continuous day series so the chart has no gaps.
-  const dayjs: { date: string; revenue: number; orders: number }[] = [];
-  for (let i = days - 1; i >= 0; i--) {
-    const { date } = localParts(new Date(Date.now() - i * 24 * 60 * 60 * 1000), tz);
+  const dayjs: { date: string; revenue: number; orders: number; refunds: number; gross: number }[] = [];
+  for (const date of period.dates) {
     const d = byDay.get(date) ?? { revenue: 0, orders: 0 };
-    dayjs.push({ date, revenue: round2(d.revenue), orders: d.orders });
+    const refunded = refundsByDay.get(date) ?? 0;
+    dayjs.push({
+      date,
+      revenue: round2(d.revenue - refunded),
+      orders: d.orders,
+      refunds: round2(refunded),
+      gross: round2(d.revenue),
+    });
   }
 
   res.json({
     days,
-    totalRevenue: round2(totalRevenue),
+    from: period.from,
+    to: period.to,
+    // Net of refunds; `grossRevenue` is before them.
+    totalRevenue: round2(totalRevenue - totalRefunds),
+    grossRevenue: round2(totalRevenue),
+    totalRefunds: round2(totalRefunds),
+    refundCount: refunds.length,
     totalOrders: orders.length,
     byDay: dayjs,
     byHour: byHour.map((h, hour) => ({ hour, revenue: round2(h.revenue), orders: h.orders })),
@@ -108,20 +155,35 @@ export const getSalesAnalytics = asyncHandler(async (req: Request, res: Response
   });
 });
 
-/** Per-dish actual prep time (ready - KOT printed) vs the configured estimate. */
 export const getPrepAnalytics = asyncHandler(async (req: Request, res: Response) => {
+  // The clock starts when the KOT is generated (default) or when the kitchen starts cooking, and stops at Ready
+  // (default) or Served, as chosen under Settings -> Kitchen tickets. Ready falls back to the kitchen's own serve when
+  // a dish never had a Ready step (`servedAt`; paying and offline syncs do not set it, so they never count as cooking
+  // time). With no Cooking step there is no start to find, so the KOT time is used.
+  const restaurant = await Restaurant.findById(req.restaurantId)
+    .select("kotSettings.prepMeasuredTo kotSettings.prepMeasuredFrom kotSettings.steps")
+    .lean();
+  const measuredTo = restaurant?.kotSettings?.prepMeasuredTo === "served" ? "served" : "ready";
+  const cookingStepOff = !kotStepsOf(restaurant?.kotSettings).preparing;
+  const wantsCooking = restaurant?.kotSettings?.prepMeasuredFrom === "cooking";
+  const measuredFrom = wantsCooking && !cookingStepOff ? "cooking" : "kot";
   const items = await OrderItem.find({
     restaurantId: req.restaurantId,
     kotPrintedAt: { $ne: null },
-    readyAt: { $ne: null },
+    ...(measuredFrom === "cooking" ? { preparingAt: { $ne: null } } : {}),
+    ...(measuredTo === "served"
+      ? { servedAt: { $ne: null } }
+      : { $or: [{ readyAt: { $ne: null } }, { servedAt: { $ne: null } }] }),
   })
-    .select("foodItemId foodName kotPrintedAt readyAt")
+    .select("foodItemId foodName kotPrintedAt preparingAt readyAt servedAt")
     .lean();
 
   const agg = new Map<string, { name: string; totalMin: number; count: number }>();
   for (const it of items) {
-    if (!it.kotPrintedAt || !it.readyAt) continue;
-    const mins = (new Date(it.readyAt).getTime() - new Date(it.kotPrintedAt).getTime()) / 60000;
+    const doneAt = measuredTo === "served" ? it.servedAt : (it.readyAt ?? it.servedAt);
+    const startedAt = measuredFrom === "cooking" ? it.preparingAt : it.kotPrintedAt;
+    if (!startedAt || !doneAt) continue;
+    const mins = (new Date(doneAt).getTime() - new Date(startedAt).getTime()) / 60000;
     if (mins < 0 || mins > 600) continue; // ignore corrupt/absurd spans
     // Aggregator lines have no local menu item, so group those by name instead.
     const key = it.foodItemId ? it.foodItemId.toString() : `name:${it.foodName}`;
@@ -132,7 +194,9 @@ export const getPrepAnalytics = asyncHandler(async (req: Request, res: Response)
   }
 
   const foods = await FoodItem.find({ restaurantId: req.restaurantId }).select("name prepTimeMinutes").lean();
-  const estimateById = new Map(foods.map((f) => [f._id.toString(), { name: f.name, estimate: f.prepTimeMinutes ?? 0 }]));
+  const estimateById = new Map(
+    foods.map((f) => [f._id.toString(), { name: f.name, estimate: f.prepTimeMinutes ?? 0 }])
+  );
 
   const rows = Array.from(agg, ([id, a]) => {
     const est = estimateById.get(id);
@@ -146,7 +210,7 @@ export const getPrepAnalytics = asyncHandler(async (req: Request, res: Response)
     };
   }).sort((a, b) => b.samples - a.samples);
 
-  res.json({ rows });
+  res.json({ rows, measuredTo, measuredFrom, ...(wantsCooking && cookingStepOff ? { cookingStepOff: true } : {}) });
 });
 
 export const getAuditLog = asyncHandler(async (req: Request, res: Response) => {

@@ -1,12 +1,9 @@
 import { Request, Response } from "express";
 import { Types } from "mongoose";
-import Coupon, { CouponType } from "../models/Coupon";
-import { asyncHandler } from "../middleware/errorHandler";
-import { HttpError } from "../utils/httpError";
 
-function validId(id: string) {
-  if (!Types.ObjectId.isValid(id)) throw new HttpError(400, "Invalid id");
-}
+import { asyncHandler } from "../middleware/errorHandler";
+import Coupon, { CouponType } from "../models/Coupon";
+import { HttpError } from "../utils/httpError";
 
 interface CouponBody {
   code?: string;
@@ -15,7 +12,12 @@ interface CouponBody {
   minOrderValue?: number;
   maxDiscountAmount?: number | null;
   usageLimit?: number | null;
+  perCustomerLimit?: number | null;
   expiresAt?: string | null;
+}
+
+function validId(id: string) {
+  if (!Types.ObjectId.isValid(id)) throw new HttpError(400, "Invalid id");
 }
 
 function validateCouponBody(body: CouponBody, requireCore: boolean) {
@@ -46,6 +48,13 @@ function validateCouponBody(body: CouponBody, requireCore: boolean) {
   ) {
     throw new HttpError(400, "usageLimit must be at least 1");
   }
+  if (
+    body.perCustomerLimit !== undefined &&
+    body.perCustomerLimit !== null &&
+    (typeof body.perCustomerLimit !== "number" || body.perCustomerLimit < 1)
+  ) {
+    throw new HttpError(400, "perCustomerLimit must be at least 1");
+  }
 }
 
 export const listCoupons = asyncHandler(async (req: Request, res: Response) => {
@@ -68,6 +77,7 @@ export const createCoupon = asyncHandler(async (req: Request, res: Response) => 
     minOrderValue: body.minOrderValue ?? 0,
     maxDiscountAmount: body.maxDiscountAmount ?? undefined,
     usageLimit: body.usageLimit ?? undefined,
+    perCustomerLimit: body.perCustomerLimit ?? undefined,
     expiresAt: body.expiresAt ? new Date(body.expiresAt) : undefined,
     isActive: true,
   });
@@ -90,7 +100,7 @@ export const updateCoupon = asyncHandler(async (req: Request, res: Response) => 
   }
 
   const set: Record<string, unknown> = {};
-  const unset: Record<string, "" > = {};
+  const unset: Record<string, ""> = {};
 
   if (body.code !== undefined) set.code = body.code.trim().toUpperCase();
   if (body.type !== undefined) set.type = body.type;
@@ -103,6 +113,9 @@ export const updateCoupon = asyncHandler(async (req: Request, res: Response) => 
   if (body.usageLimit === null) unset.usageLimit = "";
   else if (body.usageLimit !== undefined) set.usageLimit = body.usageLimit;
 
+  if (body.perCustomerLimit === null) unset.perCustomerLimit = "";
+  else if (body.perCustomerLimit !== undefined) set.perCustomerLimit = body.perCustomerLimit;
+
   if (body.expiresAt === null) unset.expiresAt = "";
   else if (body.expiresAt !== undefined) set.expiresAt = new Date(body.expiresAt);
 
@@ -110,11 +123,9 @@ export const updateCoupon = asyncHandler(async (req: Request, res: Response) => 
   if (Object.keys(set).length > 0) update.$set = set;
   if (Object.keys(unset).length > 0) update.$unset = unset;
 
-  const coupon = await Coupon.findOneAndUpdate(
-    { _id: req.params.id, restaurantId: req.restaurantId },
-    update,
-    { new: true }
-  );
+  const coupon = await Coupon.findOneAndUpdate({ _id: req.params.id, restaurantId: req.restaurantId }, update, {
+    new: true,
+  });
   if (!coupon) throw new HttpError(404, "Coupon not found");
   res.json(coupon);
 });

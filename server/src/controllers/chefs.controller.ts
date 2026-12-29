@@ -1,7 +1,9 @@
 import { Request, Response } from "express";
 import { Types } from "mongoose";
-import Chef from "../models/Chef";
+
 import { asyncHandler } from "../middleware/errorHandler";
+import { forgetLogin } from "../modules/otp/otp.service";
+import Chef from "../models/Chef";
 import { HttpError } from "../utils/httpError";
 import { hashPassword } from "../utils/password";
 
@@ -35,7 +37,7 @@ export const updateChef = asyncHandler(async (req: Request, res: Response) => {
 
   const chef = await Chef.findOneAndUpdate(
     { _id: req.params.id, restaurantId: req.restaurantId },
-    { $set: { passwordHash: await hashPassword(password), password } },
+    { $set: { passwordHash: await hashPassword(password), password }, $inc: { tokenVersion: 1 } },
     { new: true }
   ).select("-passwordHash");
   if (!chef) throw new HttpError(404, "Chef not found");
@@ -46,5 +48,6 @@ export const deleteChef = asyncHandler(async (req: Request, res: Response) => {
   validId(req.params.id);
   const chef = await Chef.findOneAndDelete({ _id: req.params.id, restaurantId: req.restaurantId });
   if (!chef) throw new HttpError(404, "Chef not found");
+  await forgetLogin(req.restaurantId!, "chef", chef._id);
   res.json({ message: "Chef removed" });
 });

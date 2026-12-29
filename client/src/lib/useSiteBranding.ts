@@ -1,10 +1,13 @@
 import { useEffect } from "react";
-import { api } from "./apiClient";
+
+import { api } from "../shared/api/client";
+import { applyBrandColor } from "../shared/brand";
 
 interface PublicRestaurant {
   name: string;
   siteTitle?: string;
   faviconUrl?: string;
+  brandColor?: string;
 }
 
 function setFavicon(href: string) {
@@ -16,11 +19,6 @@ function setFavicon(href: string) {
   document.head.appendChild(link);
 }
 
-/**
- * Applies the restaurant's browser-tab title and favicon. Runs once for the whole
- * app so every page - landing, ordering, admin - carries the same branding rather
- * than the build-time placeholder in index.html.
- */
 export function useSiteBranding() {
   useEffect(() => {
     api
@@ -29,6 +27,7 @@ export function useSiteBranding() {
         const title = data.siteTitle?.trim() || data.name;
         if (title) document.title = title;
         if (data.faviconUrl) setFavicon(data.faviconUrl);
+        applyBrandColor(data.brandColor);
       })
       .catch(() => {
         // Branding is cosmetic - a failure here must not block the app.

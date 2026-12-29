@@ -1,12 +1,43 @@
 services:
-  # MONGO_URI must point at an external MongoDB (e.g. Atlas) - set it in a .env file at the repo root.
+  # A single-node replica set (transactions need a replica set, even with one member - see
+  # CLAUDE.md). The healthcheck initiates it once on first boot: rs.status() fails until then,
+  # the catch calls rs.initiate(), and later checks just see rs.status().ok. Published on 27017
+  # so `npm run dev` (outside Docker) and Compass can reach it too.
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    hostname: mongo
+    # A normal open-files limit. Many Linux servers hand containers a limit of about a billion, and MongoDB's start-up
+    # script then spins at 100% CPU for minutes without ever starting mongod (the container never becomes healthy).
+    ulimits:
+      nofile:
+        soft: 64000
+        hard: 64000
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    volumes:
+      - mongo_data:/data/db
+    ports:
+      - "27017:27017"
+    healthcheck:
+      test: >
+        mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate().ok }"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  # MONGO_URI defaults to the bundled mongo service above; set it in a .env file at the repo
+  # root to point at an external MongoDB (e.g. Atlas) instead - see .env.example.
   server:
     build:
       context: ./server
     restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
     environment:
       PORT: 5000
-      MONGO_URI: ${MONGO_URI:?Set MONGO_URI in a .env file at the repo root - see .env.example}
+      MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017/selforder?replicaSet=rs0}
       RESTAURANT_KEY: ${RESTAURANT_KEY:-resto_demo}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in a .env file at the repo root - see .env.example}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
@@ -23,9 +54,19 @@ services:
       R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
       R2_PUBLIC_BASE_URL: ${R2_PUBLIC_BASE_URL:-}
       R2_PRIVATE_BUCKET: ${R2_PRIVATE_BUCKET:-}
+      # Texts guests when a table booking is confirmed or cancelled/no-show. Leave unset to skip SMS entirely.
+      FAST2SMS_API_KEY: ${FAST2SMS_API_KEY:-}
+      # Sends sign-in codes on WhatsApp (Fast2SMS WhatsApp OTP template id). Leave unset to send texts only.
+      FAST2SMS_OTP_ID: ${FAST2SMS_OTP_ID:-}
+      # Emergency switch: 1 = nobody is asked for a sign-in code (OTP) and no code signs anyone in.
+      OTP_DISABLED: ${OTP_DISABLED:-}
     volumes:
       - uploads_data:/app/uploads
       - backups_data:/app/backups
+      - proofs_data:/app/proofs
+      - config_data:/app/config-data
+      - ./downloads:/app/downloads:ro
+      - invoices_data:/app/invoices
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:5000/health"]
       interval: 10s
@@ -38,8 +79,11 @@ services:
     build:
       context: ./server
     profiles: ["seed"]
+    depends_on:
+      mongo:
+        condition: service_healthy
     environment:
-      MONGO_URI: ${MONGO_URI:?Set MONGO_URI in a .env file at the repo root - see .env.example}
+      MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017/selforder?replicaSet=rs0}
       RESTAURANT_KEY: ${RESTAURANT_KEY:-resto_demo}
     command: ["node", "dist/utils/seed.js"]
 
@@ -50,9 +94,26 @@ services:
     depends_on:
       server:
         condition: service_healthy
+    environment:
+      # Extra Subject Alternative Name(s) for the self-signed HTTPS cert, so it's also valid
+      # for your LAN IP, e.g. TLS_EXTRA_SAN=IP:192.168.1.20 in your .env. Needed for camera
+      # access (the in-page QR scanner) to work when a phone opens the site over the LAN -
+      # browsers only expose the camera on a "secure context" (HTTPS, or localhost).
+      TLS_EXTRA_SAN: ${TLS_EXTRA_SAN:-}
     ports:
       - "${CLIENT_PORT:-8080}:80"
+      - "${CLIENT_TLS_PORT:-8443}:443"
+    volumes:
+      # Persists the generated self-signed cert across restarts/redeploys, so browsers don't
+      # need the one-time "accept this certificate" warning re-done every time you redeploy -
+      # only the first time, or after `docker compose down -v` / removing this volume.
+      - client_tls:/etc/nginx/tls
 
 volumes:
+  mongo_data:
   uploads_data:
   backups_data:
+  proofs_data:
+  config_data:
+  invoices_data:
+  client_tls:

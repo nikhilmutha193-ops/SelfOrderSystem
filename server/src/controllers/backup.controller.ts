@@ -1,17 +1,23 @@
 import { Request, Response } from "express";
-import Restaurant from "../models/Restaurant";
-import BackupRecord from "../models/BackupRecord";
+
 import { asyncHandler } from "../middleware/errorHandler";
-import { HttpError } from "../utils/httpError";
-import { isValidDayEndTime } from "../utils/businessDay";
+import BackupRecord from "../models/BackupRecord";
+import Restaurant from "../models/Restaurant";
+import { writeAudit } from "../utils/audit";
 import {
   applyBackupPayload,
   buildBackupJson,
   deleteBackupFile,
+  describeCollections,
   generateBackupFile,
   isBackupStorageAvailable,
   readBackupFile,
+  resetCollections,
 } from "../utils/backupService";
+import { backupTimes } from "../utils/backupScheduler";
+import { isValidDayEndTime } from "../utils/businessDay";
+import { HttpError } from "../utils/httpError";
+import { assertOwnerPassword } from "../utils/ownerConfirm";
 
 function sendAsAttachment(res: Response, filename: string, json: string) {
   res.setHeader("Content-Type", "application/json");
@@ -25,11 +31,6 @@ async function findOwnRecord(restaurantId: string, id: string) {
   return record;
 }
 
-/**
- * One-click "download a backup now". Built in memory and streamed straight to the browser,
- * so it works everywhere - including read-only serverless hosts where saving to the server
- * isn't possible.
- */
 export const exportBackup = asyncHandler(async (req: Request, res: Response) => {
   const { filename, json } = await buildBackupJson(req.restaurantId!);
   sendAsAttachment(res, filename, json);
@@ -39,14 +40,13 @@ export const generateBackup = asyncHandler(async (req: Request, res: Response) =
   if (!isBackupStorageAvailable()) {
     throw new HttpError(
       503,
-      "Saving backups on the server isn't available on this host (its storage is read-only). Use \"Download backup\" to save the file to your device instead."
+      'Saving backups on the server isn\'t available on this host (its storage is read-only). Use "Download backup" to save the file to your device instead.'
     );
   }
   const { record } = await generateBackupFile(req.restaurantId!, "manual");
   res.status(201).json(record);
 });
 
-/** Lets the client show the right controls: server-side saving vs download-only. */
 export const getBackupCapabilities = asyncHandler(async (_req: Request, res: Response) => {
   res.json({ serverStorage: isBackupStorageAvailable() });
 });
@@ -81,21 +81,64 @@ export const importBackup = asyncHandler(async (req: Request, res: Response) => 
   res.json({ message: "Restore complete", summary });
 });
 
-export const getBackupSchedule = asyncHandler(async (req: Request, res: Response) => {
+export const listCollections = asyncHandler(async (req: Request, res: Response) => {
+  res.json(await describeCollections(req.restaurantId!));
+});
+
+export const resetData = asyncHandler(async (req: Request, res: Response) => {
+  const { collections, password } = req.body as { collections?: unknown; password?: unknown };
+  if (!Array.isArray(collections) || collections.some((c) => typeof c !== "string")) {
+    throw new HttpError(400, "collections must be a list of names");
+  }
+  await assertOwnerPassword(req, password);
+
+  // Keep a copy on the server first whenever the host can store one, so a mistake can be restored.
+  let backupFilename: string | null = null;
+  if (isBackupStorageAvailable()) {
+    const { record } = await generateBackupFile(req.restaurantId!, "manual");
+    backupFilename = record.filename;
+  }
+  const removed = await resetCollections(req.restaurantId!, collections as string[]);
+  await writeAudit(
+    req,
+    "data.reset",
+    `Reset ${Object.entries(removed)
+      .map(([key, n]) => `${key} (${n})`)
+      .join(", ")}${backupFilename ? `; backup ${backupFilename}` : "; no backup saved"}`
+  );
+  res.json({ message: "Data reset", removed, backupFilename });
+});
+
+const MAX_BACKUP_TIMES = 6;
+
+function scheduleView(schedule: { enabled: boolean; time: string; times?: string[]; lastRunAt?: Date }) {
+  const times = backupTimes(schedule);
+  return { enabled: schedule.enabled, time: times[0] ?? schedule.time, times, lastRunAt: schedule.lastRunAt };
+}
+
+export const getBackupSchedule =asyncHandler(async (req: Request, res: Response) => {
   const restaurant = await Restaurant.findById(req.restaurantId);
   if (!restaurant) throw new HttpError(404, "Restaurant not found");
-  res.json(restaurant.backupSchedule);
+  res.json(scheduleView(restaurant.backupSchedule));
 });
 
 export const updateBackupSchedule = asyncHandler(async (req: Request, res: Response) => {
-  const { enabled, time } = req.body as { enabled?: boolean; time?: string };
+  const { enabled, time, times } = req.body as { enabled?: boolean; time?: string; times?: unknown };
   if (typeof enabled !== "boolean") throw new HttpError(400, "enabled must be a boolean");
-  if (typeof time !== "string" || !isValidDayEndTime(time)) throw new HttpError(400, "time must be in HH:mm format");
+  // `times` is the list; a client that only sends one `time` still works.
+  const wanted = times === undefined ? [time] : times;
+  if (!Array.isArray(wanted) || wanted.some((t) => typeof t !== "string" || !isValidDayEndTime(t))) {
+    throw new HttpError(400, "Every backup time must be in HH:mm format");
+  }
+  const list = [...new Set(wanted as string[])].sort();
+  if (list.length === 0) throw new HttpError(400, "Add at least one backup time");
+  if (list.length > MAX_BACKUP_TIMES) throw new HttpError(400, `You can set at most ${MAX_BACKUP_TIMES} backup times a day`);
 
   const restaurant = await Restaurant.findById(req.restaurantId);
   if (!restaurant) throw new HttpError(404, "Restaurant not found");
   restaurant.backupSchedule.enabled = enabled;
-  restaurant.backupSchedule.time = time;
+  restaurant.backupSchedule.times = list;
+  restaurant.backupSchedule.time = list[0];
   await restaurant.save();
-  res.json(restaurant.backupSchedule);
+  res.json(scheduleView(restaurant.backupSchedule));
 });

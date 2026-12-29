@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react";
-import { api, extractErrorMessage, uploadImage } from "../../lib/apiClient";
-import { Badge, Button, Card, ErrorText, Input, Textarea } from "../../components/ui";
+import { useEffect, useMemo, useState } from "react";
+
 import type { Award } from "../../lib/types";
+import { api, extractErrorMessage, uploadImage } from "../../shared/api/client";
+import { confirmDialog } from "../../shared/ui/confirm";
+import { usePageTour, type TourStep } from "../../shared/ui/PageTour";
+import { Badge, Button, Card, ErrorText, Input, PageHeader, Textarea } from "../../shared/ui/ui";
 
 export default function Awards() {
   const [awards, setAwards] = useState<Award[]>([]);
@@ -94,7 +97,14 @@ export default function Awards() {
   }
 
   async function remove(award: Award) {
-    if (!confirm(`Remove award "${award.title}"?`)) return;
+    if (
+      !(await confirmDialog({
+        title: "Remove this award?",
+        message: `${award.title} disappears from your landing page.`,
+        confirmLabel: "Remove award",
+      }))
+    )
+      return;
     try {
       await api.delete(`/awards/${award._id}`);
       load();
@@ -103,35 +113,54 @@ export default function Awards() {
     }
   }
 
-  return (
-    <div className="flex flex-col gap-6">
-      <h1 className="text-2xl font-bold text-slate-800">Awards &amp; Recognition</h1>
-      <p className="text-sm text-slate-500">These appear in the "Awards & Recognition" section of your public landing page.</p>
+  const tourSteps: TourStep[] = useMemo(
+    () => [
+      {
+        target: "award-form",
+        title: "Add an award",
+        description: "Title, who issued it, the year and an optional badge image or logo.",
+      },
+      {
+        target: "award-list",
+        title: "All awards",
+        description: "These show on the public landing page in sort order. Hide one, edit it, or remove it.",
+      },
+    ],
+    []
+  );
+  usePageTour(tourSteps);
 
-      <Card>
+  return (
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 sm:gap-6">
+      <PageHeader
+        title="Awards & Recognition"
+        description={<>These appear in the "Awards & Recognition" section of your public landing page.</>}
+      />
+
+      <Card data-tour="award-form">
         <form onSubmit={submit} className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="text-sm font-medium text-slate-700">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <label className="flex flex-col text-sm font-medium text-slate-700">
               Title
-              <Input className="mt-1" value={title} onChange={(e) => setTitle(e.target.value)} required />
+              <Input className="mt-1.5" value={title} onChange={(e) => setTitle(e.target.value)} required />
             </label>
-            <label className="text-sm font-medium text-slate-700">
+            <label className="flex flex-col text-sm font-medium text-slate-700">
               Issued by
-              <Input className="mt-1" value={issuer} onChange={(e) => setIssuer(e.target.value)} />
+              <Input className="mt-1.5" value={issuer} onChange={(e) => setIssuer(e.target.value)} />
             </label>
-            <label className="text-sm font-medium text-slate-700">
+            <label className="flex flex-col text-sm font-medium text-slate-700">
               Year
               <Input
-                className="mt-1 w-24"
+                className="mt-1.5"
                 type="number"
                 value={year}
                 onChange={(e) => setYear(e.target.value === "" ? "" : Number(e.target.value))}
               />
             </label>
-            <label className="text-sm font-medium text-slate-700">
+            <label className="flex flex-col text-sm font-medium text-slate-700">
               Sort order
               <Input
-                className="mt-1 w-24"
+                className="mt-1.5"
                 type="number"
                 value={sortOrder}
                 onChange={(e) => setSortOrder(Number(e.target.value))}
@@ -147,7 +176,7 @@ export default function Awards() {
               ) : (
                 <div className="flex h-14 w-14 items-center justify-center rounded-md bg-slate-100 text-2xl">🏆</div>
               )}
-              <div className="flex flex-col gap-1">
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/gif"
@@ -156,7 +185,7 @@ export default function Awards() {
                   className="text-sm text-slate-600"
                 />
                 <Input
-                  className="w-64"
+                  className="sm:!w-72"
                   placeholder="or paste an image URL"
                   value={imageUrl}
                   onChange={(e) => setImageUrl(e.target.value)}
@@ -166,9 +195,14 @@ export default function Awards() {
             </div>
           </div>
 
-          <label className="text-sm font-medium text-slate-700">
+          <label className="flex flex-col text-sm font-medium text-slate-700">
             Description
-            <Textarea className="mt-1" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
+            <Textarea
+              className="mt-1.5"
+              rows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
           </label>
           <div className="flex gap-2">
             <Button type="submit">{editing ? "Update" : "Add award"}</Button>
@@ -183,7 +217,7 @@ export default function Awards() {
 
       <ErrorText>{error}</ErrorText>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3" data-tour="award-list">
         {awards.map((award) => (
           <Card key={award._id} className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
@@ -194,22 +228,29 @@ export default function Awards() {
               )}
               <div>
                 <p className="font-semibold text-slate-800">{award.title}</p>
-                <p className="text-xs text-slate-500">
-                  {[award.issuer, award.year].filter(Boolean).join(" · ")}
-                </p>
+                <p className="text-xs text-slate-500">{[award.issuer, award.year].filter(Boolean).join(" · ")}</p>
               </div>
             </div>
             {award.description && <p className="text-sm text-slate-600">{award.description}</p>}
             <div className="flex items-center justify-between">
               <Badge tone={award.isActive ? "green" : "gray"}>{award.isActive ? "Visible" : "Hidden"}</Badge>
               <div className="flex gap-2 text-sm">
-                <button className="text-orange-600 hover:underline" onClick={() => edit(award)}>
+                <button
+                  className="rounded-md px-2 py-1 text-sm font-medium transition-colors text-orange-700 hover:bg-orange-50"
+                  onClick={() => edit(award)}
+                >
                   Edit
                 </button>
-                <button className="text-slate-600 hover:underline" onClick={() => toggleActive(award)}>
+                <button
+                  className="rounded-md px-2 py-1 text-sm font-medium transition-colors text-slate-600 hover:bg-slate-100"
+                  onClick={() => toggleActive(award)}
+                >
                   {award.isActive ? "Hide" : "Show"}
                 </button>
-                <button className="text-red-600 hover:underline" onClick={() => remove(award)}>
+                <button
+                  className="rounded-md px-2 py-1 text-sm font-medium transition-colors text-red-600 hover:bg-red-50"
+                  onClick={() => remove(award)}
+                >
                   Remove
                 </button>
               </div>

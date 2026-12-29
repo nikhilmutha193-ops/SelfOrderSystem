@@ -1,13 +1,12 @@
 import { Request } from "express";
-import AuditLog from "../models/AuditLog";
+
 import Admin from "../models/Admin";
+import AuditLog from "../models/AuditLog";
 import { describeError, logger } from "./logger";
 
-/**
- * Records a staff action for the audit trail. Best-effort: a logging failure must never
- * block the action it describes, so errors are swallowed and logged.
- */
-export async function writeAudit(req: Request, action: string, summary: string): Promise<void> {
+export type AuditActor = Pick<Request, "auth" | "admin" | "restaurantId">;
+
+export async function writeAudit(req: AuditActor, action: string, summary: string): Promise<void> {
   try {
     let actorName = "system";
     const actorId = req.auth?.id;
@@ -18,6 +17,29 @@ export async function writeAudit(req: Request, action: string, summary: string):
       if (admin) actorName = admin.username;
     }
     await AuditLog.create({ restaurantId: req.restaurantId, actorName, actorId, action, summary });
+  } catch (err) {
+    logger.error("audit: failed to record", { action, ...describeError(err) });
+  }
+}
+
+/**
+ * Records something done by someone who is not signed in through a token (a sign-in itself), or by a kitchen account:
+ * the actor is named directly. `actorId` is only kept for an admin account. Best-effort like `writeAudit`.
+ */
+export async function writeAuditAs(
+  restaurantId: string,
+  actor: { name: string; adminId?: string },
+  action: string,
+  summary: string
+): Promise<void> {
+  try {
+    await AuditLog.create({
+      restaurantId,
+      actorName: actor.name,
+      ...(actor.adminId ? { actorId: actor.adminId } : {}),
+      action,
+      summary,
+    });
   } catch (err) {
     logger.error("audit: failed to record", { action, ...describeError(err) });
   }
