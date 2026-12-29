@@ -12,6 +12,7 @@ import PageLoader from "../shared/ui/PageLoader";
 import RouteProgress from "../shared/ui/RouteProgress";
 import MaintenanceGate from "./MaintenanceGate";
 import ProtectedRoute from "./ProtectedRoute";
+import { SearchIndexing } from "./SearchIndexing";
 import AppProviders from "./providers";
 
 const Landing = lazy(() => import("../pages/Landing"));
@@ -89,6 +90,7 @@ export default function App() {
       <ErrorBoundary>
         <BrowserRouter>
           <RouteProgress />
+          <SearchIndexing />
           <MaintenanceGate>
           <Suspense fallback={<PageLoader />}>
             <Routes>

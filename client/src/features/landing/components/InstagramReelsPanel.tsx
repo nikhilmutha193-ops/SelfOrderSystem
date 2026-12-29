@@ -2,8 +2,8 @@ import { ExternalLink, Film, KeyRound, RefreshCw } from "lucide-react";
 import { useState } from "react";
 
 import { extractErrorMessage } from "../../../shared/api/client";
-import { Alert, Badge, Button, Field, Input, Select, Skeleton, Switch } from "../../../shared/ui/ui";
-import type { InstagramConnection, InstagramReel, InstagramState } from "../api";
+import { Alert, Badge, Button, Field, Input, Select, Skeleton, Switch, Textarea } from "../../../shared/ui/ui";
+import type { InstagramConnection, InstagramFeed, InstagramProfileDetails, InstagramReel, InstagramState } from "../api";
 import { confirmDialog } from "../../../shared/ui/confirm";
 import {
   useConnectInstagramToken,
@@ -11,9 +11,112 @@ import {
   useInstagram,
   useRemoveInstagramToken,
   useSaveInstagram,
+  useSaveInstagramProfile,
   useSaveSerpApiKey,
   useSetReelHidden,
 } from "../queries";
+
+type CountKey = "posts" | "followers" | "following";
+
+/**
+ * The page's details on the website's profile card (picture, name, posts / followers / following, bio). Fetched with
+ * the reels; what is typed here replaces the fetched value (empty = the fetched one), and the counts or the bio can be
+ * hidden. Saved by its own button.
+ */
+function ProfileSection({ canEdit, feed }: { canEdit: boolean; feed: InstagramFeed }) {
+  const save = useSaveInstagramProfile();
+  const fetched = feed.profile;
+  const [draft, setDraft] = useState<(InstagramProfileDetails & { showCounts: boolean; showBio: boolean }) | null>(null);
+  const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  const form = draft ?? { ...feed.profileOverride, showCounts: feed.showCounts, showBio: feed.showBio };
+  const set = (changes: Partial<typeof form>) => setDraft({ ...form, ...changes });
+  const countField = (key: CountKey, label: string) => (
+    <Field label={label} htmlFor={`ig-${key}`}>
+      <Input
+        id={`ig-${key}`}
+        type="number"
+        min={0}
+        inputMode="numeric"
+        value={form[key] ?? ""}
+        disabled={!canEdit}
+        placeholder={fetched[key] != null ? String(fetched[key]) : "Not fetched"}
+        onChange={(e) => set({ [key]: e.target.value === "" ? null : Math.max(0, Math.round(Number(e.target.value))) })}
+      />
+    </Field>
+  );
+
+  async function onSave() {
+    setMessage(null);
+    try {
+      await save.mutateAsync(form);
+      setDraft(null);
+      setMessage({ tone: "success", text: "Saved." });
+    } catch (err) {
+      setMessage({ tone: "error", text: extractErrorMessage(err) });
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white p-3">
+      <div className="flex items-start gap-3">
+        {fetched.pictureUrl ? (
+          <img src={fetched.pictureUrl} alt="" className="h-12 w-12 shrink-0 rounded-full object-cover" />
+        ) : null}
+        <div>
+          <p className="text-sm font-semibold text-slate-900">Page details on the website</p>
+          <p className="mt-0.5 text-xs text-slate-500">
+            The reels section shows your Instagram page like its own top: picture, name, posts, followers, following, bio
+            and a Follow button. They are fetched with the reels{fetched.fetchedAt ? ` (last ${ago(fetched.fetchedAt)})` : ""}.
+            Type here to show your own wording or numbers instead; leave a box empty to use the fetched value (shown in
+            grey).
+          </p>
+        </div>
+      </div>
+      <Field label="Page name" htmlFor="ig-name">
+        <Input
+          id="ig-name"
+          value={form.name}
+          maxLength={80}
+          disabled={!canEdit}
+          placeholder={fetched.name || "Your page name"}
+          onChange={(e) => set({ name: e.target.value })}
+        />
+      </Field>
+      <Field label="Bio" htmlFor="ig-bio" hint="Up to 400 characters. New lines are kept.">
+        <Textarea
+          id="ig-bio"
+          rows={3}
+          value={form.biography}
+          maxLength={400}
+          disabled={!canEdit}
+          placeholder={fetched.biography || "The few lines under your name on Instagram"}
+          onChange={(e) => set({ biography: e.target.value })}
+        />
+      </Field>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {countField("posts", "Posts")}
+        {countField("followers", "Followers")}
+        {countField("following", "Following")}
+      </div>
+      <div className="flex flex-wrap gap-x-6 gap-y-2">
+        <Switch
+          id="ig-show-counts"
+          checked={form.showCounts}
+          disabled={!canEdit}
+          onChange={(showCounts) => set({ showCounts })}
+          label="Show posts, followers and following"
+        />
+        <Switch id="ig-show-bio" checked={form.showBio} disabled={!canEdit} onChange={(showBio) => set({ showBio })} label="Show the bio" />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="secondary" disabled={!canEdit || !draft} loading={save.isPending} onClick={onSave}>
+          Save details
+        </Button>
+        {message && <span className={`text-sm ${message.tone === "error" ? "text-red-700" : "text-emerald-700"}`}>{message.text}</span>}
+      </div>
+    </div>
+  );
+}
 
 const COUNTS = [1, 2, 3, 4, 5, 6, 8, 9, 10, 12];
 
@@ -32,20 +135,24 @@ function ReelTile({
   canEdit,
   busy,
   onHidden,
+  square,
 }: {
   reel: InstagramReel;
   canEdit: boolean;
   busy: boolean;
   onHidden: (hidden: boolean) => void;
+  /** A photo post: a square picture instead of a tall reel. */
+  square?: boolean;
 }) {
+  const box = square ? "h-[72px] w-[72px]" : "h-24 w-[54px]";
   return (
     <li
       className={`flex gap-3 rounded-lg border border-slate-200 p-2.5 ${reel.hidden ? "bg-slate-50 opacity-70" : "bg-white"}`}
     >
       {reel.imageUrl ? (
-        <img src={reel.imageUrl} alt="" loading="lazy" className="h-24 w-[54px] shrink-0 rounded-md object-cover" />
+        <img src={reel.imageUrl} alt="" loading="lazy" className={`${box} shrink-0 rounded-md object-cover`} />
       ) : (
-        <span className="flex h-24 w-[54px] shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-400">
+        <span className={`flex ${box} shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-400`}>
           <Film size={18} aria-hidden="true" />
         </span>
       )}
@@ -273,7 +380,13 @@ export function InstagramReelsPanel({ canEdit }: { canEdit: boolean }) {
   const fetchNow = useFetchInstagram();
   const setHidden = useSetReelHidden();
   // What is typed here before it is saved; anything left alone follows what is saved.
-  const [draft, setDraft] = useState<{ enabled?: boolean; pageUrl?: string; maxItems?: number; useSerpApi?: boolean }>({});
+  const [draft, setDraft] = useState<{
+    enabled?: boolean;
+    pageUrl?: string;
+    maxItems?: number;
+    postsMaxItems?: number;
+    useSerpApi?: boolean;
+  }>({});
   const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
 
   if (isLoading) return <Skeleton className="h-40 w-full" />;
@@ -282,14 +395,17 @@ export function InstagramReelsPanel({ canEdit }: { canEdit: boolean }) {
   }
 
   const { feed, reels, connection, serpApi } = data;
+  const posts = data.posts ?? [];
   const form = {
     enabled: draft.enabled ?? feed.enabled,
     pageUrl: draft.pageUrl ?? feed.pageUrl,
     maxItems: draft.maxItems ?? feed.maxItems,
+    postsMaxItems: draft.postsMaxItems ?? feed.postsMaxItems ?? 5,
     useSerpApi: draft.useSerpApi ?? feed.useSerpApi,
   };
   const dirty = Object.keys(draft).length > 0;
   const shownCount = reels.filter((r) => !r.hidden).length;
+  const shownPosts = posts.filter((p) => !p.hidden).length;
 
   async function onSave() {
     setMessage(null);
@@ -309,7 +425,10 @@ export function InstagramReelsPanel({ canEdit }: { canEdit: boolean }) {
       if (result.feed.lastStatus === "ok") {
         setMessage({
           tone: "success",
-          text: result.added > 0 ? `Fetched. ${result.added} new reel${result.added === 1 ? "" : "s"} added.` : "Fetched. No new reels.",
+          text:
+            result.added + result.addedPosts > 0
+              ? `Fetched. ${result.added} new reel${result.added === 1 ? "" : "s"} and ${result.addedPosts} new post${result.addedPosts === 1 ? "" : "s"} added.`
+              : "Fetched. No new reels or posts.",
         });
       }
     } catch (err) {
@@ -320,9 +439,9 @@ export function InstagramReelsPanel({ canEdit }: { canEdit: boolean }) {
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">
       <div>
-        <h3 className="text-sm font-semibold text-slate-900">Fetch reels from Instagram</h3>
+        <h3 className="text-sm font-semibold text-slate-900">Fetch reels and posts from Instagram</h3>
         <p className="mt-0.5 text-xs text-slate-500">
-          The newest reels are picked up by themselves. Without an access token or SerpApi this reads your public page, which
+          The newest reels, and the newest photo posts for <strong>Latest posts</strong>, are picked up by themselves. Without an access token or SerpApi this reads your public page, which
           Instagram often refuses to servers; connect an access token (free) or use SerpApi below for a fetch that works. The
           reels already saved stay on the page when a fetch fails.
         </p>
@@ -333,12 +452,13 @@ export function InstagramReelsPanel({ canEdit }: { canEdit: boolean }) {
         checked={form.enabled}
         disabled={!canEdit}
         onChange={(enabled) => setDraft((d) => ({ ...d, enabled }))}
-        label="Fetch the reels automatically"
+        label="Fetch the reels and posts automatically"
         description="Fetches again by itself when the landing page is opened, at most every 6 hours."
       />
 
-      <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+      <div className="grid gap-3 sm:grid-cols-2">
         <Field
+          className="sm:col-span-2"
           label="Instagram page link"
           htmlFor="ig-page-url"
           hint={connection.connected ? "Follows the connected access token." : "For example https://www.instagram.com/yourpage/"}
@@ -365,7 +485,23 @@ export function InstagramReelsPanel({ canEdit }: { canEdit: boolean }) {
             ))}
           </Select>
         </Field>
+        <Field label="Posts to show" htmlFor="ig-posts-max-items">
+          <Select
+            id="ig-posts-max-items"
+            value={form.postsMaxItems}
+            disabled={!canEdit}
+            onChange={(e) => setDraft((d) => ({ ...d, postsMaxItems: Number(e.target.value) }))}
+          >
+            {COUNTS.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </Select>
+        </Field>
       </div>
+
+      <ProfileSection canEdit={canEdit} feed={feed} />
 
       <TokenSection canEdit={canEdit} connection={connection} />
 
@@ -402,7 +538,8 @@ export function InstagramReelsPanel({ canEdit }: { canEdit: boolean }) {
       {message && <Alert tone={message.tone === "success" ? "success" : "error"}>{message.text}</Alert>}
       {feed.lastStatus === "failed" && (
         <Alert tone="warning" title={`Could not fetch (${ago(feed.lastAttemptAt)})`}>
-          {feed.lastError} {reels.length > 0 ? "The reels from the last time it worked are still shown." : ""}
+          {feed.lastError}{" "}
+          {reels.length + posts.length > 0 ? "The reels and posts from the last time it worked are still shown." : ""}
         </Alert>
       )}
 
@@ -421,6 +558,29 @@ export function InstagramReelsPanel({ canEdit }: { canEdit: boolean }) {
                 canEdit={canEdit}
                 busy={setHidden.isPending && setHidden.variables?.id === reel._id}
                 onHidden={(hidden) => setHidden.mutate({ id: reel._id, hidden })}
+              />
+            ))}
+          </ul>
+        </>
+      )}
+
+      {posts.length > 0 && (
+        <>
+          <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Latest posts</h4>
+          <p className="text-xs text-slate-500">
+            {feed.enabled
+              ? `${shownPosts} of ${posts.length} fetched photo posts are shown (the newest ${Math.min(form.postsMaxItems, shownPosts)}, in Latest posts). Switch one off to keep it off the page. While none are shown the page uses its drawn stand-ins.`
+              : "The fetch is switched off, so Latest posts shows its drawn stand-ins. Switch it on above and save."}
+          </p>
+          <ul className="grid gap-2 sm:grid-cols-2" role="list">
+            {posts.map((post) => (
+              <ReelTile
+                key={post._id}
+                reel={post}
+                square
+                canEdit={canEdit}
+                busy={setHidden.isPending && setHidden.variables?.id === post._id}
+                onHidden={(hidden) => setHidden.mutate({ id: post._id, hidden })}
               />
             ))}
           </ul>

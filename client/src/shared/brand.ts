@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 
-// The restaurant's brand colour (restaurant.brandColor) re-tints every screen. The Tailwind
-// `orange-*` scale, the landing page and the guest order pages all read `--brand-*` variables
-// (index.css, styles/landing/main.css, styles/order.css), whose defaults are the built-in
+// The restaurant's brand colour (restaurant.brandColor) re-tints every screen except the landing
+// page, which keeps its own drawn palette. The Tailwind `orange-*` scale and the guest order pages
+// read `--brand-*` variables (index.css, styles/order.css), whose defaults are the built-in
 // terracotta. Applying a colour sets those variables on <html>; index.html re-applies the cached
 // set before the first paint so pages don't flash orange.
 

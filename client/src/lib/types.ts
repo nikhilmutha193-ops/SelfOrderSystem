@@ -840,6 +840,8 @@ export interface LandingRestaurant {
   heroImages: string[];
   logoUrl?: string;
   address?: string;
+  /** The restaurant's timezone (opening hours on the landing page are worked out in it). */
+  timezone?: string;
 }
 
 export interface LandingBestseller {
@@ -875,6 +877,18 @@ export interface LandingData {
   googleReviews: GoogleReview[];
   /** Whether table booking is switched on (the Book a table button shows only then). */
   booking?: { enabled: boolean };
+  /** Photo posts fetched from Instagram for "Latest posts" (empty: the drawn stand-ins show). */
+  instagramPosts?: { caption: string; url: string; imageUrl: string }[];
+  /** The Instagram page's details for the reels section's profile card; null: the plain logo, handle and Follow. */
+  instagramProfile?: {
+    username: string;
+    pageUrl: string;
+    name: string;
+    biography: string;
+    pictureUrl: string;
+    /** Null while the owner hides the counts. */
+    counts: { posts: number | null; followers: number | null; following: number | null } | null;
+  } | null;
 }
 
 export interface OrderCoupon {
@@ -891,6 +905,20 @@ export interface OrderCoupon {
 export interface LandingLink {
   label: string;
   url: string;
+}
+
+export interface LandingButtons {
+  /** The yellow Order Now pill in the top menu. */
+  navOrder: boolean;
+  tiffinButton: boolean;
+  reelsFollow: boolean;
+  postsFollow: boolean;
+  reelPlay: boolean;
+  reviewArrows: boolean;
+  bandButton: boolean;
+  directions: boolean;
+  outletMenu: boolean;
+  orderCardButton: boolean;
 }
 
 export interface LandingContent {
@@ -923,7 +951,8 @@ export interface LandingContent {
     title: string;
     lead: string;
     hint: string;
-    items: { title: string; text: string; imageUrl: string }[];
+    /** `hidden`: saved but not on the website. */
+    items: { title: string; text: string; imageUrl: string; hidden?: boolean }[];
   };
   menu: {
     enabled: boolean;
@@ -933,6 +962,8 @@ export interface LandingContent {
     ctaLabel: string;
     showCta?: boolean;
     showCardButton?: boolean;
+    /** The price on each dish card of the landing page (off hides it there only). */
+    showPrices?: boolean;
   };
   todaySpecial: { enabled: boolean; eyebrow: string; title: string; lead: string };
   reviews?: {
@@ -965,8 +996,23 @@ export interface LandingContent {
       city: string;
       area: string;
       address: string;
+      /** Free text, used only while no opening times are set. */
       hours: string;
+      /** Opening hours, "HH:mm" ("" = not set); a closing time before the opening time runs past midnight. */
+      daysLabel?: string;
+      openTime?: string;
+      closeTime?: string;
+      weekendDifferent?: boolean;
+      weekendOpenTime?: string;
+      weekendCloseTime?: string;
+      /** 0 = Sunday ... 6 = Saturday. */
+      closedDays?: number[];
       mapUrl: string;
+      /** The Google Maps embed pasted in the admin (its address only). */
+      mapEmbed?: string;
+      /** Worked out by the server on save: the map shown, and where it came from. */
+      mapSrc?: string;
+      mapSource?: "embed" | "link" | "address" | "";
       comingSoon: boolean;
       hidden?: boolean;
     }[];
@@ -989,8 +1035,33 @@ export interface LandingContent {
     followLabel: string;
     items: { caption: string; url: string; imageUrl: string }[];
   };
+  /** The three drawn scenes (the city, the tiffin table, the coffee filter): a switch and the words for each. */
+  scenes?: {
+    jaipur: { enabled: boolean; title: string; text: string; places: { title: string; text: string }[] };
+    tiffin: { enabled: boolean; title: string; text: string; buttonLabel: string };
+    kaffi: { enabled: boolean; title: string; text: string; steps: { title: string; text: string }[] };
+  };
+  /** Admin → Landing page → Buttons: each button without a switch of its own elsewhere (all on by default). */
+  buttons?: LandingButtons;
   partnership: { enabled: boolean; title: string; text: string; ctaLabel: string; ctaUrl: string };
-  footer: { tagline: string; contacts: LandingLink[]; socials: LandingLink[] };
+  footer: {
+    tagline: string;
+    contacts: LandingLink[];
+    socials: LandingLink[];
+    showLogo?: boolean;
+    /** Each column shown or not, with its heading ("" = the standard one). */
+    explore?: { show: boolean; title: string };
+    contact?: { show: boolean; title: string };
+    social?: { show: boolean; title: string };
+    /** The "Order" column (Start your order), shown when there are no social links. */
+    order?: { show: boolean; title: string };
+    /** "Good to know" lines (Service, Payment, Parking...). */
+    info?: { show: boolean; title: string; lines: { label: string; value: string }[] };
+    /** Empty: "© <year> <name>. All rights reserved." */
+    copyright?: string;
+    fssai?: string;
+    gstin?: string;
+  };
 }
 
 export const PRINT_PAPER_SIZE_LABELS: Record<PrintPaperSize, string> = {

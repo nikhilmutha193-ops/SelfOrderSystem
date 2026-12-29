@@ -2,9 +2,24 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
+      "source": "/robots.txt",
+      "destination": "https://self-order-system-server.vercel.app/api/landing/robots.txt"
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "https://self-order-system-server.vercel.app/api/landing/sitemap.xml"
+    },
+    {
+      "source": "/sitemap_index.xml",
+      "destination": "https://self-order-system-server.vercel.app/api/landing/sitemap_index.xml"
+    },
+    {
       "source": "/uploads/:path*",
       "destination": "https://self-order-system-server.vercel.app/uploads/:path*"
     },
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
   ]
 }

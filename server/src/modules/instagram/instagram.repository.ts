@@ -2,7 +2,10 @@ import { FilterQuery } from "mongoose";
 
 import InstagramConnection, { IInstagramConnection } from "../../models/InstagramConnection";
 import InstagramFeed, { IInstagramFeed } from "../../models/InstagramFeed";
-import InstagramReel, { IInstagramReel } from "../../models/InstagramReel";
+import InstagramReel, { IInstagramReel, InstagramMediaKind } from "../../models/InstagramReel";
+
+/** Items saved before posts were fetched have no kind: they are reels. */
+const ofKind = (kind: InstagramMediaKind) => (kind === "post" ? { kind: "post" } : { kind: { $ne: "post" } });
 
 export class InstagramRepository {
   constructor(readonly restaurantId: string) {}
@@ -52,19 +55,20 @@ export class InstagramRepository {
   }
 
   /**
-   * Newest first. A reel whose date is not known (SerpApi gives none) counts from when it was found, and reels found
-   * together keep the order they were found in. The list is small (the newest 24 are kept), so it is sorted here.
+   * Reels (or posts) newest first. One whose date is not known (SerpApi gives none) counts from when it was found, and
+   * ones found together keep the order they were found in. The lists are small (the newest 24 of each are kept), so
+   * they are sorted here. No kind: every reel and post.
    */
-  async listReels() {
-    const reels = await InstagramReel.find(this.scoped<IInstagramReel>()).lean();
+  async listReels(kind?: InstagramMediaKind) {
+    const reels = await InstagramReel.find(this.scoped<IInstagramReel>(kind ? ofKind(kind) : {})).lean();
     return reels.sort((a, b) => {
       const at = (r: typeof a) => (r.postedAt ?? r.createdAt).getTime();
       return at(b) - at(a) || String(b._id).localeCompare(String(a._id));
     });
   }
 
-  async visibleReels(limit: number) {
-    return (await this.listReels()).filter((r) => !r.hidden).slice(0, limit);
+  async visibleReels(limit: number, kind: InstagramMediaKind = "reel") {
+    return (await this.listReels(kind)).filter((r) => !r.hidden).slice(0, limit);
   }
 
   findByShortcode(shortcode: string) {

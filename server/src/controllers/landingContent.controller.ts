@@ -2,6 +2,8 @@ import { Request, Response } from "express";
 
 import { asyncHandler } from "../middleware/errorHandler";
 import LandingContent from "../models/LandingContent";
+import Restaurant from "../models/Restaurant";
+import { embedFromCode, mapFor } from "../utils/mapEmbed";
 import { HttpError } from "../utils/httpError";
 
 export async function getOrCreateLandingContent(restaurantId: string) {
@@ -28,8 +30,24 @@ const SECTIONS = [
   "story",
   "outlets",
   "reels",
+  "scenes",
+  "buttons",
   "partnership",
   "footer",
+] as const;
+
+/** The landing page buttons with a switch in Admin → Landing page → Buttons. */
+const BUTTON_KEYS = [
+  "navOrder",
+  "tiffinButton",
+  "reelsFollow",
+  "postsFollow",
+  "reelPlay",
+  "reviewArrows",
+  "bandButton",
+  "directions",
+  "outletMenu",
+  "orderCardButton",
 ] as const;
 
 export const updateLandingContent = asyncHandler(async (req: Request, res: Response) => {
@@ -104,6 +122,121 @@ export const updateLandingContent = asyncHandler(async (req: Request, res: Respo
         return { name, code, position, visible: item.visible !== false };
       })
     );
+  }
+  if (body.scenes !== undefined) {
+    // The drawn scenes: plain words only, kept short enough for the drawing they sit by.
+    const scenes = (body.scenes ?? {}) as Record<string, Record<string, unknown> | undefined>;
+    const words = (value: unknown, max: number, what: string) => {
+      const clean = typeof value === "string" ? value.trim() : "";
+      if (clean.length > max) throw new HttpError(400, `${what} must be ${max} characters or fewer`);
+      return clean;
+    };
+    const pairs = (value: unknown, what: string) => {
+      const list = Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
+      if (list.length > 3) throw new HttpError(400, `${what}: up to 3`);
+      return list
+        .map((item) => ({ title: words(item?.title, 40, `${what} name`), text: words(item?.text, 160, `${what} text`) }))
+        .filter((item) => item.title || item.text);
+    };
+    const jaipur = scenes.jaipur ?? {};
+    const tiffin = scenes.tiffin ?? {};
+    const kaffi = scenes.kaffi ?? {};
+    doc.set("scenes", {
+      jaipur: {
+        enabled: jaipur.enabled !== false,
+        title: words(jaipur.title, 80, "The city section's title"),
+        text: words(jaipur.text, 400, "The city section's text"),
+        places: pairs(jaipur.places, "Places"),
+      },
+      tiffin: {
+        enabled: tiffin.enabled !== false,
+        title: words(tiffin.title, 80, "The tiffin section's title"),
+        text: words(tiffin.text, 400, "The tiffin section's text"),
+        buttonLabel: words(tiffin.buttonLabel, 30, "The tiffin section's button"),
+      },
+      kaffi: {
+        enabled: kaffi.enabled !== false,
+        title: words(kaffi.title, 80, "The coffee section's title"),
+        text: words(kaffi.text, 400, "The coffee section's text"),
+        steps: pairs(kaffi.steps, "Steps"),
+      },
+    });
+  }
+  if (body.buttons !== undefined) {
+    // Each button is shown unless switched off; anything but false counts as shown.
+    const given = (body.buttons ?? {}) as Record<string, unknown>;
+    doc.set(
+      "buttons",
+      Object.fromEntries(BUTTON_KEYS.map((key) => [key, given[key] !== false]))
+    );
+  }
+  if (body.menu !== undefined) {
+    // Prices on the landing page dish cards stay shown unless switched off (an admin page opened before this switch
+    // existed sends the menu without it).
+    doc.menu.showPrices = (body.menu as { showPrices?: unknown }).showPrices !== false;
+  }
+  if (body.outlets !== undefined) {
+    // Opening hours: both times or neither, as HH:mm; weekend times when they differ; closed days as 0-6.
+    const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+    for (const [i, o] of doc.outlets.items.entries()) {
+      const name = o.area || o.city || `Outlet ${i + 1}`;
+      const pair = (open: string | undefined, close: string | undefined, what: string) => {
+        const a = (open ?? "").trim();
+        const b = (close ?? "").trim();
+        if ((a && !TIME.test(a)) || (b && !TIME.test(b))) throw new HttpError(400, `${name}: ${what} must be a time like 09:30`);
+        if (!!a !== !!b) throw new HttpError(400, `${name}: set both the opening and the closing time${what === "the weekend hours" ? " for the weekend" : ""}`);
+        if (a && a === b) throw new HttpError(400, `${name}: the opening and closing times are the same`);
+        return [a, b];
+      };
+      [o.openTime, o.closeTime] = pair(o.openTime, o.closeTime, "the hours");
+      if (o.weekendDifferent) {
+        if (!o.openTime) throw new HttpError(400, `${name}: set the everyday hours before different weekend hours`);
+        [o.weekendOpenTime, o.weekendCloseTime] = pair(o.weekendOpenTime, o.weekendCloseTime, "the weekend hours");
+        if (!o.weekendOpenTime) throw new HttpError(400, `${name}: set both the opening and the closing time for the weekend`);
+      } else {
+        o.weekendOpenTime = "";
+        o.weekendCloseTime = "";
+      }
+      const days = Array.from(new Set((o.closedDays ?? []).map(Number))).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+      if (days.length === 7) throw new HttpError(400, `${name}: an outlet cannot be closed every day`);
+      o.closedDays = days.sort();
+      o.daysLabel = (o.daysLabel ?? "").trim().slice(0, 40);
+      // The map: a pasted Google Maps embed (only its address is kept), else the map link, else the address.
+      const pasted = (o.mapEmbed ?? "").trim();
+      const embed = pasted ? embedFromCode(pasted) : "";
+      if (pasted && !embed) {
+        throw new HttpError(400, `${name}: paste the embed code from Google Maps (Share, then Embed a map)`);
+      }
+      o.mapEmbed = embed ?? "";
+    }
+    const restaurant = await Restaurant.findById(req.restaurantId).select("name").lean();
+    for (const o of doc.outlets.items) {
+      const map = await mapFor(o, restaurant?.name ?? "");
+      o.mapSrc = map.src;
+      o.mapSource = map.source;
+    }
+  }
+  if (body.footer !== undefined) {
+    // The footer's own words: kept short, and a GSTIN, when given, in its 15-character form.
+    const f = doc.footer;
+    const trim = (value: unknown, max: number, what: string) => {
+      const clean = typeof value === "string" ? value.trim() : "";
+      if (clean.length > max) throw new HttpError(400, `${what} must be ${max} characters or fewer`);
+      return clean;
+    };
+    for (const key of ["explore", "contact", "social", "order", "info"] as const) {
+      f[key].title = trim(f[key].title, 30, "A footer heading");
+    }
+    if (f.info.lines.length > 6) throw new HttpError(400, "Good to know can have up to 6 lines");
+    f.info.lines = f.info.lines
+      .map((l) => ({ label: trim(l.label, 30, "A Good to know label"), value: trim(l.value, 80, "A Good to know line") }))
+      .filter((l) => l.label || l.value);
+    f.copyright = trim(f.copyright, 120, "The copyright line");
+    f.fssai = trim(f.fssai, 20, "The FSSAI licence number");
+    f.gstin = trim(f.gstin, 15, "The GSTIN").toUpperCase();
+    if (f.gstin && !/^[0-9]{2}[A-Z0-9]{13}$/.test(f.gstin)) {
+      throw new HttpError(400, "A GSTIN has 15 letters and digits, starting with the 2-digit state code");
+    }
   }
   if (doc.reviews) {
     const n = Math.round(Number(doc.reviews.maxItems));

@@ -15,6 +15,12 @@ export const updateFeedSchema = z
       .min(1, { error: "Show at least 1 reel" })
       .max(12, { error: "Show at most 12 reels" })
       .default(6),
+    postsMaxItems: z
+      .number({ error: "Choose how many posts to show" })
+      .int({ error: "Choose how many posts to show" })
+      .min(1, { error: "Show at least 1 post" })
+      .max(12, { error: "Show at most 12 posts" })
+      .default(5),
     useSerpApi: z.boolean({ error: "Choose whether to read the reels through SerpApi" }).default(false),
   })
   .superRefine((value, ctx) => {
@@ -29,10 +35,32 @@ export const updateFeedSchema = z
       username,
       pageUrl: username ? instagramPageUrl(username) : "",
       maxItems: value.maxItems,
+      postsMaxItems: value.postsMaxItems,
       useSerpApi: value.useSerpApi,
     };
   });
 export type UpdateFeedInput = z.infer<typeof updateFeedSchema>;
+
+const count = (what: string) =>
+  z
+    .number({ error: `The number of ${what} must be a whole number` })
+    .int({ error: `The number of ${what} must be a whole number` })
+    .min(0, { error: `The number of ${what} cannot be below 0` })
+    .max(1_000_000_000, { error: `The number of ${what} is too large` })
+    .nullable()
+    .default(null);
+
+/** The profile card's details typed by the owner (empty or null = use what was fetched) and its two switches. */
+export const profileBody = z.object({
+  name: z.string().trim().max(80, { error: "Keep the page name to 80 characters" }).default(""),
+  biography: z.string().trim().max(400, { error: "Keep the bio to 400 characters" }).default(""),
+  posts: count("posts"),
+  followers: count("followers"),
+  following: count("following"),
+  showCounts: z.boolean().default(true),
+  showBio: z.boolean().default(true),
+});
+export type ProfileInput = z.infer<typeof profileBody>;
 
 export const reelParams = z.object({ id: objectId("Invalid reel") });
 

@@ -1,0 +1,39 @@
+/* The design's animations, named bk-* so they cannot clash with Tailwind's (made by scripts/extract-landing-art.py). */
+@keyframes bk-bob{50%{transform:translateY(-16px) rotate(5deg)}}
+@keyframes bk-sway{50%{transform:rotate(3deg)}}
+@keyframes bk-tip{50%{transform:rotate(-5deg)}}
+@keyframes bk-flow{to{stroke-dashoffset:-140}}
+@keyframes bk-froth{50%{transform:scale(1.07,1.16)}}
+@keyframes bk-steam{from{transform:translateY(24px);opacity:0}45%{opacity:.6}to{transform:translateY(-46px);opacity:0}}
+@keyframes bk-spin{to{transform:rotate(360deg)}}
+@keyframes bk-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes bk-drip{0%{transform:translateY(0) scale(.4)}35%{transform:translateY(0) scale(1)}80%,100%{transform:translateY(96px) scale(1)}}
+@keyframes bk-melt{50%{transform:scale(1.05,.78)}}
+@keyframes bk-pool{50%{transform:scale(1.22,1.16)}}
+@keyframes bk-bar{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes bk-spread{0%{transform:scale(.22)}36%,100%{transform:scale(1)}}
+@keyframes bk-ladle{0%{transform:rotate(0) translateX(8px)}36%{transform:rotate(1080deg) translateX(66px)}43%,100%{transform:rotate(1100deg) translateX(260px)}}
+@keyframes bk-drop{0%,43%{transform:translateY(-320px)}49%,100%{transform:none}}
+@keyframes bk-podi{0%,53%{opacity:0;transform:translateY(-46px)}60%,100%{opacity:1;transform:none}}
+@keyframes bk-spoon{0%,50%{transform:translate(-440px,-70px)}54%{transform:translate(-78px,-64px)}58%{transform:translate(-20px,-70px) rotate(-8deg)}62%{transform:translate(30px,-60px) rotate(6deg)}66%{transform:translate(70px,-64px)}71%,100%{transform:translate(300px,-90px)}}
+@keyframes bk-masala{0%,72%{transform:translateY(-330px)}79%{transform:none}81%{transform:scale(1.1,.88)}84%,100%{transform:none}}
+@keyframes bk-lift{50%{transform:translateY(-62px)}}
+@keyframes bk-grow{50%{transform:scaleY(1.44)}}
+@keyframes bk-lid{0%,100%{transform:none}35%,75%{transform:translate(46px,-74px) rotate(24deg)}}
+@keyframes bk-fizz{from{transform:translateY(10px) scale(.4)}to{transform:translateY(-22px) scale(1.1);opacity:0}}
+@keyframes bk-pin{0%,100%{transform:none}40%{transform:translateY(-20px)}}
+@keyframes bk-ring{from{transform:scale(.3);opacity:.7}to{transform:scale(1.5);opacity:0}}
+@keyframes bk-serve{0%,16%,100%{transform:none}8%{transform:translateY(-22px)}}
+@keyframes bk-land{0%{transform:translateY(-360px)}9%{transform:none}12%{transform:scale(1.04,.97)}15%,100%{transform:none}}
+@keyframes bk-pourin{0%{transform:translateY(-440px);opacity:1}5%,40%{transform:none;opacity:1}47%,100%{transform:translateY(440px);opacity:0}}
+@keyframes bk-fillcup{0%,6%{transform:translateY(610px)}44%,100%{transform:none}}
+@keyframes bk-lidon{0%,50%{transform:translateY(-560px) rotate(-5deg)}58%{transform:none}61%{transform:translateY(-12px)}64%,100%{transform:none}}
+@keyframes bk-swirl{0%,64%{stroke-dashoffset:1;stroke-opacity:0}66%{stroke-opacity:.9}80%,100%{stroke-dashoffset:0}}
+@keyframes bk-flick{0%,100%{transform:scale(1);opacity:1}22%{transform:scale(.84,.74);opacity:.55}46%{transform:scale(1.08,1.16);opacity:1}70%{transform:scale(.9,.86);opacity:.7}}
+@keyframes bk-halo{0%,100%{opacity:1;transform:scale(1)}25%{opacity:.25;transform:scale(.72)}50%{opacity:1;transform:scale(1.18)}75%{opacity:.45;transform:scale(.88)}}
+@keyframes bk-glow{50%{opacity:.25}}
+@keyframes bk-flag{50%{transform:skewY(9deg) scaleX(.86)}}
+@keyframes bk-kite{50%{transform:rotate(8deg)}}
+@keyframes bk-fly{to{transform:translate(1700px,-40px)}}
+@keyframes bk-ride{from{transform:translateX(0)}to{transform:translateX(1600px)}}
+@keyframes bk-pop{from{transform:translateY(18px) scale(.96)}to{transform:none}}

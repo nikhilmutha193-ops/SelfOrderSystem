@@ -3,11 +3,18 @@
  * Unlike reading the public page this is meant for servers, so it does not get refused. Errors are InstagramFetchError
  * with a message written for the admin screen.
  */
-import { FetchedReel, InstagramFetchError, reelOf } from "./instagram.fetch";
+import {
+  countOf,
+  FetchedProfile,
+  FetchedReel,
+  InstagramFetchError,
+  newestOfEach,
+  profileOf,
+  reelOf,
+} from "./instagram.fetch";
 
 const GRAPH = "https://graph.instagram.com";
 const TIMEOUT_MS = 12_000;
-const MAX_REELS = 12;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -62,7 +69,31 @@ export async function renewToken(token: string): Promise<string> {
   return next;
 }
 
-/** The newest reels (videos) of the token's account, newest first. */
+/**
+ * The account's own details for the profile card: name, bio, the counts and the profile picture. Best effort: any
+ * trouble (an account type that does not share them) gives null, and the reels are fetched all the same.
+ */
+export async function fetchApiProfile(token: string): Promise<FetchedProfile | null> {
+  try {
+    const me = await call("/me", {
+      fields: "username,name,biography,followers_count,follows_count,media_count,profile_picture_url",
+      access_token: token,
+    });
+    return profileOf({
+      username: text(me.username),
+      name: text(me.name),
+      biography: text(me.biography),
+      posts: countOf(me.media_count),
+      followers: countOf(me.followers_count),
+      following: countOf(me.follows_count),
+      pictureUrl: text(me.profile_picture_url),
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** The newest reels (videos) and photo posts of the token's account, newest first (up to 12 of each). */
 export async function fetchApiReels(token: string): Promise<FetchedReel[]> {
   const body = await call("/me/media", {
     fields: "id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp",
@@ -73,17 +104,21 @@ export async function fetchApiReels(token: string): Promise<FetchedReel[]> {
   const reels: FetchedReel[] = [];
   for (const media of data) {
     if (!isRecord(media)) continue;
-    // Reels are "REELS"; a plain video post counts too, as it does when the page is read.
-    if (!(media.media_product_type === "REELS" || media.media_type === "VIDEO")) continue;
+    // Reels are "REELS"; a plain video post counts too, as it does when the page is read. A photo or an album is a post
+    // (an album's media_url is its first picture).
+    const isReel = media.media_product_type === "REELS" || media.media_type === "VIDEO";
+    const isPost = media.media_type === "IMAGE" || media.media_type === "CAROUSEL_ALBUM";
+    if (!isReel && !isPost) continue;
     const code = /instagram\.com\/(?:[A-Za-z0-9_.]+\/)?(?:reel|reels|p|tv)\/([A-Za-z0-9_-]{5,20})/.exec(text(media.permalink))?.[1];
     const posted = Date.parse(text(media.timestamp).replace(/([+-]\d{2})(\d{2})$/, "$1:$2"));
     const reel = reelOf(
       code ?? "",
       text(media.caption),
-      text(media.thumbnail_url) || text(media.media_url),
-      Number.isFinite(posted) ? new Date(posted) : null
+      isReel ? text(media.thumbnail_url) || text(media.media_url) : text(media.media_url) || text(media.thumbnail_url),
+      Number.isFinite(posted) ? new Date(posted) : null,
+      isReel ? "reel" : "post"
     );
     if (reel) reels.push(reel);
   }
-  return reels.sort((a, b) => (b.postedAt?.getTime() ?? 0) - (a.postedAt?.getTime() ?? 0)).slice(0, MAX_REELS);
+  return newestOfEach(reels);
 }

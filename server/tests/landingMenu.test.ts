@@ -58,3 +58,21 @@ describe("the buttons under the landing page menu", () => {
   });
 });
 
+describe("the prices on the landing page dish cards", () => {
+  it("are shown by default and can be switched off, which the public page gets", async () => {
+    const start = await api().get("/api/restaurant/landing-content").set(bearer(owner));
+    expect(start.body.menu.showPrices).toBe(true);
+    const saved = await api()
+      .put("/api/restaurant/landing-content")
+      .set(bearer(owner))
+      .send({ menu: { ...start.body.menu, showPrices: false } });
+    expect(saved.status).toBe(200);
+    expect(saved.body.menu.showPrices).toBe(false);
+    expect((await api().get("/api/landing")).body.content.menu.showPrices).toBe(false);
+    // Saving the menu card again without the field keeps the default of showing them.
+    const { showPrices: _dropped, ...withoutField } = saved.body.menu;
+    const again = await api().put("/api/restaurant/landing-content").set(bearer(owner)).send({ menu: withoutField });
+    expect(again.body.menu.showPrices).toBe(true);
+  });
+});
+

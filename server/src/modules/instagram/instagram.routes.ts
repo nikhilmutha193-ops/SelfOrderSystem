@@ -9,6 +9,7 @@ import {
   saveSerpApiKey,
   setReelHidden,
   updateFeed,
+  updateProfile,
 } from "./instagram.controller";
 
 const instagramRoutes = Router();
@@ -22,5 +23,6 @@ instagramRoutes.put("/token", connectToken);
 instagramRoutes.delete("/token", disconnectToken);
 instagramRoutes.put("/serpapi-key", saveSerpApiKey);
 instagramRoutes.put("/reels/:id", setReelHidden);
+instagramRoutes.put("/profile", updateProfile);
 
 export default instagramRoutes;

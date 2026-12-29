@@ -47,6 +47,13 @@ export function useHeadEmbeds(codes: string[]) {
   }, [key]);
 }
 
+function shortText(text: string) {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= 160) return clean;
+  const cut = clean.slice(0, 157);
+  return `${cut.slice(0, cut.lastIndexOf(" ") > 100 ? cut.lastIndexOf(" ") : 157)}...`;
+}
+
 function setTag(selector: string, create: () => HTMLElement, content: string) {
   let el = document.head.querySelector<HTMLElement>(selector);
   const made = !el;
@@ -81,8 +88,10 @@ export function useSearchTags(seo: {
   keywords?: string;
   imageUrl?: string;
   structuredData?: boolean;
-} | undefined, restaurant: { name: string; address?: string; phone?: string; logoUrl?: string } | undefined) {
-  const { title = "", description = "", keywords = "", imageUrl = "", structuredData = true } = seo ?? {};
+} | undefined, restaurant: { name: string; address?: string; phone?: string; logoUrl?: string; tagline?: string; aboutText?: string } | undefined) {
+  const { title = "", keywords = "", imageUrl = "", structuredData = true } = seo ?? {};
+  // As on the server (fallbackDescription): the tagline or about text when no description is typed.
+  const description = seo?.description?.trim() || shortText(restaurant?.tagline || restaurant?.aboutText || "");
   const name = restaurant?.name ?? "";
   const address = restaurant?.address ?? "";
   const phone = restaurant?.phone ?? "";
@@ -102,6 +111,16 @@ export function useSearchTags(seo: {
     if (keywords) undo.push(metaTag("name", "keywords", keywords));
     if (imageUrl) undo.push(metaTag("property", "og:image", new URL(imageUrl, window.location.origin).href));
     if (title || description) undo.push(metaTag("property", "og:type", "restaurant"));
+    // What X (Twitter), WhatsApp and the like show when the link is shared.
+    const shareTitle = title || name;
+    const shareImage = imageUrl || logo;
+    if (name) undo.push(metaTag("property", "og:site_name", name.replace(/\s+/g, " ")));
+    if (shareTitle) {
+      undo.push(metaTag("name", "twitter:card", shareImage ? "summary_large_image" : "summary"));
+      undo.push(metaTag("name", "twitter:title", shareTitle));
+    }
+    if (description) undo.push(metaTag("name", "twitter:description", description));
+    if (shareImage) undo.push(metaTag("name", "twitter:image", new URL(shareImage, window.location.origin).href));
     // The server already puts this into the page's first HTML; add it only when it is missing.
     if (structuredData && name && !document.head.querySelector('script[type="application/ld+json"]')) {
       const script = document.createElement("script");
@@ -110,7 +129,7 @@ export function useSearchTags(seo: {
         "@context": "https://schema.org",
         "@type": "Restaurant",
         name: name.replace(/\s+/g, " "),
-        url: window.location.origin,
+        url: `${window.location.origin}/`,
         ...(description && { description }),
         ...(keywords && { keywords }),
         ...(address && { address }),

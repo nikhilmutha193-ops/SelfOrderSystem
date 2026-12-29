@@ -15,6 +15,11 @@ export default defineConfig({
     proxy: {
       '/api': process.env.VITE_DEV_API || 'http://localhost:5000',
       '/uploads': process.env.VITE_DEV_API || 'http://localhost:5000',
+      // robots.txt and the sitemaps come from the API, as in production (nginx-locations.conf).
+      '^/(robots\\.txt|sitemap\\.xml|sitemap_index\\.xml)$': {
+        target: process.env.VITE_DEV_API || 'http://localhost:5000',
+        rewrite: (path) => `/api/landing${path}`,
+      },
     },
   },
 })

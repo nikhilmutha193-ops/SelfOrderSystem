@@ -1,17 +1,97 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { InstagramReelsPanel } from "../../features/landing/components/InstagramReelsPanel";
+import { DEFAULT_SCENES } from "../../features/landing/site/content";
 import { useCanEdit } from "../../lib/adminAuth";
-import type { LandingContent } from "../../lib/types";
+import type { LandingButtons, LandingContent } from "../../lib/types";
 import { api, extractErrorMessage, uploadImage } from "../../shared/api/client";
 import { usePageTour, type TourStep } from "../../shared/ui/PageTour";
 import { Button, Card, ErrorText, Input, PageHeader, Select, Textarea } from "../../shared/ui/ui";
 
 type Section = keyof LandingContent;
 
-type HAlign = "" | "left" | "center" | "right";
+type Scenes = NonNullable<LandingContent["scenes"]>;
 
-type VAlign = "" | "top" | "center" | "bottom";
+/** Every landing page button with a switch only in the Buttons card: all shown until switched off. */
+const DEFAULT_BUTTONS: LandingButtons = {
+  navOrder: true,
+  tiffinButton: true,
+  reelsFollow: true,
+  postsFollow: true,
+  reelPlay: true,
+  reviewArrows: true,
+  bandButton: true,
+  directions: true,
+  outletMenu: true,
+  orderCardButton: true,
+};
+
+/** One group of the Buttons card: the section's name and its buttons, each with a Show switch. */
+function ButtonGroup({
+  title,
+  items,
+}: {
+  title: string;
+  items: { label: string; hint?: string; on: boolean; set: (on: boolean) => void }[];
+}) {
+  return (
+    <div className="rounded-md border border-slate-200 p-3">
+      <p className="mb-2 text-sm font-semibold text-slate-800">{title}</p>
+      <div className="flex flex-col gap-2">
+        {items.map((item) => (
+          <div key={item.label}>
+            <Toggle label={item.label} value={item.on} onChange={item.set} />
+            {item.hint && <p className="ml-6 text-xs text-slate-400">{item.hint}</p>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Up to three name-and-text pairs (the city's places, the coffee steps). */
+function PairFields({
+  what,
+  hint,
+  items,
+  onChange,
+}: {
+  what: string;
+  hint: string;
+  items: { title: string; text: string }[];
+  onChange: (items: { title: string; text: string }[]) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-sm font-medium text-slate-700">{what}s</p>
+      <p className="-mt-1 text-xs text-slate-400">{hint}</p>
+      {items.map((item, i) => (
+        <div key={i} className="grid gap-2 rounded-md border border-slate-200 p-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <Field
+            label={`${what} ${i + 1}`}
+            value={item.title}
+            onChange={(v) => onChange(items.map((x, j) => (i === j ? { ...x, title: v.slice(0, 40) } : x)))}
+          />
+          <RowActions onRemove={() => onChange(items.filter((_, j) => j !== i))} />
+          <div className="sm:col-span-2">
+            <Field
+              label="Text"
+              value={item.text}
+              onChange={(v) => onChange(items.map((x, j) => (i === j ? { ...x, text: v.slice(0, 160) } : x)))}
+            />
+          </div>
+        </div>
+      ))}
+      {items.length < 3 && (
+        <div>
+          <Button type="button" variant="secondary" onClick={() => onChange([...items, { title: "", text: "" }])}>
+            Add {what.toLowerCase()}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function Field({
   label,
@@ -138,58 +218,6 @@ function ColorField({
         )}
       </div>
       <p className="mt-1 text-xs font-normal text-slate-400">{fallbackHint}</p>
-    </div>
-  );
-}
-
-const HALIGN_OPTIONS: { value: HAlign; label: string }[] = [
-  { value: "", label: "Default" },
-  { value: "left", label: "Left" },
-  { value: "center", label: "Center" },
-  { value: "right", label: "Right" },
-];
-
-const VALIGN_OPTIONS: { value: VAlign; label: string }[] = [
-  { value: "", label: "Default" },
-  { value: "top", label: "Top" },
-  { value: "center", label: "Center" },
-  { value: "bottom", label: "Bottom" },
-];
-
-function SegmentedPicker<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-  defaultHint,
-}: {
-  label: string;
-  value: T;
-  options: { value: T; label: string }[];
-  onChange: (v: T) => void;
-  defaultHint: string;
-}) {
-  return (
-    <div className="text-sm font-medium text-slate-700">
-      {label}
-      <div className="mt-1 flex flex-wrap gap-2">
-        {options.map((opt) => (
-          <button
-            key={opt.value}
-            type="button"
-            onClick={() => onChange(opt.value)}
-            aria-pressed={value === opt.value}
-            className={`min-h-[38px] rounded-md border px-3 text-sm font-semibold transition-colors ${
-              value === opt.value
-                ? "border-orange-600 bg-orange-50 text-orange-700"
-                : "border-slate-300 text-slate-600 hover:bg-slate-50"
-            }`}
-          >
-            {opt.label}
-          </button>
-        ))}
-      </div>
-      <p className="mt-1 text-xs font-normal text-slate-400">{defaultHint}</p>
     </div>
   );
 }
@@ -424,6 +452,120 @@ const STANDARD_NAV = [
   { label: "Visit Us", href: "#locations", visible: true },
 ];
 
+type OutletItem = LandingContent["outlets"]["items"][number];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/**
+ * An outlet's opening hours: every day, or different times on Saturday and Sunday, and closed days. The website shows
+ * them as in the design with an Open now / Opens at badge; the old free-text hours are used only while no times are set.
+ */
+function OpeningHoursFields({ outlet, onChange }: { outlet: OutletItem; onChange: (c: Partial<OutletItem>) => void }) {
+  const closed = outlet.closedDays ?? [];
+  const time = (label: string, value: string | undefined, key: keyof OutletItem) => (
+    <label className="text-sm font-medium text-slate-700">
+      {label}
+      <Input className="mt-1" type="time" value={value ?? ""} onChange={(e) => onChange({ [key]: e.target.value } as Partial<OutletItem>)} />
+    </label>
+  );
+  return (
+    <div className="flex flex-col gap-3 rounded-md border border-slate-200 bg-slate-50/60 p-3">
+      <p className="text-sm font-semibold text-slate-800">Opening hours</p>
+      <div className="grid gap-2 sm:grid-cols-3">
+        <Field
+          label={outlet.weekendDifferent ? "Days (weekdays)" : "Days"}
+          value={outlet.daysLabel ?? ""}
+          placeholder={outlet.weekendDifferent ? "Monday to Friday" : "Everyday"}
+          onChange={(v) => onChange({ daysLabel: v.slice(0, 40) })}
+        />
+        {time("Opens at", outlet.openTime, "openTime")}
+        {time("Closes at", outlet.closeTime, "closeTime")}
+      </div>
+      <Toggle
+        label="Different hours on Saturday and Sunday"
+        value={!!outlet.weekendDifferent}
+        onChange={(v) => onChange({ weekendDifferent: v })}
+      />
+      {outlet.weekendDifferent && (
+        <div className="grid gap-2 sm:grid-cols-2">
+          {time("Weekend opens at", outlet.weekendOpenTime, "weekendOpenTime")}
+          {time("Weekend closes at", outlet.weekendCloseTime, "weekendCloseTime")}
+        </div>
+      )}
+      <div>
+        <p className="text-sm font-medium text-slate-700">Closed on</p>
+        <div className="mt-1 flex flex-wrap gap-1.5">
+          {WEEKDAYS.map((day, d) => {
+            const on = closed.includes(d);
+            return (
+              <button
+                key={day}
+                type="button"
+                aria-pressed={on}
+                onClick={() => onChange({ closedDays: on ? closed.filter((x) => x !== d) : [...closed, d].sort() })}
+                className={`min-h-[38px] min-w-[48px] rounded-md border px-2 text-sm font-semibold ${
+                  on ? "border-red-500 bg-red-50 text-red-700" : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                {day}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <p className="text-xs text-slate-500">
+        A closing time earlier than the opening time runs past midnight (for example 6:00 pm to 1:00 am). The website
+        shows Open now, Closes soon, Opens today at, or Opens tomorrow at, in the restaurant's time zone.
+      </p>
+      <Field
+        label="Hours as text (only when no times are set)"
+        value={outlet.hours}
+        placeholder="Open daily · 7am - 10pm"
+        onChange={(v) => onChange({ hours: v })}
+      />
+    </div>
+  );
+}
+
+/** The list with the item at `from` moved to `to`. */
+function moveItem<T>(list: T[], from: number, to: number): T[] {
+  const next = [...list];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
+}
+
+/** A footer column: shown or not, and its heading (empty = the standard one). */
+function FooterColumn({
+  label,
+  standard,
+  value,
+  onChange,
+  hint,
+}: {
+  label: string;
+  standard: string;
+  value: { show: boolean; title: string } | undefined;
+  onChange: (v: { show: boolean; title: string }) => void;
+  hint?: string;
+}) {
+  const col = { show: value?.show !== false, title: value?.title ?? "" };
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-slate-200 p-3">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm font-semibold text-slate-800">{label}</p>
+        <Toggle label="Show" value={col.show} onChange={(show) => onChange({ ...col, show })} />
+      </div>
+      <Field
+        label="Heading"
+        value={col.title}
+        placeholder={standard}
+        hint={hint ?? `Leave empty for "${standard}".`}
+        onChange={(title) => onChange({ ...col, title: title.slice(0, 30) })}
+      />
+    </div>
+  );
+}
+
 function RowActions({
   onRemove,
   onUp,
@@ -463,11 +605,25 @@ export default function LandingPageEditor() {
 
   const tourSteps: TourStep[] = useMemo(
     () => [
-      { target: "landing-hero", title: "Hero banner", description: "The main banner slides at the top of the page." },
+      {
+        target: "landing-hero",
+        title: "Hero banner",
+        description: "The drawn top of the page: the words beside your name and the two buttons.",
+      },
+      {
+        target: "landing-buttons",
+        title: "Buttons",
+        description: "Every button of the landing page by section, each with a Show switch.",
+      },
+      {
+        target: "landing-scenes",
+        title: "Drawn scenes",
+        description: "The city, the tiffin table and the coffee filter: switch each on or off and change its words.",
+      },
       {
         target: "landing-serve",
-        title: "What We Serve",
-        description: "The cuisine/category highlights band under the hero.",
+        title: "Meet the dishes",
+        description: "The dishes introduced one at a time, each with its drawn film or your picture.",
       },
       {
         target: "landing-menu",
@@ -547,6 +703,24 @@ export default function LandingPageEditor() {
   const bookButton = content.bookButton ?? { show: true, label: "Book a table", where: "both" as const };
   const seo = content.seo ?? { title: "", description: "", keywords: "", imageUrl: "", structuredData: true };
   const embeds = content.embed?.items ?? [];
+  const scenes = { ...DEFAULT_SCENES, ...content.scenes };
+  const buttons: LandingButtons = { ...DEFAULT_BUTTONS, ...content.buttons };
+  const setButton = (key: keyof LandingButtons, on: boolean) => patch("buttons", { ...buttons, [key]: on });
+  // "Book a table" is one setting with a place (top menu, under the headline or both); here it is two switches.
+  const bookIn = (place: "menu" | "hero") =>
+    bookButton.show !== false && (bookButton.where === "both" || bookButton.where === place);
+  const setBookIn = (place: "menu" | "hero", on: boolean) => {
+    const inMenu = place === "menu" ? on : bookIn("menu");
+    const inHero = place === "hero" ? on : bookIn("hero");
+    patch("bookButton", {
+      ...bookButton,
+      show: inMenu || inHero,
+      where: inMenu && inHero ? "both" : inMenu ? "menu" : inHero ? "hero" : bookButton.where,
+    });
+  };
+  function patchScene<K extends keyof Scenes>(key: K, changes: Partial<Scenes[K]>) {
+    patch("scenes", { ...scenes, [key]: { ...scenes[key], ...changes } });
+  }
   const menuCard = content.menuCard ?? { enabled: true, eyebrow: "Our Menu", title: "The menu card", lead: "", images: [] };
   const reviews = content.reviews ?? {
     enabled: true,
@@ -575,80 +749,12 @@ export default function LandingPageEditor() {
       <div className="gap-6 xl:columns-2 [&>*]:mb-6 [&>*]:break-inside-avoid">
         <Card data-tour="landing-hero">
           <h2 className="mb-4 text-base font-semibold text-slate-900">Hero banner</h2>
-          <p className="mb-3 text-xs text-slate-500">
-            Add a portrait version of each banner for phones - a wide image has to be cropped to fill a tall screen.
-            Leave it blank and the banner is shown whole instead, with the wording beneath it.
+          <p className="mb-3 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-500">
+            The hero is drawn: banana leaves, two plates and a tumbler pouring coffee between the two halves of your
+            restaurant name. Under the name on the left go the eyebrow, headline and subtitle below; the buttons go on the
+            right.
           </p>
-
-          <div className="mb-4 flex flex-col gap-3">
-            {(hero.slides ?? []).map((s, i) => {
-              const upd = (changes: Partial<typeof s>) =>
-                patch("hero", { slides: (hero.slides ?? []).map((x, j) => (i === j ? { ...x, ...changes } : x)) });
-              return (
-                <div key={i} className="grid gap-3 rounded-md border border-slate-200 p-3 sm:grid-cols-2">
-                  <ImagePicker
-                    label={`Slide ${i + 1} - wide (desktop)`}
-                    value={s.desktopUrl}
-                    onError={setError}
-                    onChange={(url) => upd({ desktopUrl: url })}
-                  />
-                  <ImagePicker
-                    label="Portrait (phones)"
-                    value={s.mobileUrl}
-                    onError={setError}
-                    onChange={(url) => upd({ mobileUrl: url })}
-                  />
-                  <RowActions
-                    onRemove={() => patch("hero", { slides: (hero.slides ?? []).filter((_, j) => j !== i) })}
-                  />
-                </div>
-              );
-            })}
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => patch("hero", { slides: [...(hero.slides ?? []), { desktopUrl: "", mobileUrl: "" }] })}
-            >
-              Add banner slide
-            </Button>
-            {(hero.slides ?? []).length === 0 && (
-              <p className="text-xs text-slate-400">
-                No slides yet - add a banner slide above to show a hero image on the landing page.
-              </p>
-            )}
-          </div>
           <div className="flex flex-col gap-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <SegmentedPicker
-                label="Text alignment - mobile"
-                value={hero.textAlignMobile}
-                options={HALIGN_OPTIONS}
-                onChange={(v) => patch("hero", { textAlignMobile: v })}
-                defaultHint="Default: centered"
-              />
-              <SegmentedPicker
-                label="Text alignment - desktop"
-                value={hero.textAlignDesktop}
-                options={HALIGN_OPTIONS}
-                onChange={(v) => patch("hero", { textAlignDesktop: v })}
-                defaultHint="Default: left-aligned"
-              />
-              <SegmentedPicker
-                label="Vertical position - mobile"
-                value={hero.verticalAlignMobile}
-                options={VALIGN_OPTIONS}
-                onChange={(v) => patch("hero", { verticalAlignMobile: v })}
-                defaultHint="Default: bottom of the banner"
-              />
-              <SegmentedPicker
-                label="Vertical position - desktop"
-                value={hero.verticalAlignDesktop}
-                options={VALIGN_OPTIONS}
-                onChange={(v) => patch("hero", { verticalAlignDesktop: v })}
-                defaultHint="Default: vertically centered"
-              />
-            </div>
-
             <div className="flex items-end gap-3">
               <div className="flex-1">
                 <Field label="Eyebrow" value={hero.eyebrow} onChange={(v) => patch("hero", { eyebrow: v })} />
@@ -665,7 +771,7 @@ export default function LandingPageEditor() {
                   label="Headline"
                   value={hero.headline}
                   onChange={(v) => patch("hero", { headline: v })}
-                  hint="Keep it short - it sits over the banner artwork."
+                  hint="A short line under the name. Leave it empty (or the same as the name) to show just the name."
                 />
               </div>
               <Toggle
@@ -694,23 +800,23 @@ export default function LandingPageEditor() {
                 label="Eyebrow colour"
                 value={hero.eyebrowColor || ""}
                 onChange={(v) => patch("hero", { eyebrowColor: v })}
-                fallbackHint="Default: white on terracotta"
+                fallbackHint="Default: butter yellow"
               />
               <ColorField
                 label="Headline colour"
                 value={hero.headlineColor || ""}
                 onChange={(v) => patch("hero", { headlineColor: v })}
-                fallbackHint="Default: white"
+                fallbackHint="Default: cream"
               />
               <ColorField
                 label="Subtitle colour"
                 value={hero.subtitleColor || ""}
                 onChange={(v) => patch("hero", { subtitleColor: v })}
-                fallbackHint="Default: soft white"
+                fallbackHint="Default: cream"
               />
             </div>
             <p className="rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-500">
-              The banner is a photo, so keep enough contrast to stay readable - pale text on a bright image disappears.
+              The hero is dark green, so keep the colours light enough to read.
             </p>
 
             <div className="grid gap-3 sm:grid-cols-2">
@@ -736,7 +842,8 @@ export default function LandingPageEditor() {
               />
             </div>
             <p className="text-xs text-slate-500">
-              The main button is also the highlighted button in the top menu. Hide it to remove both.
+              The main button is also the yellow button in the top menu. Hide it to remove both, or hide only the top
+              menu one in the Buttons card.
             </p>
           </div>
         </Card>
@@ -784,21 +891,183 @@ export default function LandingPageEditor() {
           </div>
         </Card>
 
+        <Card data-tour="landing-buttons">
+          <h2 className="mb-1 text-base font-semibold text-slate-900">Buttons</h2>
+          <p className="mb-4 text-xs text-slate-500">
+            Every button on the landing page, by section. Switch one off to hide it; all are on until you change them.
+            The play / pause button of Meet the dishes, Read more on long reviews and the phone menu button always show,
+            so guests can still pause the moving pictures, read a whole review and open the menu.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <ButtonGroup
+              title="Top menu"
+              items={[
+                {
+                  label: `${hero.primaryLabel || "Order Now"} (yellow)`,
+                  hint: "Shown only while the main button under the headline is on.",
+                  on: buttons.navOrder,
+                  set: (v) => setButton("navOrder", v),
+                },
+                {
+                  label: bookButton.label || "Book a table",
+                  hint: bookingOn === false ? "Table booking is off, so it does not show." : undefined,
+                  on: bookIn("menu"),
+                  set: (v) => setBookIn("menu", v),
+                },
+              ]}
+            />
+            <ButtonGroup
+              title="Under the headline"
+              items={[
+                { label: hero.primaryLabel || "Order Now", on: hero.primaryShow !== false, set: (v) => patch("hero", { primaryShow: v }) },
+                { label: hero.secondaryLabel || "Explore Menu", on: hero.secondaryShow !== false, set: (v) => patch("hero", { secondaryShow: v }) },
+                {
+                  label: bookButton.label || "Book a table",
+                  hint: bookingOn === false ? "Table booking is off, so it does not show." : undefined,
+                  on: bookIn("hero"),
+                  set: (v) => setBookIn("hero", v),
+                },
+              ]}
+            />
+            <ButtonGroup
+              title="Tiffin on the table"
+              items={[{ label: scenes.tiffin.buttonLabel || "Choose your plates", on: buttons.tiffinButton, set: (v) => setButton("tiffinButton", v) }]}
+            />
+            <ButtonGroup
+              title="Crowd favourites"
+              items={[
+                { label: menu.ctaLabel || "See the full menu", on: menu.showCta !== false, set: (v) => patch("menu", { showCta: v }) },
+                {
+                  label: "View the menu card",
+                  hint: "Shown when there are menu card photos.",
+                  on: menu.showCardButton !== false,
+                  set: (v) => patch("menu", { showCardButton: v }),
+                },
+              ]}
+            />
+            <ButtonGroup
+              title="Reels"
+              items={[
+                { label: reels.followLabel || "Follow", hint: "On the Instagram page card.", on: buttons.reelsFollow, set: (v) => setButton("reelsFollow", v) },
+                { label: "Follow us on Instagram", hint: "Above Latest posts.", on: buttons.postsFollow, set: (v) => setButton("postsFollow", v) },
+                { label: "Play button on each reel", on: buttons.reelPlay, set: (v) => setButton("reelPlay", v) },
+              ]}
+            />
+            <ButtonGroup
+              title="What guests say"
+              items={[
+                {
+                  label: "Previous / next arrows",
+                  hint: "Guests can still swipe or scroll through the reviews.",
+                  on: buttons.reviewArrows,
+                  set: (v) => setButton("reviewArrows", v),
+                },
+              ]}
+            />
+            <ButtonGroup
+              title="Order band"
+              items={[{ label: partnership.ctaLabel || "Start Ordering", on: buttons.bandButton, set: (v) => setButton("bandButton", v) }]}
+            />
+            <ButtonGroup
+              title="Find us"
+              items={[
+                { label: "Get directions", on: buttons.directions, set: (v) => setButton("directions", v) },
+                { label: "See the menu", on: buttons.outletMenu, set: (v) => setButton("outletMenu", v) },
+                { label: "Start ordering", hint: "On the Order from your table card.", on: buttons.orderCardButton, set: (v) => setButton("orderCardButton", v) },
+              ]}
+            />
+          </div>
+        </Card>
+
+        <Card data-tour="landing-scenes">
+          <h2 className="mb-1 text-base font-semibold text-slate-900">Drawn scenes</h2>
+          <p className="mb-4 text-xs text-slate-500">
+            Three drawn sections: the city (after the hero), the tiffin table (after it) and the coffee filter (after
+            the reels). Switch each on or off and change its words; the drawings stay as they are.
+          </p>
+          <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-3 rounded-lg border border-slate-200 p-3">
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-semibold text-slate-800">The city (Jaipur)</p>
+                <Toggle label="Show" value={scenes.jaipur.enabled} onChange={(v) => patchScene("jaipur", { enabled: v })} />
+              </div>
+              <Field label="Title" value={scenes.jaipur.title} onChange={(v) => patchScene("jaipur", { title: v })} />
+              <Field label="Text" multiline value={scenes.jaipur.text} onChange={(v) => patchScene("jaipur", { text: v })} />
+              <PairFields
+                what="Place"
+                hint="Up to 3, shown under the drawing (on phones only their names show)."
+                items={scenes.jaipur.places}
+                onChange={(places) => patchScene("jaipur", { places })}
+              />
+            </div>
+            <div className="flex flex-col gap-3 rounded-lg border border-slate-200 p-3">
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-semibold text-slate-800">The tiffin table</p>
+                <Toggle label="Show" value={scenes.tiffin.enabled} onChange={(v) => patchScene("tiffin", { enabled: v })} />
+              </div>
+              <Field label="Title" value={scenes.tiffin.title} onChange={(v) => patchScene("tiffin", { title: v })} />
+              <Field label="Text" multiline value={scenes.tiffin.text} onChange={(v) => patchScene("tiffin", { text: v })} />
+              <Field
+                label="Button text"
+                value={scenes.tiffin.buttonLabel}
+                hint="Goes to the menu. Leave empty for no button."
+                onChange={(v) => patchScene("tiffin", { buttonLabel: v.slice(0, 30) })}
+              />
+            </div>
+            <div className="flex flex-col gap-3 rounded-lg border border-slate-200 p-3">
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-semibold text-slate-800">The coffee filter</p>
+                <Toggle label="Show" value={scenes.kaffi.enabled} onChange={(v) => patchScene("kaffi", { enabled: v })} />
+              </div>
+              <Field label="Title" value={scenes.kaffi.title} onChange={(v) => patchScene("kaffi", { title: v })} />
+              <Field label="Text" multiline value={scenes.kaffi.text} onChange={(v) => patchScene("kaffi", { text: v })} />
+              <PairFields
+                what="Step"
+                hint="Up to 3, side by side under the text."
+                items={scenes.kaffi.steps}
+                onChange={(steps) => patchScene("kaffi", { steps })}
+              />
+            </div>
+          </div>
+        </Card>
+
         <Card data-tour="landing-serve">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900">What We Serve</h2>
+            <h2 className="text-base font-semibold text-slate-900">Meet the dishes (What We Serve)</h2>
             <Toggle label="Show" value={serve.enabled} onChange={(v) => patch("serve", { enabled: v })} />
           </div>
+          <p className="mb-3 text-xs text-slate-500">
+            One dish at a time, with its description. A dish whose name has dosa, kaffi or coffee, idli, vada, tatte idli
+            or Milo plays its own drawn film; any other dish shows the picture you add. Switch a dish off to keep it saved
+            but off the website, and use Move up / Move down for the order. Leave the list empty to show the six drawn
+            dishes.
+          </p>
           <div className="flex flex-col gap-3">
-            <Field label="Title" value={serve.title} onChange={(v) => patch("serve", { title: v })} />
+            <Field label="Title" value={serve.title} placeholder="Meet the dishes" onChange={(v) => patch("serve", { title: v })} />
             <Field label="Intro" multiline value={serve.lead} onChange={(v) => patch("serve", { lead: v })} />
-            <Field label="Hint under the cards" value={serve.hint} onChange={(v) => patch("serve", { hint: v })} />
+            <Field label="Hint under the list" value={serve.hint} onChange={(v) => patch("serve", { hint: v })} />
 
             <div className="flex flex-col gap-3">
               {serve.items.map((item, i) => (
-                <div key={i} className="flex flex-col gap-2 rounded-lg border border-slate-200 p-3">
+                <div
+                  key={i}
+                  className={`flex flex-col gap-2 rounded-lg border border-slate-200 p-3 ${item.hidden ? "bg-slate-50 opacity-75" : ""}`}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-sm font-semibold text-slate-800">
+                      Dish {i + 1}
+                      {item.hidden && <span className="ml-2 text-xs font-medium text-slate-500">Hidden on the website</span>}
+                    </p>
+                    <Toggle
+                      label="Show"
+                      value={!item.hidden}
+                      onChange={(v) =>
+                        patch("serve", { items: serve.items.map((x, j) => (i === j ? { ...x, hidden: !v } : x)) })
+                      }
+                    />
+                  </div>
                   <Field
-                    label={`Card ${i + 1} title`}
+                    label="Name"
                     value={item.title}
                     onChange={(v) =>
                       patch("serve", { items: serve.items.map((x, j) => (i === j ? { ...x, title: v } : x)) })
@@ -813,22 +1082,30 @@ export default function LandingPageEditor() {
                     }
                   />
                   <ImagePicker
-                    label="Illustration"
+                    label="Picture (for a dish without a drawn film)"
                     value={item.imageUrl}
                     onError={setError}
                     onChange={(url) =>
                       patch("serve", { items: serve.items.map((x, j) => (i === j ? { ...x, imageUrl: url } : x)) })
                     }
                   />
-                  <RowActions onRemove={() => patch("serve", { items: serve.items.filter((_, j) => j !== i) })} />
+                  <RowActions
+                    onRemove={() => patch("serve", { items: serve.items.filter((_, j) => j !== i) })}
+                    onUp={i > 0 ? () => patch("serve", { items: moveItem(serve.items, i, i - 1) }) : null}
+                    onDown={
+                      i < serve.items.length - 1 ? () => patch("serve", { items: moveItem(serve.items, i, i + 1) }) : null
+                    }
+                  />
                 </div>
               ))}
               <Button
                 type="button"
                 variant="secondary"
-                onClick={() => patch("serve", { items: [...serve.items, { title: "", text: "", imageUrl: "" }] })}
+                onClick={() =>
+                  patch("serve", { items: [...serve.items, { title: "", text: "", imageUrl: "", hidden: false }] })
+                }
               >
-                Add card
+                Add dish
               </Button>
             </div>
           </div>
@@ -847,6 +1124,17 @@ export default function LandingPageEditor() {
             <Field label="Eyebrow" value={menu.eyebrow} onChange={(v) => patch("menu", { eyebrow: v })} />
             <Field label="Title" value={menu.title} onChange={(v) => patch("menu", { title: v })} />
             <Field label="Intro" multiline value={menu.lead} onChange={(v) => patch("menu", { lead: v })} />
+            <div className="flex flex-col gap-1 rounded-lg border border-slate-200 p-3">
+              <Toggle
+                label="Show prices on the dish cards"
+                value={menu.showPrices !== false}
+                onChange={(v) => patch("menu", { showPrices: v })}
+              />
+              <p className="text-xs text-slate-500">
+                For Best sellers and Today&apos;s specials on the landing page only. The ordering page, POS and invoices
+                always show prices.
+              </p>
+            </div>
             <div className="flex flex-col gap-2 rounded-lg border border-slate-200 p-3">
               <Toggle
                 label="Show the order button"
@@ -1209,20 +1497,35 @@ export default function LandingPageEditor() {
                     <Field label="Area" value={o.area} onChange={(v) => upd({ area: v })} />
                   </div>
                   <Field label="Address" multiline value={o.address} onChange={(v) => upd({ address: v })} />
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <Field
-                      label="Hours"
-                      value={o.hours}
-                      onChange={(v) => upd({ hours: v })}
-                      placeholder="Open daily · 7am - 10pm"
-                    />
-                    <Field
-                      label="Map link"
-                      value={o.mapUrl}
-                      onChange={(v) => upd({ mapUrl: v })}
-                      placeholder="https://maps.google.com/..."
-                    />
-                  </div>
+                  <OpeningHoursFields outlet={o} onChange={upd} />
+                  <Field
+                    label="Map link"
+                    value={o.mapUrl}
+                    onChange={(v) => upd({ mapUrl: v })}
+                    placeholder="https://maps.google.com/..."
+                    hint="For Get directions, and for the map when there is no embed code."
+                  />
+                  <Field
+                    label="Map embed code (most exact)"
+                    multiline
+                    value={o.mapEmbed ?? ""}
+                    onChange={(v) => upd({ mapEmbed: v })}
+                    placeholder='<iframe src="https://www.google.com/maps/embed?pb=..."></iframe>'
+                    hint="In Google Maps open your restaurant, then Share, Embed a map, Copy HTML, and paste it here."
+                  />
+                  <p className="text-xs text-slate-500">
+                    Map on the website:{" "}
+                    <strong className="font-semibold text-slate-700">
+                      {o.mapSource === "embed"
+                        ? "from your embed code"
+                        : o.mapSource === "link"
+                          ? "from the map link"
+                          : o.mapSource === "address"
+                            ? "from the address"
+                            : "not set yet (a drawn map shows)"}
+                    </strong>
+                    . Updated when you save.
+                  </p>
                   <Toggle label="Coming soon" value={o.comingSoon} onChange={(v) => upd({ comingSoon: v })} />
                   <RowActions
                     onRemove={() => patch("outlets", { items: outlets.items.filter((_, j) => j !== i) })}
@@ -1362,7 +1665,124 @@ export default function LandingPageEditor() {
         <Card data-tour="landing-footer">
           <h2 className="mb-4 text-base font-semibold text-slate-900">Footer</h2>
           <div className="flex flex-col gap-3">
+            <Toggle label="Show the logo" value={footer.showLogo !== false} onChange={(v) => patch("footer", { showLogo: v })} />
+            <Toggle
+              label="Show the Order from your table card (Find us)"
+              value={outlets.showOrderCard !== false}
+              onChange={(v) => patch("outlets", { showOrderCard: v })}
+            />
             <Field label="Tagline (press Enter for a new line)" multiline value={footer.tagline} onChange={(v) => patch("footer", { tagline: v })} />
+
+            <p className="mt-2 text-sm font-medium text-slate-700">Columns</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FooterColumn
+                label="Page links"
+                standard="Explore"
+                value={footer.explore}
+                hint='The links of the top menu. Leave the heading empty for "Explore".'
+                onChange={(v) => patch("footer", { explore: v })}
+              />
+              <FooterColumn
+                label="Contact links"
+                standard="Talk to us"
+                value={footer.contact}
+                hint='The contact links below (or the address). Leave empty for "Talk to us".'
+                onChange={(v) => patch("footer", { contact: v })}
+              />
+              <FooterColumn
+                label="Social links"
+                standard="Follow us"
+                value={footer.social}
+                hint='The social links below. Leave empty for "Follow us".'
+                onChange={(v) => patch("footer", { social: v })}
+              />
+              <FooterColumn
+                label="Order link"
+                standard="Order"
+                value={footer.order}
+                hint='A Start your order link, shown only while there are no social links. Leave empty for "Order".'
+                onChange={(v) => patch("footer", { order: v })}
+              />
+              <FooterColumn
+                label="Good to know"
+                standard="Good to know"
+                value={footer.info}
+                hint="Shown when it has lines (added below)."
+                onChange={(v) => patch("footer", { info: { ...(footer.info ?? { lines: [] }), ...v } })}
+              />
+            </div>
+
+            <p className="mt-2 text-sm font-medium text-slate-700">Good to know lines</p>
+            <p className="-mt-2 text-xs text-slate-400">For example Service: dine-in, takeaway · Payment: UPI, cards, cash · Parking: … · Food: pure veg. Up to 6.</p>
+            {(footer.info?.lines ?? []).map((line, i) => {
+              const lines = footer.info?.lines ?? [];
+              const info = { show: footer.info?.show !== false, title: footer.info?.title ?? "", lines };
+              const setLines = (next: typeof lines) => patch("footer", { info: { ...info, lines: next } });
+              return (
+                <div key={i} className="grid gap-2 rounded-md border border-slate-200 p-3 sm:grid-cols-[1fr_2fr]">
+                  <Field
+                    label="Label"
+                    value={line.label}
+                    placeholder="Payment"
+                    onChange={(v) => setLines(lines.map((x, j) => (i === j ? { ...x, label: v.slice(0, 30) } : x)))}
+                  />
+                  <Field
+                    label="Text"
+                    value={line.value}
+                    placeholder="UPI, cards, cash"
+                    onChange={(v) => setLines(lines.map((x, j) => (i === j ? { ...x, value: v.slice(0, 80) } : x)))}
+                  />
+                  <div className="sm:col-span-2">
+                    <RowActions
+                      onRemove={() => setLines(lines.filter((_, j) => j !== i))}
+                      onUp={i > 0 ? () => setLines(moveItem(lines, i, i - 1)) : null}
+                      onDown={i < lines.length - 1 ? () => setLines(moveItem(lines, i, i + 1)) : null}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+            {(footer.info?.lines ?? []).length < 6 && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() =>
+                  patch("footer", {
+                    info: {
+                      show: footer.info?.show !== false,
+                      title: footer.info?.title ?? "",
+                      lines: [...(footer.info?.lines ?? []), { label: "", value: "" }],
+                    },
+                  })
+                }
+              >
+                Add a line
+              </Button>
+            )}
+
+            <p className="mt-2 text-sm font-medium text-slate-700">Bottom line</p>
+            <Field
+              label="Copyright text"
+              value={footer.copyright ?? ""}
+              placeholder={`© ${new Date().getFullYear()} Your restaurant. All rights reserved.`}
+              hint="Leave empty for the standard line with this year and your restaurant's name."
+              onChange={(v) => patch("footer", { copyright: v.slice(0, 120) })}
+            />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field
+                label="FSSAI licence number"
+                value={footer.fssai ?? ""}
+                hint="Optional. Shown beside the copyright."
+                onChange={(v) => patch("footer", { fssai: v.slice(0, 20) })}
+              />
+              <Field
+                label="GSTIN"
+                value={footer.gstin ?? ""}
+                placeholder="08ABCDE1234F1Z5"
+                hint="Optional. 15 letters and digits."
+                onChange={(v) => patch("footer", { gstin: v.toUpperCase().slice(0, 15) })}
+              />
+            </div>
 
             <p className="text-sm font-medium text-slate-700">Contact links</p>
             {footer.contacts.map((c, i) => (

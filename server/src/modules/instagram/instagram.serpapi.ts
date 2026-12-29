@@ -1,4 +1,13 @@
-import { FetchedReel, InstagramFetchError, reelOf } from "./instagram.fetch";
+import {
+  countOf,
+  FetchedProfile,
+  FetchedReel,
+  FetchResult,
+  InstagramFetchError,
+  kindOf,
+  profileOf,
+  reelOf,
+} from "./instagram.fetch";
 
 /**
  * Reads a page's reels through SerpApi's Instagram Profile engine (`engine=instagram_profile&profile_id=<username>`),
@@ -42,8 +51,29 @@ function firstCaption(captions: unknown): string {
   return Array.isArray(captions) ? (captions.find((c) => typeof c === "string" && c.trim()) ?? "") : "";
 }
 
-/** The reels in one page of the answer, and the token for the next page ("" when there is none). */
-export function parseSerpApiProfile(json: unknown): { reels: FetchedReel[]; nextToken: string } {
+/**
+ * The page's details in SerpApi's `profile_results`: the name, bio, counts and picture. The field names are read
+ * tolerantly (SerpApi's documentation shows `full_name`, `biography`, `followers`, `following`, `posts` and
+ * `profile_pic_url`, with its own copy of the picture first when it gives one).
+ */
+function parseSerpApiInfo(profile: Record<string, unknown>): FetchedProfile | null {
+  const pictures = [profile.serpapi_profile_pic_url, profile.profile_pic_url_hd, profile.profile_pic_url, profile.profile_picture]
+    .map(text)
+    .filter((url, i, all) => url && all.indexOf(url) === i);
+  return profileOf({
+    username: text(profile.username),
+    name: text(profile.full_name) || text(profile.name),
+    biography: text(profile.biography) || text(profile.bio),
+    posts: countOf(profile.posts_count ?? profile.media_count ?? (Array.isArray(profile.posts) ? undefined : profile.posts)),
+    followers: countOf(profile.followers ?? profile.followers_count),
+    following: countOf(profile.following ?? profile.following_count),
+    pictureUrl: pictures[0] ?? "",
+    altPictureUrls: pictures.slice(1),
+  });
+}
+
+/** The reels in one page of the answer, the page's details, and the token for the next page ("" when there is none). */
+export function parseSerpApiProfile(json: unknown): { reels: FetchedReel[]; profile: FetchedProfile | null; nextToken: string } {
   if (!isRecord(json)) throw new InstagramFetchError(UNEXPECTED, "serpapi");
   if (typeof json.error === "string" && json.error) throw serpApiError(json.error);
   const profile = isRecord(json.profile_results) ? json.profile_results : null;
@@ -57,9 +87,9 @@ export function parseSerpApiProfile(json: unknown): { reels: FetchedReel[]; next
   const reels: FetchedReel[] = [];
   for (const post of Array.isArray(profile.posts) ? profile.posts : []) {
     if (!isRecord(post)) continue;
-    const kind = text(post.product_type);
-    // Reels are "clips"; a plain video post counts too, but not a picture, an album or an old IGTV video.
-    if (!(kind === "clips" || (post.is_video === true && kind !== "igtv"))) continue;
+    // Reels are "clips" (or a plain video); photos and albums are posts; old IGTV videos are left out.
+    const kind = kindOf(post.is_video === true, text(post.product_type));
+    if (!kind) continue;
     // SerpApi's own copy of the picture first (it does not expire), then Instagram's.
     const pictures = [post.serpapi_display_url, post.display_url, post.serpapi_thumbnail_src, post.thumbnail_src]
       .map(text)
@@ -68,12 +98,13 @@ export function parseSerpApiProfile(json: unknown): { reels: FetchedReel[]; next
       text(post.shortcode),
       firstCaption(post.media_captions),
       pictures[0] ?? "",
-      dateFromAltText(text(post.accessibility_caption))
+      dateFromAltText(text(post.accessibility_caption)),
+      kind
     );
     if (reel) reels.push({ ...reel, altThumbnailUrls: pictures.slice(1) });
   }
   const paging = isRecord(json.serpapi_pagination) ? json.serpapi_pagination : null;
-  return { reels, nextToken: text(paging?.next_page_token) };
+  return { reels, profile: parseSerpApiInfo(profile), nextToken: text(paging?.next_page_token) };
 }
 
 /** SerpApi's own words for what went wrong, with the key problem named plainly. */
@@ -103,20 +134,28 @@ async function getPage(username: string, apiKey: string, nextToken: string): Pro
   return body;
 }
 
-export async function fetchSerpApiReels(username: string, apiKey: string): Promise<FetchedReel[]> {
+export async function fetchSerpApiReels(username: string, apiKey: string): Promise<FetchResult> {
   const found = new Map<string, FetchedReel>();
   let nextToken = "";
+  let profile: FetchedProfile | null = null;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const parsed = parseSerpApiProfile(await getPage(username, apiKey, nextToken));
+    profile ??= parsed.profile;
     for (const reel of parsed.reels) if (!found.has(reel.shortcode)) found.set(reel.shortcode, reel);
     nextToken = parsed.nextToken;
-    if (!nextToken || found.size >= ENOUGH_REELS) break;
+    const reelCount = Array.from(found.values()).filter((r) => r.kind === "reel").length;
+    if (!nextToken || reelCount >= ENOUGH_REELS) break;
   }
-  const reels = Array.from(found.values()).slice(0, MAX_REELS);
-  // Dates come from alt text that some posts lack. Mixed dated and undated reels would sort wrongly against each other, so
-  // dates are used only when every reel has one; otherwise SerpApi's own order (newest first) is kept.
-  if (reels.some((reel) => !reel.postedAt)) for (const reel of reels) reel.postedAt = null;
-  return reels;
+  const all = Array.from(found.values());
+  const out: FetchedReel[] = [];
+  for (const kind of ["reel", "post"] as const) {
+    const items = all.filter((i) => i.kind === kind).slice(0, MAX_REELS);
+    // Dates come from alt text that some posts lack. Mixed dated and undated items would sort wrongly against each other,
+    // so dates are used only when every one of a kind has one; otherwise SerpApi's own order (newest first) is kept.
+    if (items.some((item) => !item.postedAt)) for (const item of items) item.postedAt = null;
+    out.push(...items);
+  }
+  return { items: out, profile };
 }
 
 /**

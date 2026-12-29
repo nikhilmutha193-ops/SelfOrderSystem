@@ -85,6 +85,7 @@ beforeAll(async () => {
 afterAll(async () => {
   // The thumbnails were written to the test uploads folder.
   for (const reel of await InstagramReel.find({}).lean()) if (reel.imageName) await deleteObject("banner", reel.imageName);
+  for (const feed of await InstagramFeed.find({}).lean()) if (feed.profile?.pictureName) await deleteObject("banner", feed.profile.pictureName);
   vi.unstubAllGlobals();
 });
 
@@ -95,6 +96,7 @@ async function clearReels() {
 }
 
 beforeEach(async () => {
+  for (const feed of await InstagramFeed.find({}).lean()) if (feed.profile?.pictureName) await deleteObject("banner", feed.profile.pictureName);
   calls.length = 0;
   thumbCalls.length = 0;
   profile = () => json(404, {});
@@ -191,7 +193,7 @@ describe("the fetch settings", () => {
 });
 
 describe("fetching the reels", () => {
-  it("saves each reel of the page (not the photos) with its own copy of the thumbnail", async () => {
+  it("saves each reel of the page (photos go to the posts) with its own copy of the thumbnail", async () => {
     await turnOn();
     profile = () => page([clip("Aaaaa111", 300, "Fresh dosa"), photo("Pphoto11", 250), clip("Bbbbb222", 200), clip("Ccccc333", 100)]);
     const res = await fetchNow();
@@ -203,7 +205,10 @@ describe("fetching the reels", () => {
     expect(res.body.reels[0].permalink).toBe("https://www.instagram.com/reel/Aaaaa111/");
     // The picture is our own copy, not an Instagram link that stops working.
     expect(res.body.reels.every((r: { imageUrl: string }) => r.imageUrl.startsWith("/uploads/"))).toBe(true);
-    expect(thumbCalls).toHaveLength(3);
+    // The photo is not a reel: it is kept as a post, with its own picture copied too.
+    expect(res.body.posts.map((p: { permalink: string }) => p.permalink)).toEqual(["https://www.instagram.com/p/Pphoto11/"]);
+    expect(res.body.addedPosts).toBe(1);
+    expect(thumbCalls).toHaveLength(4);
     expect(calls[0]).toContain("username=bennekaffi");
   });
 
@@ -581,9 +586,11 @@ describe("connecting an Instagram access token (the reliable way)", () => {
     const res = await fetchNow();
     expect(res.body.feed.lastStatus).toBe("ok");
     const paths = graphCalls.map((u) => u.pathname);
-    expect(paths).toEqual(["/refresh_access_token", "/me/media"]);
+    // Renewed first; then the reels and the page details, both with the new token.
+    expect(paths[0]).toBe("/refresh_access_token");
+    expect(paths.slice(1).sort()).toEqual(["/me", "/me/media"]);
     const renewed = "IGAArenewed0987654321zyxwvutsrqponmlkjihgfedcba";
-    expect(graphCalls[1].searchParams.get("access_token")).toBe(renewed);
+    expect(graphCalls.slice(1).every((u) => u.searchParams.get("access_token") === renewed)).toBe(true);
     const saved = await InstagramConnection.findOne({}).lean();
     expect(openSecret(saved!.tokenEnc)).toBe(renewed);
     expect(Date.now() - saved!.tokenRefreshedAt.getTime()).toBeLessThan(60_000);
@@ -591,7 +598,7 @@ describe("connecting an Instagram access token (the reliable way)", () => {
     // A fresh token is not renewed again.
     graphCalls.length = 0;
     await fetchNow();
-    expect(graphCalls.map((u) => u.pathname)).toEqual(["/me/media"]);
+    expect(graphCalls.map((u) => u.pathname).sort()).toEqual(["/me", "/me/media"]);
   });
 
   it("does not read with a token that cannot be renewed because it is dead", async () => {
@@ -728,8 +735,13 @@ describe("reading the reels through SerpApi", () => {
     expect(res.body.reels[0].permalink).toBe("https://www.instagram.com/reel/Aaaaa111/");
     expect(res.body.reels[0].postedAt).toBe("2026-12-18T12:00:00.000Z");
     expect(res.body.reels.every((r: { imageUrl: string }) => r.imageUrl.startsWith("/uploads/"))).toBe(true);
-    // SerpApi's own copy of each picture is asked for, not Instagram's (reels are saved oldest first).
-    expect(thumbCalls).toEqual(["https://serpapi.com/images/url/Bbbbb222", "https://serpapi.com/images/url/Aaaaa111"]);
+    // SerpApi's own copy of each picture is asked for, not Instagram's (saved oldest first, the photo as a post).
+    expect(thumbCalls).toEqual([
+      "https://serpapi.com/images/url/Pphoto11",
+      "https://serpapi.com/images/url/Bbbbb222",
+      "https://serpapi.com/images/url/Aaaaa111",
+    ]);
+    expect(res.body.posts.map((p: { caption: string }) => p.caption)).toEqual(["SerpApi Pphoto11"]);
 
     expect(calls).toHaveLength(0);
     const [search] = searches();
@@ -878,5 +890,255 @@ describe("reading the reels through SerpApi", () => {
     const { describeCollections } = await import("../src/utils/backupService");
     const keys = (await describeCollections(world.restaurantId)).map((c) => c.key);
     expect(keys.some((k) => /serp|google|connection|token/i.test(k))).toBe(false);
+  });
+});
+
+describe("fetching the photo posts for Latest posts", () => {
+  const landingPosts = async () =>
+    ((await api().get("/api/landing")).body.instagramPosts as { caption: string; url: string; imageUrl: string }[]);
+  const album = (code: string, ts: number) => ({ ...photo(code, ts), product_type: "carousel_container" });
+  const pic = (code: string, ts: number, caption = `Post ${code}`) => ({
+    ...photo(code, ts),
+    edge_media_to_caption: { edges: [{ node: { text: caption } }] },
+  });
+
+  it("keeps photos and albums as posts, apart from the reels, with their own copy of the picture", async () => {
+    await turnOn();
+    profile = () => page([clip("Aaaaa111", 300), pic("Ppppp111", 280, "Fresh idli"), album("Ppppp222", 260), clip("Bbbbb222", 200)]);
+    const res = await fetchNow();
+    expect(res.body.feed).toMatchObject({ lastStatus: "ok", postsMaxItems: 5 });
+    expect(res.body.added).toBe(2);
+    expect(res.body.addedPosts).toBe(2);
+    expect(res.body.reels.map((r: { caption: string }) => r.caption)).toEqual(["Reel Aaaaa111", "Reel Bbbbb222"]);
+    expect(res.body.posts.map((p: { caption: string; permalink: string }) => [p.caption, p.permalink])).toEqual([
+      ["Fresh idli", "https://www.instagram.com/p/Ppppp111/"],
+      ["", "https://www.instagram.com/p/Ppppp222/"],
+    ]);
+    expect(res.body.posts.every((p: { imageUrl: string }) => p.imageUrl.startsWith("/uploads/"))).toBe(true);
+    // The landing page gets them apart from the reels.
+    expect((await landingPosts()).map((p) => p.url)).toEqual([
+      "https://www.instagram.com/p/Ppppp111/",
+      "https://www.instagram.com/p/Ppppp222/",
+    ]);
+    expect((await landingReels()).some((r) => r.url.includes("/p/"))).toBe(false);
+  });
+
+  it("shows the chosen number of posts, leaves hidden ones out, and none while the fetch is off", async () => {
+    const res = await save({ enabled: true, pageUrl: "https://www.instagram.com/bennekaffi/", maxItems: 6, postsMaxItems: 2 });
+    expect(res.body.feed.postsMaxItems).toBe(2);
+    profile = () => page([pic("Ppppp111", 300), pic("Ppppp222", 200), pic("Ppppp333", 100)]);
+    const fetched = await fetchNow();
+    expect((await landingPosts()).map((p) => p.caption)).toEqual(["Post Ppppp111", "Post Ppppp222"]);
+
+    const first = fetched.body.posts[0]._id;
+    expect((await api().put(`/api/instagram/reels/${first}`).set(bearer(owner)).send({ hidden: true })).status).toBe(200);
+    expect((await landingPosts()).map((p) => p.caption)).toEqual(["Post Ppppp222", "Post Ppppp333"]);
+    // Hidden stays hidden on the next fetch.
+    await fetchNow();
+    expect((await state()).posts[0].hidden).toBe(true);
+
+    await save({ enabled: false, pageUrl: "https://www.instagram.com/bennekaffi/", maxItems: 6 });
+    expect(await landingPosts()).toEqual([]);
+  });
+
+  it("refuses a number of posts out of range", async () => {
+    const res = await save({ enabled: false, pageUrl: "", maxItems: 6, postsMaxItems: 13 });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe("Show at most 12 posts");
+  });
+
+  it("keeps the newest 24 posts and drops older ones with their pictures, without touching the reels", async () => {
+    await turnOn();
+    profile = () => page([clip("Rrrrr000", 5000), ...Array.from({ length: 12 }, (_, i) => pic(`Pold${String(i).padStart(4, "0")}`, 100 + i))]);
+    await fetchNow();
+    profile = () => page(Array.from({ length: 12 }, (_, i) => pic(`Pmid${String(i).padStart(4, "0")}`, 1000 + i)));
+    await fetchNow();
+    profile = () => page(Array.from({ length: 12 }, (_, i) => pic(`Pnew${String(i).padStart(4, "0")}`, 2000 + i)));
+    const res = await fetchNow();
+    expect(res.body.posts).toHaveLength(24);
+    expect(res.body.posts.some((p: { permalink: string }) => p.permalink.includes("Pold"))).toBe(false);
+    expect(res.body.reels).toHaveLength(1);
+    expect(await InstagramReel.countDocuments({ kind: "post" })).toBe(24);
+  });
+
+  it("reads photos and albums from Instagram's API with the token (an album's media_url is its first picture)", async () => {
+    graph = (url: URL) => {
+      if (url.pathname === "/me") return json(200, { username: "bennekaffi", account_type: "BUSINESS", id: "1" });
+      if (url.pathname === "/me/media") {
+        return json(200, {
+          data: [
+            { id: "1", caption: "A reel", media_type: "VIDEO", media_product_type: "REELS", thumbnail_url: thumb("Rrrrr111"), permalink: "https://www.instagram.com/reel/Rrrrr111/", timestamp: "2026-12-20T10:00:00+0000" },
+            { id: "2", caption: "Masala dosa", media_type: "IMAGE", media_product_type: "FEED", media_url: thumb("Ppppp111"), permalink: "https://www.instagram.com/p/Ppppp111/", timestamp: "2026-12-19T10:00:00+0000" },
+            { id: "3", caption: "Our week", media_type: "CAROUSEL_ALBUM", media_product_type: "FEED", media_url: thumb("Ppppp222"), permalink: "https://www.instagram.com/p/Ppppp222/", timestamp: "2026-12-18T10:00:00+0000" },
+          ],
+        });
+      }
+      return json(404, {});
+    };
+    expect((await api().put("/api/instagram/token").set(bearer(owner)).send({ token: "IGAAtoken1234567890abcdefghijklmnopqrstuvwxyz" })).status).toBe(200);
+    await save({ enabled: true, pageUrl: "", maxItems: 6 });
+    const res = await fetchNow();
+    expect(res.body.reels.map((r: { caption: string }) => r.caption)).toEqual(["A reel"]);
+    expect(res.body.posts.map((p: { caption: string; postedAt: string }) => [p.caption, p.postedAt])).toEqual([
+      ["Masala dosa", "2026-12-19T10:00:00.000Z"],
+      ["Our week", "2026-12-18T10:00:00.000Z"],
+    ]);
+    expect(thumbCalls).toContain(thumb("Ppppp111"));
+  });
+
+  it("reads them from Instagram's second address too (a photo, and an album by its first picture)", async () => {
+    await turnOn();
+    profile = () => json(429, {});
+    const candidates = (code: string) => ({ candidates: [{ url: thumb(code) }] });
+    feedApi = () =>
+      json(200, {
+        items: [
+          { code: "Ppppp111", media_type: 1, product_type: "feed", image_versions2: candidates("Ppppp111"), caption: { text: "Photo" }, taken_at: 300 },
+          { code: "Ppppp222", media_type: 8, product_type: "carousel_container", carousel_media: [{ image_versions2: candidates("Ppppp222-1") }], caption: null, taken_at: 200 },
+        ],
+      });
+    const res = await fetchNow();
+    expect(res.body.posts.map((p: { permalink: string }) => p.permalink)).toEqual([
+      "https://www.instagram.com/p/Ppppp111/",
+      "https://www.instagram.com/p/Ppppp222/",
+    ]);
+    expect(thumbCalls).toContain(thumb("Ppppp222-1"));
+  });
+});
+
+describe("the Instagram page details (the profile card of the reels section)", () => {
+  type Profile = {
+    username: string;
+    name: string;
+    biography: string;
+    pictureUrl: string;
+    counts: { posts: number | null; followers: number | null; following: number | null } | null;
+  } | null;
+  const landingProfile = async () => (await api().get("/api/landing")).body.instagramProfile as Profile;
+  const saveProfile = (body: object) => api().put("/api/instagram/profile").set(bearer(owner)).send(body);
+  const details = {
+    full_name: "Benne Kaffi",
+    biography: "Bengaluru style dosa and filter kaffi in Jaipur",
+    profile_pic_url: thumb("profile-pic"),
+    edge_followed_by: { count: 3120 },
+    edge_follow: { count: 180 },
+  };
+  const withDetails = (nodes: object[]) =>
+    json(200, {
+      data: { user: { username: "kaffi", is_private: false, ...details, edge_owner_to_timeline_media: { count: 245, edges: nodes.map((node) => ({ node })) } } },
+      status: "ok",
+    });
+
+  it("reads the name, bio, counts and picture from the page, copies the picture, and the landing page gets them", async () => {
+    await turnOn();
+    profile = () => withDetails([clip("Aaaaa111", 300)]);
+    const res = await fetchNow();
+    expect(res.body.feed.profile).toMatchObject({ name: "Benne Kaffi", posts: 245, followers: 3120, following: 180 });
+    expect(res.body.feed.profile.pictureUrl).toMatch(/^\/uploads\//);
+    expect(thumbCalls).toContain(thumb("profile-pic"));
+    expect(await landingProfile()).toEqual({
+      username: "bennekaffi",
+      pageUrl: "https://www.instagram.com/bennekaffi/",
+      name: "Benne Kaffi",
+      biography: "Bengaluru style dosa and filter kaffi in Jaipur",
+      pictureUrl: res.body.feed.profile.pictureUrl,
+      counts: { posts: 245, followers: 3120, following: 180 },
+    });
+  });
+
+  it("uses what the owner typed in place of the fetched details, and hides the counts or the bio when switched off", async () => {
+    await turnOn();
+    profile = () => withDetails([]);
+    await fetchNow();
+    const res = await saveProfile({ name: "Benne Kaffi Jaipur", biography: "", posts: null, followers: 5000, following: null, showCounts: true, showBio: true });
+    expect(res.status).toBe(200);
+    expect(res.body.feed.profileOverride).toMatchObject({ name: "Benne Kaffi Jaipur", followers: 5000 });
+    expect(await landingProfile()).toMatchObject({
+      name: "Benne Kaffi Jaipur",
+      biography: "Bengaluru style dosa and filter kaffi in Jaipur",
+      counts: { posts: 245, followers: 5000, following: 180 },
+    });
+    await saveProfile({ name: "", biography: "", posts: null, followers: null, following: null, showCounts: false, showBio: false });
+    expect(await landingProfile()).toMatchObject({ name: "Benne Kaffi", biography: "", counts: null });
+  });
+
+  it("shows typed details even while fetching is off, and nothing when there is no page and nothing typed", async () => {
+    expect(await landingProfile()).toBeNull();
+    await save({ enabled: false, pageUrl: "https://www.instagram.com/bennekaffi/", maxItems: 6 });
+    await saveProfile({ name: "Benne Kaffi", biography: "Dosa and kaffi", posts: 12, followers: 900, following: 40 });
+    expect(await landingProfile()).toMatchObject({
+      username: "bennekaffi",
+      name: "Benne Kaffi",
+      biography: "Dosa and kaffi",
+      pictureUrl: "",
+      counts: { posts: 12, followers: 900, following: 40 },
+    });
+  });
+
+  it("refuses counts that are not whole numbers from 0, and long words", async () => {
+    const negative = await saveProfile({ followers: -1 });
+    expect(negative.status).toBe(400);
+    expect(negative.body.message).toBe("The number of followers cannot be below 0");
+    expect((await saveProfile({ posts: 1.5 })).body.message).toBe("The number of posts must be a whole number");
+    expect((await saveProfile({ biography: "x".repeat(401) })).body.message).toBe("Keep the bio to 400 characters");
+    const manager = await loginAdmin("manager", "Manager@123");
+    expect((await api().put("/api/instagram/profile").set(bearer(manager)).send({})).status).toBe(403);
+  });
+
+  it("reads them through Instagram's API with the token, and through SerpApi", async () => {
+    graph = (url: URL) => {
+      if (url.pathname === "/me" && (url.searchParams.get("fields") ?? "").includes("biography")) {
+        return json(200, {
+          username: "bennekaffi",
+          name: "Benne Kaffi",
+          biography: "From the API",
+          media_count: 77,
+          followers_count: 4321,
+          follows_count: 12,
+          profile_picture_url: thumb("api-pic"),
+        });
+      }
+      if (url.pathname === "/me") return json(200, { username: "bennekaffi", account_type: "BUSINESS", id: "1" });
+      if (url.pathname === "/me/media") return json(200, { data: [] });
+      return json(404, {});
+    };
+    expect((await api().put("/api/instagram/token").set(bearer(owner)).send({ token: "IGAAtoken1234567890abcdefghijklmnopqrstuvwxyz" })).status).toBe(200);
+    await save({ enabled: true, pageUrl: "", maxItems: 6 });
+    const viaApi = await fetchNow();
+    expect(viaApi.body.feed.profile).toMatchObject({ biography: "From the API", posts: 77, followers: 4321, following: 12 });
+    expect(thumbCalls).toContain(thumb("api-pic"));
+    await api().delete("/api/instagram/token").set(bearer(owner));
+
+    const KEY = "serpapikey0123456789abcdef0123456789abcdef";
+    serpApi = (url) =>
+      url.pathname === "/account.json"
+        ? json(200, { plan_name: "Free Plan" })
+        : json(200, {
+            profile_results: {
+              username: "bennekaffi",
+              full_name: "Benne Kaffi",
+              biography: "From SerpApi",
+              followers: "5,600",
+              following: 90,
+              posts_count: 300,
+              is_private: false,
+              profile_pic_url: thumb("serp-pic"),
+              posts: [],
+            },
+          });
+    await api().put("/api/instagram/serpapi-key").set(bearer(owner)).send({ key: KEY });
+    await save({ enabled: true, pageUrl: "https://www.instagram.com/bennekaffi/", maxItems: 6, useSerpApi: true });
+    const viaSerp = await fetchNow();
+    expect(viaSerp.body.feed.profile).toMatchObject({ biography: "From SerpApi", posts: 300, followers: 5600, following: 90 });
+  });
+
+  it("a fetch that finds no details keeps the details from before", async () => {
+    await turnOn();
+    profile = () => withDetails([]);
+    await fetchNow();
+    profile = () => json(429, {});
+    feedApi = () => json(200, { items: [] });
+    const res = await fetchNow();
+    expect(res.body.feed.profile).toMatchObject({ name: "Benne Kaffi", followers: 3120 });
   });
 });
