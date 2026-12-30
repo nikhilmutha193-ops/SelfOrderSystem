@@ -4,7 +4,7 @@ import type { OrderDetailResponse } from "../../../lib/types";
 import { extractErrorMessage } from "../../../shared/api/client";
 import { Dialog } from "../../../shared/ui/Dialog";
 import { Button, ErrorText, Field, Input, Select, Textarea } from "../../../shared/ui/ui";
-import { ADJUSTMENT_NAMES, totalWithAdjustment } from "../adjustment";
+import { ADJUSTMENT_NAMES, NO_CHANGE, adjustmentForTotal, totalWithAdjustment } from "../adjustment";
 import { useSetAdjustment } from "../queries";
 
 const rupee = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -24,15 +24,28 @@ export default function AdjustBillDialog({ detail, onClose }: { detail: OrderDet
   const [reason, setReason] = useState(order.adjustment?.reason ?? "");
   const [error, setError] = useState<string | null>(null);
 
-  const typed = Number(amount);
-  const wholeRupees = amount.trim() !== "" && Number.isInteger(typed) && typed > 0;
-  const signed = sign === "add" ? typed : -typed;
   const { base } = totalWithAdjustment(totals, 0);
   const now = totals.grandTotal;
   const without = totalWithAdjustment(totals, 0).total;
-  const tooMuch = wholeRupees && sign === "subtract" && typed > base;
-  const after = wholeRupees && !tooMuch ? totalWithAdjustment(totals, signed).total : null;
   const name = label.trim();
+
+  // "No change": the cashier types what the guest pays (₹500 for a ₹506 bill) and the amount before GST is worked out.
+  const noChange = name.toLowerCase() === NO_CHANGE.toLowerCase();
+  const [byTotal, setByTotal] = useState(true);
+  const payMode = noChange && byTotal;
+  const [pays, setPays] = useState(() =>
+    order.adjustment?.label?.trim().toLowerCase() === NO_CHANGE.toLowerCase() ? String(now) : String(Math.floor(without / 10) * 10)
+  );
+  const paysNumber = Number(pays);
+  const paysValid = pays.trim() !== "" && Number.isInteger(paysNumber) && paysNumber >= 0;
+  const reach = payMode && paysValid ? adjustmentForTotal(totals, paysNumber) : null;
+
+  const typed = payMode ? Math.abs(reach?.amount ?? 0) : Number(amount);
+  const signedTyped = sign === "add" ? typed : -typed;
+  const signed = payMode ? (reach?.amount ?? 0) : signedTyped;
+  const wholeRupees = payMode ? !!reach && reach.amount !== 0 : amount.trim() !== "" && Number.isInteger(typed) && typed > 0;
+  const tooMuch = !payMode && wholeRupees && sign === "subtract" && typed > base;
+  const after = wholeRupees && !tooMuch ? totalWithAdjustment(totals, signed).total : null;
   const ready = wholeRupees && !tooMuch && name.length >= 2;
   const hasGst = totals.taxLines.some((t) => t.percent > 0);
 
@@ -85,7 +98,13 @@ export default function AdjustBillDialog({ detail, onClose }: { detail: OrderDet
               key={n}
               type="button"
               aria-pressed={name === n}
-              onClick={() => setLabel(n)}
+              onClick={() => {
+                setLabel(n);
+                if (n === NO_CHANGE) {
+                  setSign("subtract");
+                  setByTotal(true);
+                }
+              }}
               className={`rounded-full border px-3 py-1 text-xs font-medium ${
                 name === n
                   ? "border-orange-600 bg-orange-600 text-white"
@@ -97,6 +116,65 @@ export default function AdjustBillDialog({ detail, onClose }: { detail: OrderDet
           ))}
         </div>
 
+        {payMode ? (
+          <div className="flex flex-col gap-2 rounded-lg border border-orange-200 bg-orange-50/60 p-3" data-testid="no-change">
+            <Field
+              label="Amount the guest pays (₹)"
+              htmlFor="adjust-pays"
+              hint={`The bill comes to ${rupee(without)} now. The amount to take off before GST is worked out so the total lands on this.`}
+            >
+              <Input
+                id="adjust-pays"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={1}
+                value={pays}
+                onChange={(e) => setPays(e.target.value)}
+              />
+            </Field>
+            {pays.trim() !== "" && !paysValid && <ErrorText>Enter a whole number of rupees.</ErrorText>}
+            {reach && reach.exact && reach.amount === 0 && (
+              <p className="text-xs text-slate-600">The bill already comes to {rupee(reach.total)}: nothing to change.</p>
+            )}
+            {reach && reach.amount !== 0 && (
+              <p className="text-xs text-slate-700">
+                {reach.amount < 0 ? "Takes" : "Adds"} <strong>{rupee(Math.abs(reach.amount))}</strong>{" "}
+                {reach.amount < 0 ? "off" : "on"} before GST, so the bill comes to {rupee(reach.total)}.
+              </p>
+            )}
+            {reach && !reach.exact && (
+              <div className="flex flex-col gap-2" data-testid="no-change-nearest">
+                <p className="text-xs text-amber-800">
+                  With GST and the rounding to the rupee, the bill can&apos;t come to exactly {rupee(paysNumber)}.
+                  {reach.below != null || reach.above != null ? " Pick the nearest:" : ""}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {[reach.below, reach.above]
+                    .filter((t): t is number => t != null && t !== without)
+                    .map((t) => (
+                      <Button key={t} type="button" size="sm" variant="secondary" onClick={() => setPays(String(t))}>
+                        Use {rupee(t)}
+                      </Button>
+                    ))}
+                </div>
+              </div>
+            )}
+            <button
+              type="button"
+              className="self-start text-xs font-medium text-orange-700 hover:underline"
+              onClick={() => {
+                setByTotal(false);
+                if (reach && reach.amount !== 0) {
+                  setSign(reach.amount < 0 ? "subtract" : "add");
+                  setAmount(String(Math.abs(reach.amount)));
+                }
+              }}
+            >
+              Type the amount before GST instead
+            </button>
+          </div>
+        ) : (
         <div className="flex gap-2">
           <Select
             id="adjust-sign"
@@ -120,6 +198,16 @@ export default function AdjustBillDialog({ detail, onClose }: { detail: OrderDet
             onChange={(e) => setAmount(e.target.value)}
           />
         </div>
+        )}
+        {noChange && !byTotal && (
+          <button
+            type="button"
+            className="-mt-1 self-start text-xs font-medium text-orange-700 hover:underline"
+            onClick={() => setByTotal(true)}
+          >
+            Type the amount the guest pays instead
+          </button>
+        )}
 
         <Field label="Note (optional)" htmlFor="adjust-reason" hint="Kept in the audit log only, not printed.">
           <Textarea
@@ -144,12 +232,12 @@ export default function AdjustBillDialog({ detail, onClose }: { detail: OrderDet
           </p>
           {after != null && hasGst && (
             <p className="mt-0.5 text-xs text-slate-500">
-              {name || "The adjustment"} {sign === "add" ? "+" : "−"}
-              {rupee(typed)} plus GST on it, rounded to the rupee.
+              {name || "The adjustment"} {signed > 0 ? "+" : "−"}
+              {rupee(Math.abs(signed))} plus GST on it, rounded to the rupee.
             </p>
           )}
         </div>
-        {amount.trim() !== "" && !wholeRupees && <ErrorText>Enter a whole number of rupees.</ErrorText>}
+        {!payMode && amount.trim() !== "" && !wholeRupees && <ErrorText>Enter a whole number of rupees.</ErrorText>}
         {tooMuch && <ErrorText>{`You can't take off more than the bill before GST (${rupee(base)}).`}</ErrorText>}
         <p className="text-xs text-slate-500">
           Staff can take off only up to their discount limit (together with any discount already given); the owner has no limit.

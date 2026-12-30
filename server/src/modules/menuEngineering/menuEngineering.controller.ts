@@ -13,3 +13,7 @@ export const getMenuEngineering = asyncHandler(async (req: Request, res: Respons
 export const getDishesByHour = asyncHandler(async (req: Request, res: Response) => {
   res.json(await service.dishesByHour(getContext(req), parse(menuEngineeringQuery, req.query)));
 });
+
+export const getCustomizationOptions = asyncHandler(async (req: Request, res: Response) => {
+  res.json(await service.customizationOptions(getContext(req), parse(menuEngineeringQuery, req.query)));
+});

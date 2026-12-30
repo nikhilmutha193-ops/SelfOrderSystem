@@ -1,4 +1,4 @@
-import type { DishesByHourReport, HourRange, MenuEngineeringReport } from "../../lib/types";
+import type { CustomizationOptionsReport, DishesByHourReport, HourRange, MenuEngineeringReport } from "../../lib/types";
 import { api } from "../../shared/api/client";
 
 const params = (from: string, to: string, hours: HourRange | null) => ({
@@ -15,5 +15,9 @@ export const analyticsApi = {
   dishesByHour: (from: string, to: string, hours: HourRange | null = null) =>
     api
       .get<DishesByHourReport>("/analytics/menu-engineering/hourly", { params: params(from, to, hours) })
+      .then((r) => r.data),
+  customizationOptions: (from: string, to: string, hours: HourRange | null = null) =>
+    api
+      .get<CustomizationOptionsReport>("/analytics/menu-engineering/options", { params: params(from, to, hours) })
       .then((r) => r.data),
 };

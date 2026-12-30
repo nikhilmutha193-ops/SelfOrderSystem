@@ -20,3 +20,11 @@ export function useDishesByHour(from: string, to: string, hours: HourRange | nul
     placeholderData: keepPreviousData,
   });
 }
+
+export function useCustomizationOptions(from: string, to: string, hours: HourRange | null = null) {
+  return useQuery({
+    queryKey: ["analytics", "menu-engineering-options", from, to, hoursKey(hours)],
+    queryFn: () => analyticsApi.customizationOptions(from, to, hours),
+    placeholderData: keepPreviousData,
+  });
+}

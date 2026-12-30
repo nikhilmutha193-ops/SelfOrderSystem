@@ -309,3 +309,174 @@ export async function dishesByHour(
     dishes: rows.sort((a, b) => b.quantity - a.quantity || a.name.localeCompare(b.name)),
   };
 }
+
+export interface OptionDish {
+  /** The dish's id, or "name:<dish name>" for a dish no longer on the menu. */
+  key: string;
+  name: string;
+  /** Plates of this dish that had the option. */
+  plates: number;
+  /** Plates of this dish in the period, with or without the option. */
+  dishPlates: number;
+  /** plates / dishPlates, in percent. */
+  sharePercent: number;
+  extra: number;
+}
+
+export interface OptionInsight {
+  /** "<group>|<label>", lower case: the same option on several dishes is one row. */
+  key: string;
+  group: string;
+  label: string;
+  /** Plates the option was picked on (refunded plates left out; free plates count). */
+  plates: number;
+  /** What the option added to the bills: its extra price on the plates that were charged. */
+  extra: number;
+  /** Its extra price per plate, the latest one saved on an order line. */
+  priceDelta: number;
+  /** Plates of the dishes it was picked with, and the share of them that took it, in percent. */
+  dishPlates: number;
+  sharePercent: number;
+  /** Orders (bills) that had it at least once. */
+  orders: number;
+  dishes: OptionDish[];
+}
+
+const optionKey = (group: string, label: string) => `${group.trim().toLowerCase()}|${label.trim().toLowerCase()}`;
+
+/**
+ * The customization options guests and staff picked (Size: Large, Add-ons: Extra cheese...), from paid bills of the
+ * period and part of the day, with the same counting as the dishes: refunded plates are left out, free plates count
+ * as picked but add nothing. The extra is the price saved on each order line, never today's price. Options still on an
+ * active dish that nobody picked in the period are listed apart, so they can be dropped or promoted.
+ */
+export async function customizationOptions(
+  ctx: RequestContext,
+  query: { days: number; from?: string; to?: string } & HourQuery
+) {
+  const { repo, period, hours, items } = await loadSales(ctx, query);
+  const foods = await repo.foods();
+  const foodOf = new Map(foods.map((f) => [f._id.toString(), f]));
+
+  const dishPlates = new Map<string, { name: string; plates: number }>();
+  const options = new Map<
+    string,
+    Omit<OptionInsight, "dishes" | "orders" | "dishPlates" | "sharePercent"> & {
+      orders: Set<string>;
+      dishes: Map<string, { name: string; plates: number; extra: number }>;
+    }
+  >();
+  let platesWithOptions = 0;
+  let totalPlates = 0;
+
+  for (const { item } of items) {
+    const plates = Math.max(0, item.quantity - (item.refundedQty ?? 0));
+    if (plates <= 0) continue;
+    const id = item.foodItemId?.toString();
+    const food = id ? foodOf.get(id) : undefined;
+    const dishKey = food ? id! : `name:${item.foodName}`;
+    const dish = dishPlates.get(dishKey) ?? { name: food?.name ?? item.foodName, plates: 0 };
+    dish.plates += plates;
+    dishPlates.set(dishKey, dish);
+    totalPlates += plates;
+
+    const chosen = (item.modifiers ?? []).filter((m) => (m.label ?? "").trim());
+    if (!chosen.length) continue;
+    platesWithOptions += plates;
+    // The charged plates that were kept (a refund takes its share of the free and paid plates alike).
+    const paidPlates = item.quantity > 0 ? chargedQtyOf(item) * (plates / item.quantity) : 0;
+    for (const m of chosen) {
+      const key = optionKey(m.groupName ?? "", m.label);
+      const row = options.get(key) ?? {
+        key,
+        group: (m.groupName ?? "").trim(),
+        label: m.label.trim(),
+        plates: 0,
+        extra: 0,
+        priceDelta: 0,
+        orders: new Set<string>(),
+        dishes: new Map(),
+      };
+      const extra = (m.priceDelta ?? 0) * paidPlates;
+      row.plates += plates;
+      row.extra += extra;
+      row.priceDelta = m.priceDelta ?? 0;
+      row.orders.add(item.orderId.toString());
+      const per = row.dishes.get(dishKey) ?? { name: dish.name, plates: 0, extra: 0 };
+      per.plates += plates;
+      per.extra += extra;
+      row.dishes.set(dishKey, per);
+      options.set(key, row);
+    }
+  }
+
+  const rows: OptionInsight[] = [...options.values()].map((o) => {
+    const dishes = [...o.dishes.entries()]
+      .map(([key, d]) => {
+        const all = dishPlates.get(key)?.plates ?? d.plates;
+        return {
+          key,
+          name: d.name,
+          plates: d.plates,
+          dishPlates: all,
+          sharePercent: all > 0 ? round2((d.plates / all) * 100) : 0,
+          extra: round2(d.extra),
+        };
+      })
+      .sort((a, b) => b.plates - a.plates || a.name.localeCompare(b.name));
+    const ofDishes = dishes.reduce((sum, d) => sum + d.dishPlates, 0);
+    return {
+      key: o.key,
+      group: o.group,
+      label: o.label,
+      plates: o.plates,
+      extra: round2(o.extra),
+      priceDelta: o.priceDelta,
+      dishPlates: ofDishes,
+      sharePercent: ofDishes > 0 ? round2((o.plates / ofDishes) * 100) : 0,
+      orders: o.orders.size,
+      dishes,
+    };
+  });
+
+  // Options on today's active dishes that were never picked in the period.
+  const neverPicked: { key: string; group: string; label: string; priceDelta: number; dishes: string[] }[] = [];
+  const unpicked = new Map<string, (typeof neverPicked)[number]>();
+  for (const food of foods) {
+    if (!food.isActive) continue;
+    for (const group of food.modifierGroups ?? []) {
+      for (const option of group.options ?? []) {
+        if (!(option.label ?? "").trim()) continue;
+        const key = optionKey(group.name ?? "", option.label);
+        if (options.has(key)) continue;
+        const row = unpicked.get(key) ?? {
+          key,
+          group: (group.name ?? "").trim(),
+          label: option.label.trim(),
+          priceDelta: option.priceDelta ?? 0,
+          dishes: [],
+        };
+        if (!row.dishes.includes(food.name)) row.dishes.push(food.name);
+        unpicked.set(key, row);
+      }
+    }
+  }
+  neverPicked.push(...[...unpicked.values()].sort((a, b) => a.group.localeCompare(b.group) || a.label.localeCompare(b.label)));
+
+  return {
+    days: period.dates.length,
+    from: period.from,
+    to: period.to,
+    hours,
+    totals: {
+      options: rows.length,
+      plates: rows.reduce((sum, o) => sum + o.plates, 0),
+      extra: round2(rows.reduce((sum, o) => sum + o.extra, 0)),
+      /** Plates (of every dish) that had at least one option, and all plates of the period. */
+      platesWithOptions,
+      totalPlates,
+    },
+    options: rows.sort((a, b) => b.plates - a.plates || a.label.localeCompare(b.label)),
+    neverPicked,
+  };
+}

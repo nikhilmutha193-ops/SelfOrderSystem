@@ -6,8 +6,6 @@ import { extractErrorMessage } from "../../../shared/api/client";
 import { MONEY, sheet } from "../../../shared/export/excel";
 import { ExcelButton } from "../../../shared/ui/ExcelButton";
 import {
-  Card,
-  CardHeader,
   EmptyState,
   ErrorText,
   IconButton,
@@ -19,6 +17,7 @@ import {
 import { formatPeriod } from "../period";
 import { hourLabel, hourRangeText, hourSlotLabel } from "../hours";
 import { useDishesByHour } from "../queries";
+import { Section } from "./Collapsible";
 
 const rupee = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const plates = (n: number) => `${n} plate${n === 1 ? "" : "s"}`;
@@ -144,8 +143,16 @@ export function DishesByHour({ from, to, hours }: { from: string; to: string; ho
   const columnTotal = (hour: number) => dishes.reduce((sum, d) => sum + (d.byHour[String(hour)] ?? 0), 0);
 
   return (
-    <Card data-testid="dishes-by-hour">
-      <CardHeader
+    <Section
+      id="me-by-hour"
+      data-testid="dishes-by-hour"
+        summary={
+          report && report.byHour.length
+            ? `${report.totals.quantity} plates of ${report.totals.dishes} dishes · busiest ${hourSlotLabel(
+                report.byHour.reduce((b, h) => (h.quantity > b.quantity ? h : b)).hour
+              )}`
+            : undefined
+        }
         icon={Clock}
         title="Dishes by hour"
         description={
@@ -153,7 +160,6 @@ export function DishesByHour({ from, to, hours }: { from: string; to: string; ho
             ? `Plates of each dish by the hour its KOT went to the kitchen, from paid bills of ${formatPeriod(report.from, report.to)}, ${hourRangeText(report.hours)}. Refunded plates are left out; free plates are counted.`
             : "Plates of each dish by the hour its KOT went to the kitchen."
         }
-        className="mb-3"
         actions={
           <ExcelButton
             fileName={`dishes-by-hour-${from}-to-${to}`}
@@ -196,8 +202,7 @@ export function DishesByHour({ from, to, hours }: { from: string; to: string; ho
             }
           />
         }
-      />
-
+    >
       {query.error ? (
         <ErrorText>{extractErrorMessage(query.error)}</ErrorText>
       ) : !report ? (
@@ -333,6 +338,6 @@ export function DishesByHour({ from, to, hours }: { from: string; to: string; ho
           <p className="text-xs text-slate-500">The highlighted number is the hour each dish sold most.</p>
         </div>
       )}
-    </Card>
+    </Section>
   );
 }

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { DetailBarChart, type ChartBar } from "../../features/analytics/components/DetailBarChart";
+import { CollapseAllButton, CollapseProvider, Section } from "../../features/analytics/components/Collapsible";
 import MenuEngineering from "../../features/analytics/components/MenuEngineering";
 import {
   formatDay,
@@ -190,6 +191,20 @@ function hourBars(sales: SalesData): ChartBar[] {
   });
 }
 
+/** The folded "Revenue by day" line: the best day of the period. */
+function bestDay(sales: SalesData) {
+  const best = sales.byDay.reduce<SalesData["byDay"][number] | null>((b, d) => (!b || d.revenue > b.revenue ? d : b), null);
+  return best && best.revenue > 0 ? `Best day: ${formatDay(best.date)} · ${rupee(best.revenue)}` : undefined;
+}
+
+/** The folded "Orders by hour" line: the hour with the most orders. */
+function busiestHour(sales: SalesData) {
+  const top = sales.byHour.reduce<SalesData["byHour"][number] | null>((b, h) => (!b || h.orders > b.orders ? h : b), null);
+  if (!top || !top.orders) return undefined;
+  const label = (h: number) => `${h % 12 || 12} ${h < 12 ? "am" : "pm"}`;
+  return `Busiest: ${label(top.hour)} to ${label((top.hour + 1) % 24)} · ${top.orders} orders`;
+}
+
 export default function Analytics() {
   const quick = useMemo(() => periodPresets(), []);
   // The last 14 days to begin with; the dates are business dates, both days counted.
@@ -289,6 +304,7 @@ export default function Analytics() {
   usePageTour(tourSteps);
 
   return (
+    <CollapseProvider>
     <Page>
       <PageHeader
         title="Analytics"
@@ -355,7 +371,7 @@ export default function Analytics() {
         </p>
       </Card>
 
-      <div data-tour="analytics-view">
+      <div data-tour="analytics-view" className="flex flex-wrap items-center justify-between gap-2">
         <Tabs
           value={view}
           onChange={(v) => setParams(v === "menu" ? { view: "menu" } : {}, { replace: true })}
@@ -364,6 +380,7 @@ export default function Analytics() {
             { value: "menu", label: "Menu engineering", icon: Lightbulb },
           ]}
         />
+        <CollapseAllButton />
       </div>
 
       {view === "menu" ? (
@@ -382,7 +399,14 @@ export default function Analytics() {
 
           {sales && (
             <>
-              <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3" data-tour="analytics-stats">
+              <Section
+                id="sales-totals"
+                bare
+                title="Totals"
+                summary={`${rupee(sales.totalRevenue)} · ${sales.totalOrders} orders`}
+                data-tour="analytics-stats"
+              >
+              <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3">
                 <StatCard
                   label="Revenue"
                   hint={periodText}
@@ -411,24 +435,31 @@ export default function Analytics() {
                   tone="blue"
                 />
               </div>
+              </Section>
 
               {sales.byDay.length > 1 && (
-                <Card data-tour="analytics-by-day">
-                  <h2 className="mb-4 text-base font-semibold text-slate-900">Revenue by day</h2>
+                <Section
+                  id="sales-by-day"
+                  title="Revenue by day"
+                  summary={bestDay(sales)}
+                  data-tour="analytics-by-day"
+                >
                   <DetailBarChart
                     key={`${sales.from}-${sales.to}`}
                     data={dayChart}
                     valueFormat={rupee}
                     ariaLabel="Revenue by day"
                   />
-                </Card>
+                </Section>
               )}
 
-              <Card data-tour="analytics-day-wise">
-                <h2 className="mb-1 text-base font-semibold text-slate-900">Day wise</h2>
-                <p className="mb-3 text-xs text-slate-500">
-                  Each day of the period, newest first. Revenue is after refunds.
-                </p>
+              <Section
+                id="sales-day-wise"
+                title="Day wise"
+                description="Each day of the period, newest first. Revenue is after refunds."
+                summary={`${dayRows.length} day${dayRows.length === 1 ? "" : "s"} · ${rupee(sales.totalRevenue)} after refunds`}
+                data-tour="analytics-day-wise"
+              >
                 <TableWrap>
                   <div className={dayRows.length > 31 ? "max-h-[28rem] overflow-y-auto" : undefined}>
                     <table className="w-full min-w-[30rem] text-sm">
@@ -481,22 +512,31 @@ export default function Analytics() {
                     </table>
                   </div>
                 </TableWrap>
-              </Card>
+              </Section>
 
-              <Card data-tour="analytics-by-hour">
-                <h2 className="mb-1 text-base font-semibold text-slate-900">Orders by hour (peak times)</h2>
-                <p className="mb-3 text-xs text-slate-500">When orders come in, across the period.</p>
+              <Section
+                id="sales-by-hour"
+                title="Orders by hour (peak times)"
+                description="When orders come in, across the period."
+                summary={busiestHour(sales)}
+                data-tour="analytics-by-hour"
+              >
                 <DetailBarChart
                   key={`${sales.from}-${sales.to}`}
                   data={hourChart}
                   color="var(--color-sky-500)"
                   ariaLabel="Orders by hour"
                 />
-              </Card>
+              </Section>
 
               <div className="grid gap-6 lg:grid-cols-2" data-tour="analytics-mix">
-                <Card>
-                  <h2 className="mb-4 text-base font-semibold text-slate-900">Order type mix</h2>
+                <Section
+                  id="sales-order-types"
+                  title="Order type mix"
+                  summary={sales.byType
+                    .map((t) => `${typeLabel(t.type)} ${sales.totalOrders ? Math.round((t.orders / sales.totalOrders) * 100) : 0}%`)
+                    .join(" · ")}
+                >
                   {sales.byType.length === 0 ? (
                     <p className="text-sm text-slate-400">No data yet.</p>
                   ) : (
@@ -519,10 +559,13 @@ export default function Analytics() {
                       })}
                     </div>
                   )}
-                </Card>
+                </Section>
 
-                <Card>
-                  <h2 className="mb-4 text-base font-semibold text-slate-900">Top dishes</h2>
+                <Section
+                  id="sales-top-dishes"
+                  title="Top dishes"
+                  summary={sales.topDishes[0] ? `Most sold: ${sales.topDishes[0].name} (${sales.topDishes[0].qty})` : undefined}
+                >
                   {sales.topDishes.length === 0 ? (
                     <p className="text-sm text-slate-400">No data yet.</p>
                   ) : (
@@ -545,13 +588,17 @@ export default function Analytics() {
                       </tbody>
                     </table>
                   )}
-                </Card>
+                </Section>
               </div>
             </>
           )}
 
-          <Card data-tour="analytics-prep">
-            <h2 className="mb-1 text-base font-semibold text-slate-900">Preparation time — actual vs estimated</h2>
+          <Section
+            id="sales-prep"
+            title="Preparation time — actual vs estimated"
+            summary={prep && prep.rows.length ? `${prep.rows.length} dish${prep.rows.length === 1 ? "" : "es"} measured` : undefined}
+            data-tour="analytics-prep"
+          >
             <p className="mb-3 text-xs text-slate-500">
               Actual is measured from when {prep?.measuredFrom === "cooking" ? "cooking is started" : "the KOT is generated"} to
               when{" "}
@@ -600,9 +647,10 @@ export default function Analytics() {
                 </table>
               </TableWrap>
             )}
-          </Card>
+          </Section>
         </>
       )}
     </Page>
+    </CollapseProvider>
   );
 }

@@ -2026,6 +2026,41 @@ export interface MenuEngineeringReport {
   dishes: DishInsight[];
 }
 
+/** A dish a customization option was picked with (GET /analytics/menu-engineering/options). */
+export interface OptionDish {
+  key: string;
+  name: string;
+  plates: number;
+  dishPlates: number;
+  sharePercent: number;
+  extra: number;
+}
+
+/** One customization option (group + label) and how it sold. */
+export interface OptionInsight {
+  key: string;
+  group: string;
+  label: string;
+  plates: number;
+  extra: number;
+  priceDelta: number;
+  dishPlates: number;
+  sharePercent: number;
+  orders: number;
+  dishes: OptionDish[];
+}
+
+export interface CustomizationOptionsReport {
+  days: number;
+  from: string;
+  to: string;
+  hours: HourRange | null;
+  totals: { options: number; plates: number; extra: number; platesWithOptions: number; totalPlates: number };
+  options: OptionInsight[];
+  /** Options on today's active dishes that nobody picked in the period. */
+  neverPicked: { key: string; group: string; label: string; priceDelta: number; dishes: string[] }[];
+}
+
 /** A part of the day, from `fromHour`:00 up to (not including) `toHour`:00; it passes midnight when toHour <= fromHour. */
 export interface HourRange {
   fromHour: number;

@@ -1,4 +1,4 @@
-import { CircleHelp, Lightbulb, Puzzle, Star, ThumbsDown, Wrench, type LucideIcon } from "lucide-react";
+import { BookOpen, CircleHelp, Lightbulb, Puzzle, Star, ThumbsDown, Wrench, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type { DishClass, DishInsight, HourRange, MenuEngineeringReport } from "../../../lib/types";
@@ -9,7 +9,6 @@ import {
   Alert,
   Badge,
   Card,
-  CardHeader,
   EmptyState,
   ErrorText,
   Skeleton,
@@ -19,6 +18,8 @@ import {
 import { hourRangeText } from "../hours";
 import { formatPeriod } from "../period";
 import { useMenuEngineering } from "../queries";
+import { Section } from "./Collapsible";
+import { CustomizationOptions } from "./CustomizationOptions";
 import { DishesByHour } from "./DishesByHour";
 import { HourFilter } from "./HourFilter";
 
@@ -56,6 +57,46 @@ const CLASS_INFO: Record<DishClass, { label: string; icon: LucideIcon; tone: Bad
 };
 
 const ORDER: DishClass[] = ["star", "workhorse", "puzzle", "dog"];
+
+/** The longer explanation of each group, for "What do the groups mean?". */
+const CLASS_GUIDE: Record<Exclude<DishClass, "unknown">, { rule: string; meaning: string; actions: string[] }> = {
+  star: {
+    rule: "Popular and above the average profit per plate",
+    meaning: "Guests order them often and each plate earns well. These are the dishes the menu lives on.",
+    actions: [
+      "Keep the recipe, the portion and the quality exactly the same.",
+      "Put them where eyes go first: the top of a category, the landing page, a photo.",
+      "Raise the price only a little at a time; guests already like them.",
+    ],
+  },
+  workhorse: {
+    rule: "Popular but below the average profit per plate",
+    meaning: "Guests love them, but each plate earns less than your average dish.",
+    actions: [
+      "Try a small price rise; popular dishes usually keep selling.",
+      "Look at the recipe cost: a slightly smaller portion or a cheaper ingredient that guests won't notice.",
+      "Pair them with a high-profit side or drink (Goes well with), or a paid add-on.",
+    ],
+  },
+  puzzle: {
+    rule: "Not popular but above the average profit per plate",
+    meaning: "Each plate earns well, but few guests order them.",
+    actions: [
+      "Make them easier to find: move them higher, add a photo and a better description.",
+      "Have staff recommend them, or show them as today's special.",
+      "If the price puts guests off, try a lower one and watch the plates.",
+    ],
+  },
+  dog: {
+    rule: "Not popular and below the average profit per plate",
+    meaning: "Few guests order them and each plate earns little.",
+    actions: [
+      "Rework the recipe and price, or take them off the menu.",
+      "Fewer dishes means a faster kitchen and less wasted stock.",
+      "Keep one only for a reason: a guest favourite, or something other dishes need.",
+    ],
+  },
+};
 const rupee = (n: number) => `₹${n.toFixed(2)}`;
 const rupee0 = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 
@@ -282,6 +323,7 @@ export default function MenuEngineering({ from, to }: { from: string; to: string
     <div className="flex flex-col gap-4">
       <HourFilter value={hours} onChange={setHours} />
       <Classification from={from} to={to} hours={hours} />
+      <CustomizationOptions from={from} to={to} hours={hours} />
       <DishesByHour from={from} to={to} hours={hours} />
     </div>
   );
@@ -315,6 +357,12 @@ function Classification({ from, to, hours }: { from: string; to: string; hours: 
         </Alert>
       )}
 
+      <Section
+        id="me-groups"
+        bare
+        title="Dish groups"
+        summary={ORDER.map((cls) => `${report.counts[cls]} ${CLASS_INFO[cls].label}`).join(" · ")}
+      >
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {ORDER.map((cls) => {
           const info = CLASS_INFO[cls];
@@ -346,21 +394,25 @@ function Classification({ from, to, hours }: { from: string; to: string; hours: 
           );
         })}
       </div>
+      </Section>
 
-      <Card>
-        <CardHeader
+      <ClassGuide report={report} />
+
+      <Section
+        id="me-chart"
           icon={Lightbulb}
           title="Popularity vs profit"
+          summary="Each dot is a dish: plates sold across, profit per plate up"
           description={`Each dot is a dish, from paid bills of the ${report.days === 1 ? "day" : `${report.days} days`} you picked (${formatPeriod(report.from ?? from, report.to ?? to)}${report.hours ? `, ${hourRangeText(report.hours)}` : ""}). Profit per plate is the average selling price minus recipe cost.`}
-        />
+      >
         <QuadrantChart report={report} />
-      </Card>
+      </Section>
 
-      <Card>
-        <CardHeader
+      <Section
+        id="me-dishes"
           title="Every dish"
           description="Sorted by plates sold. Bill-level discounts aren't split across dishes."
-          className="mb-3"
+          summary={`${report.dishes.length} dish${report.dishes.length === 1 ? "" : "es"} · ${report.totals.quantity} plates sold`}
           actions={
             <ExcelButton
               fileName={`menu-engineering-${report.from ?? from}-to-${report.to ?? to}${report.hours ? `-${report.hours.fromHour}h-${report.hours.toHour}h` : ""}`}
@@ -421,7 +473,7 @@ function Classification({ from, to, hours }: { from: string; to: string; hours: 
               ]}
             />
           }
-        />
+      >
         {report.dishes.length === 0 ? (
           <EmptyState icon={CircleHelp} title="No dishes" description="Add dishes to your menu to see them here." />
         ) : (
@@ -437,7 +489,10 @@ function Classification({ from, to, hours }: { from: string; to: string; hours: 
                         {d.quantity} sold · {d.margin == null ? "no recipe" : `${rupee(d.margin)} per plate`}
                       </p>
                     </div>
-                    <Badge tone={info.tone}>{info.label}</Badge>
+                    <div className="flex shrink-0 flex-col items-end gap-1 text-right">
+                      <Badge tone={info.tone}>{info.label}</Badge>
+                      <span className="max-w-40 text-xs text-slate-500">{whyText(d, report)}</span>
+                    </div>
                   </li>
                 );
               })}
@@ -486,6 +541,7 @@ function Classification({ from, to, hours }: { from: string; to: string; hours: 
                           </td>
                           <td>
                             <Badge tone={info.tone}>{info.label}</Badge>
+                            <p className="mt-1 text-xs text-slate-500">{whyText(d, report)}</p>
                           </td>
                         </tr>
                       );
@@ -496,7 +552,105 @@ function Classification({ from, to, hours }: { from: string; to: string; hours: 
             </div>
           </>
         )}
-      </Card>
+      </Section>
     </div>
+  );
+}
+
+/** Why a dish is in its group: its share of the plates against the line, its profit against the average. */
+function whyText(d: DishInsight, report: MenuEngineeringReport) {
+  if (d.class === "unknown") return "Cost per plate not known";
+  const line = report.thresholds.popularityMixPercent;
+  const avg = report.thresholds.avgMargin;
+  const popular = d.popular ? `Popular (${d.mixPercent}% ≥ ${line}%)` : `Not popular (${d.mixPercent}% < ${line}%)`;
+  const diff = avg == null || d.margin == null ? null : Math.round(d.margin - avg);
+  const profit =
+    diff == null ? "" : diff >= 0 ? ` · ₹${diff} above average profit` : ` · ₹${Math.abs(diff)} below average profit`;
+  return popular + profit;
+}
+
+/**
+ * "What do the groups mean?": how a dish is put in a group, with the period's own lines (popular from X% of the
+ * plates, profitable from ₹Y a plate), and what each group means and what to do about it.
+ */
+function ClassGuide({ report }: { report: MenuEngineeringReport }) {
+  const n = report.dishes.length;
+  const line = report.thresholds.popularityMixPercent;
+  const avg = report.thresholds.avgMargin;
+  const equal = n > 0 ? Math.round((100 / n) * 100) / 100 : 0;
+  return (
+    <Section
+      id="me-guide"
+      icon={BookOpen}
+      title="What do Stars, Workhorses, Puzzles and Dogs mean?"
+      summary={`Popular from ${line}% of the plates${avg != null ? ` · profitable from ₹${avg.toFixed(2)} a plate` : ""}`}
+      data-testid="class-guide"
+    >
+        <div className="flex flex-col gap-4 text-sm text-slate-700">
+          <p>
+            Every dish is sorted by two questions, using the paid bills of the period you picked (this is the classic
+            menu engineering method of Kasavana and Smith):
+          </p>
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="rounded-lg bg-slate-50 p-3">
+              <p className="font-semibold text-slate-900">1. Is it popular?</p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                A dish is <strong>popular</strong> when its share of all plates sold is at least 70% of an equal share.
+                {n > 0 ? (
+                  <>
+                    {" "}
+                    With {n} dishes an equal share is {equal}%, so the line is <strong>{line}% of the plates</strong>.
+                  </>
+                ) : null}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-3">
+              <p className="font-semibold text-slate-900">2. Is it profitable?</p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                Profit per plate is the average price it sold for minus its cost per plate (its recipe, or the cost you
+                typed). A dish is <strong>profitable</strong> when that is at least the average over all plates sold
+                {avg != null ? (
+                  <>
+                    : <strong>₹{avg.toFixed(2)} a plate</strong> in this period
+                  </>
+                ) : null}
+                .
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            {ORDER.map((cls) => {
+              const info = CLASS_INFO[cls];
+              const guide = CLASS_GUIDE[cls as Exclude<DishClass, "unknown">];
+              const Icon = info.icon;
+              return (
+                <div key={cls} className="rounded-lg border border-slate-200 p-3">
+                  <div className="flex items-center gap-2">
+                    <Badge tone={info.tone}>
+                      <Icon size={12} aria-hidden="true" />
+                      {info.label}
+                    </Badge>
+                    <span className="text-xs text-slate-500">{report.counts[cls]} in this period</span>
+                  </div>
+                  <p className="mt-2 text-xs font-semibold text-slate-800">{guide.rule}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600">{guide.meaning}</p>
+                  <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-relaxed text-slate-600">
+                    {guide.actions.map((a) => (
+                      <li key={a}>{a}</li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
+          <p className="text-xs leading-relaxed text-slate-500">
+            <strong>Needs a recipe</strong>: a dish with no recipe and no cost of its own can't be judged on profit, so it
+            has no group until one is added under Inventory → Recipes. The lines move with the period and the time of day
+            you pick, so a dish can be a Star at lunch and a Puzzle at dinner. Bill discounts are not shared out over the
+            dishes.
+          </p>
+        </div>
+    </Section>
   );
 }

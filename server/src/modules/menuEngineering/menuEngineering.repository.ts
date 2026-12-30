@@ -27,12 +27,12 @@ export class MenuEngineeringRepository {
 
   soldItems(orderIds: Types.ObjectId[]) {
     return OrderItem.find(this.scoped<IOrderItem>({ orderId: { $in: orderIds }, status: { $ne: "cancelled" } }))
-      .select("orderId foodItemId foodName quantity total complimentary freeQty refundedQty kotPrintedAt createdAt")
+      .select("orderId foodItemId foodName quantity total complimentary freeQty refundedQty modifiers kotPrintedAt createdAt")
       .lean();
   }
 
   foods() {
-    return FoodItem.find(this.scoped<IFoodItem>()).select("name price isActive categoryId comboItems costPrice costMode").lean();
+    return FoodItem.find(this.scoped<IFoodItem>()).select("name price isActive categoryId comboItems costPrice costMode modifierGroups").lean();
   }
 
   categories() {
