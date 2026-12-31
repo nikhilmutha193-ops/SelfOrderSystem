@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import {
@@ -7,6 +7,7 @@ import {
   RequireModule,
 } from "../lib/adminAuth";
 import { useSiteBranding } from "../lib/useSiteBranding";
+import { lazyPage } from "../shared/chunkReload";
 import ErrorBoundary from "../shared/ui/ErrorBoundary";
 import PageLoader from "../shared/ui/PageLoader";
 import RouteProgress from "../shared/ui/RouteProgress";
@@ -15,70 +16,70 @@ import ProtectedRoute from "./ProtectedRoute";
 import { SearchIndexing } from "./SearchIndexing";
 import AppProviders from "./providers";
 
-const Landing = lazy(() => import("../pages/Landing"));
-const TableLogin = lazy(() => import("../pages/customer/TableLogin"));
-const TrackOrder = lazy(() => import("../pages/customer/TrackOrder"));
-const Menu = lazy(() => import("../pages/customer/Menu"));
-const CustomerInvoice = lazy(() => import("../pages/customer/CustomerInvoice"));
+const Landing = lazyPage(() => import("../pages/Landing"));
+const TableLogin = lazyPage(() => import("../pages/customer/TableLogin"));
+const TrackOrder = lazyPage(() => import("../pages/customer/TrackOrder"));
+const Menu = lazyPage(() => import("../pages/customer/Menu"));
+const CustomerInvoice = lazyPage(() => import("../pages/customer/CustomerInvoice"));
 
-const AdminLogin = lazy(() => import("../pages/admin/AdminLogin"));
-const StaffLogin = lazy(() => import("../pages/admin/StaffLogin"));
-const ForgotPassword = lazy(() => import("../pages/admin/ForgotPassword"));
-const AdminLayout = lazy(() => import("../pages/admin/AdminLayout"));
-const Dashboard = lazy(() => import("../features/dashboard/pages/Dashboard"));
-const Categories = lazy(() => import("../pages/admin/Categories"));
-const Subcategories = lazy(() => import("../pages/admin/Subcategories"));
-const FoodItems = lazy(() => import("../pages/admin/FoodItems"));
-const Tables = lazy(() => import("../pages/admin/Tables"));
-const QrCodes = lazy(() => import("../pages/admin/QrCodes"));
-const AdminKot = lazy(() => import("../features/kitchen/pages/AdminKot"));
-const Chefs = lazy(() => import("../pages/admin/Chefs"));
-const Orders = lazy(() => import("../features/orders/pages/Orders"));
-const OrderDetail = lazy(() => import("../features/orders/pages/OrderDetail"));
-const Gst = lazy(() => import("../features/gst/pages/Gst"));
-const Refunds = lazy(() => import("../features/refunds/pages/Refunds"));
-const Invoices = lazy(() => import("../features/orders/pages/Invoices"));
-const Shifts = lazy(() => import("../features/shifts/pages/Shifts"));
-const DayClose = lazy(() => import("../features/shifts/pages/DayClose"));
-const Printing = lazy(() => import("../features/printing/pages/Printing"));
-const Inventory = lazy(() => import("../features/inventory/pages/Inventory"));
-const Customers = lazy(() => import("../features/customers/pages/Customers"));
-const Bookings = lazy(() => import("../features/bookings/pages/Bookings"));
-const PublicBill = lazy(() => import("../features/customers/pages/PublicBill"));
-const Feedback = lazy(() => import("../pages/customer/Feedback"));
-const BookTable = lazy(() => import("../pages/customer/BookTable"));
-const MenuCard = lazy(() => import("../pages/MenuCard"));
-const NewOrder = lazy(() => import("../features/orders/pages/NewOrder"));
-const Pos = lazy(() => import("../features/pos/pages/Pos"));
-const Captain = lazy(() => import("../features/captain/pages/Captain"));
-const InventoryApp = lazy(() => import("../features/inventory/pages/InventoryApp"));
-const Kiosk = lazy(() => import("../features/kiosk/pages/Kiosk"));
-const PickupBoard = lazy(() => import("../features/kiosk/pages/PickupBoard"));
-const KioskAdmin = lazy(() => import("../features/kiosk/pages/KioskAdmin"));
-const Displays = lazy(() => import("../features/displays/pages/Displays"));
-const Staff = lazy(() => import("../features/staff/pages/Staff"));
-const DisplayScreen = lazy(() => import("../features/displays/pages/DisplayScreen"));
-const RestaurantSettings = lazy(
+const AdminLogin = lazyPage(() => import("../pages/admin/AdminLogin"));
+const StaffLogin = lazyPage(() => import("../pages/admin/StaffLogin"));
+const ForgotPassword = lazyPage(() => import("../pages/admin/ForgotPassword"));
+const AdminLayout = lazyPage(() => import("../pages/admin/AdminLayout"));
+const Dashboard = lazyPage(() => import("../features/dashboard/pages/Dashboard"));
+const Categories = lazyPage(() => import("../pages/admin/Categories"));
+const Subcategories = lazyPage(() => import("../pages/admin/Subcategories"));
+const FoodItems = lazyPage(() => import("../pages/admin/FoodItems"));
+const Tables = lazyPage(() => import("../pages/admin/Tables"));
+const QrCodes = lazyPage(() => import("../pages/admin/QrCodes"));
+const AdminKot = lazyPage(() => import("../features/kitchen/pages/AdminKot"));
+const Chefs = lazyPage(() => import("../pages/admin/Chefs"));
+const Orders = lazyPage(() => import("../features/orders/pages/Orders"));
+const OrderDetail = lazyPage(() => import("../features/orders/pages/OrderDetail"));
+const Gst = lazyPage(() => import("../features/gst/pages/Gst"));
+const Refunds = lazyPage(() => import("../features/refunds/pages/Refunds"));
+const Invoices = lazyPage(() => import("../features/orders/pages/Invoices"));
+const Shifts = lazyPage(() => import("../features/shifts/pages/Shifts"));
+const DayClose = lazyPage(() => import("../features/shifts/pages/DayClose"));
+const Printing = lazyPage(() => import("../features/printing/pages/Printing"));
+const Inventory = lazyPage(() => import("../features/inventory/pages/Inventory"));
+const Customers = lazyPage(() => import("../features/customers/pages/Customers"));
+const Bookings = lazyPage(() => import("../features/bookings/pages/Bookings"));
+const PublicBill = lazyPage(() => import("../features/customers/pages/PublicBill"));
+const Feedback = lazyPage(() => import("../pages/customer/Feedback"));
+const BookTable = lazyPage(() => import("../pages/customer/BookTable"));
+const MenuCard = lazyPage(() => import("../pages/MenuCard"));
+const NewOrder = lazyPage(() => import("../features/orders/pages/NewOrder"));
+const Pos = lazyPage(() => import("../features/pos/pages/Pos"));
+const Captain = lazyPage(() => import("../features/captain/pages/Captain"));
+const InventoryApp = lazyPage(() => import("../features/inventory/pages/InventoryApp"));
+const Kiosk = lazyPage(() => import("../features/kiosk/pages/Kiosk"));
+const PickupBoard = lazyPage(() => import("../features/kiosk/pages/PickupBoard"));
+const KioskAdmin = lazyPage(() => import("../features/kiosk/pages/KioskAdmin"));
+const Displays = lazyPage(() => import("../features/displays/pages/Displays"));
+const Staff = lazyPage(() => import("../features/staff/pages/Staff"));
+const DisplayScreen = lazyPage(() => import("../features/displays/pages/DisplayScreen"));
+const RestaurantSettings = lazyPage(
   () => import("../pages/admin/RestaurantSettings"),
 );
-const ChangePassword = lazy(() => import("../pages/admin/ChangePassword"));
-const Team = lazy(() => import("../pages/admin/Team"));
-const Awards = lazy(() => import("../pages/admin/Awards"));
-const Banners = lazy(() => import("../pages/admin/Banners"));
-const Coupons = lazy(() => import("../pages/admin/Coupons"));
-const Reviews = lazy(() => import("../pages/admin/Reviews"));
-const Messages = lazy(() => import("../features/chat/pages/Messages"));
-const Backup = lazy(() => import("../pages/admin/Backup"));
-const Maintenance = lazy(() => import("../pages/admin/Maintenance"));
-const Admins = lazy(() => import("../pages/admin/Admins"));
-const Analytics = lazy(() => import("../pages/admin/Analytics"));
-const AuditLog = lazy(() => import("../features/audit/pages/AuditLog"));
-const SignInCodes = lazy(() => import("../features/otp/pages/SignInCodes"));
-const LandingPageEditor = lazy(() => import("../pages/admin/LandingPage"));
-const NoAccess = lazy(() => import("../pages/admin/NoAccess"));
+const ChangePassword = lazyPage(() => import("../pages/admin/ChangePassword"));
+const Team = lazyPage(() => import("../pages/admin/Team"));
+const Awards = lazyPage(() => import("../pages/admin/Awards"));
+const Banners = lazyPage(() => import("../pages/admin/Banners"));
+const Coupons = lazyPage(() => import("../pages/admin/Coupons"));
+const Reviews = lazyPage(() => import("../pages/admin/Reviews"));
+const Messages = lazyPage(() => import("../features/chat/pages/Messages"));
+const Backup = lazyPage(() => import("../pages/admin/Backup"));
+const Maintenance = lazyPage(() => import("../pages/admin/Maintenance"));
+const Admins = lazyPage(() => import("../pages/admin/Admins"));
+const Analytics = lazyPage(() => import("../pages/admin/Analytics"));
+const AuditLog = lazyPage(() => import("../features/audit/pages/AuditLog"));
+const SignInCodes = lazyPage(() => import("../features/otp/pages/SignInCodes"));
+const LandingPageEditor = lazyPage(() => import("../pages/admin/LandingPage"));
+const NoAccess = lazyPage(() => import("../pages/admin/NoAccess"));
 
-const ChefLogin = lazy(() => import("../pages/chef/ChefLogin"));
-const ChefDashboard = lazy(
+const ChefLogin = lazyPage(() => import("../pages/chef/ChefLogin"));
+const ChefDashboard = lazyPage(
   () => import("../features/kitchen/pages/ChefDashboard"),
 );
 

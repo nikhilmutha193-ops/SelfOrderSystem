@@ -1,4 +1,5 @@
-const VERSION = "v1";
+// v2: drops v1 caches, which could hold index.html saved under an old /assets/ name.
+const VERSION = "v2";
 const SHELL = `shell-${VERSION}`;
 const ASSETS = `assets-${VERSION}`;
 const MAX_ASSETS = 300;
@@ -30,6 +31,8 @@ async function trim(cacheName) {
 
 function store(cacheName, key, response) {
   if (!response || !response.ok || response.type === "opaque") return;
+  // A build file answered with a page (a server that falls back to index.html) is not the file: never keep it.
+  if (cacheName === ASSETS && (response.headers.get("content-type") || "").includes("text/html")) return;
   const copy = response.clone();
   caches.open(cacheName).then((cache) => cache.put(key, copy).then(() => cacheName === ASSETS && trim(ASSETS)));
 }

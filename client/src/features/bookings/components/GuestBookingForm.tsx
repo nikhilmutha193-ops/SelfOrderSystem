@@ -1,8 +1,10 @@
+import { Moon, MoonStar, Sun, Sunrise, Sunset, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { todayIst } from "../../../lib/istDate";
 import type { BookingAvailabilitySlot, BookingSettings } from "../../../lib/types";
 import { api, extractErrorMessage } from "../../../shared/api/client";
+import { groupByDayPart, type DayPartKey, type SlotGroup } from "../dayParts";
 import { formatSlotLabel, type BookingDone } from "../format";
 
 // The guest's own table booking: the website's /book page and the table sign-in page's "Reserve a table for later" use
@@ -21,6 +23,21 @@ const SLOT_NOTE: Record<NonNullable<BookingAvailabilitySlot["reason"]>, string> 
   too_far: "Not open yet",
 };
 
+const DAY_PART_ICON: Record<DayPartKey, LucideIcon> = {
+  sunrise: Sunrise,
+  afternoon: Sun,
+  sunset: Sunset,
+  night: Moon,
+  late: MoonStar,
+};
+
+/** "3 free", or why none of the part's times can be booked ("Fully booked", "Passed"...). */
+function groupNote(group: SlotGroup<BookingAvailabilitySlot>): string {
+  if (group.free > 0) return `${group.free} free`;
+  const reasons = new Set(group.slots.map((s) => s.reason ?? null));
+  const only = reasons.size === 1 ? [...reasons][0] : null;
+  return only ? SLOT_NOTE[only] : "Not available";
+}
 
 /**
  * Date, time, name, mobile, number of guests and a note. Every time of the day is shown; the ones that can't be booked
@@ -46,6 +63,7 @@ export function GuestBookingForm({
   const [party, setParty] = useState(2);
   const [date, setDate] = useState(today);
   const [slot, setSlot] = useState("");
+  const [part, setPart] = useState<DayPartKey | null>(null);
   const [notes, setNotes] = useState("");
   const [slots, setSlots] = useState<BookingAvailabilitySlot[]>([]);
   const [loading, setLoading] = useState(true);
@@ -92,6 +110,9 @@ export function GuestBookingForm({
   }
 
   const free = slots.filter((s) => s.available).length;
+  const groups = groupByDayPart(slots);
+  // Only the chosen part of the day shows its times; until the guest picks one, the first part with a free time.
+  const current = groups.find((g) => g.part.key === part) ?? groups.find((g) => g.free > 0) ?? groups[0];
   const dayNote =
     slots.length > 0 && free === 0
       ? slots.every((s) => s.reason === "too_far")
@@ -118,6 +139,7 @@ export function GuestBookingForm({
             // A new date: the old pick may not exist there, and its times load again.
             setDate(e.target.value || today);
             setSlot("");
+            setPart(null);
             setLoading(true);
           }}
           required
@@ -135,32 +157,72 @@ export function GuestBookingForm({
         ) : (
           <>
             {dayNote && <p className="order-note order-note--info">{dayNote}</p>}
-            <div className="slot-grid" role="group" aria-labelledby="bk-slot-label">
-              {slots.map((s) =>
-                s.available ? (
-                  <button
-                    key={s.slotStart}
-                    type="button"
-                    className={`slot-box${slot === s.slotStart ? " slot-box--active" : ""}`}
-                    aria-pressed={slot === s.slotStart}
-                    onClick={() => setSlot(s.slotStart)}
-                  >
-                    {formatSlotLabel(s.slotStart)}
-                  </button>
-                ) : (
-                  <button
-                    key={s.slotStart}
-                    type="button"
-                    className="slot-box slot-box--off"
-                    disabled
-                    aria-label={`${formatSlotLabel(s.slotStart)}: not available`}
-                  >
-                    {formatSlotLabel(s.slotStart)}
-                    <span className="slot-box__note">{s.reason ? SLOT_NOTE[s.reason] : "Not available"}</span>
-                  </button>
-                )
-              )}
-            </div>
+            {groups.length > 1 && (
+              <div
+                className="daypart-tabs"
+                role="tablist"
+                aria-label="Part of the day"
+                style={{ "--parts": groups.length } as React.CSSProperties}
+              >
+                {groups.map((g) => {
+                  const Icon = DAY_PART_ICON[g.part.key];
+                  const selected = current?.part.key === g.part.key;
+                  return (
+                    <button
+                      key={g.part.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      aria-controls="bk-slot-panel"
+                      className={`daypart-tab daypart-tab--${g.part.key}${selected ? " daypart-tab--active" : ""}${
+                        g.free === 0 ? " daypart-tab--off" : ""
+                      }`}
+                      data-testid={`daypart-tab-${g.part.key}`}
+                      onClick={() => setPart(g.part.key)}
+                    >
+                      <span className="daypart-tab__icon">
+                        <Icon size={18} aria-hidden="true" />
+                      </span>
+                      <span className="daypart-tab__label">{g.part.label}</span>
+                      <span className="daypart-tab__count">{groupNote(g)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {current && (
+              <div id="bk-slot-panel" role="tabpanel" aria-labelledby="bk-slot-label" data-testid="daypart-panel">
+                <p className="daypart-panel__range">
+                  {current.part.label} · {current.part.range}
+                </p>
+                <div className="slot-grid">
+                  {current.slots.map((s) =>
+                    s.available ? (
+                      <button
+                        key={s.slotStart}
+                        type="button"
+                        className={`slot-box${slot === s.slotStart ? " slot-box--active" : ""}`}
+                        aria-pressed={slot === s.slotStart}
+                        onClick={() => setSlot(s.slotStart)}
+                      >
+                        {formatSlotLabel(s.slotStart)}
+                      </button>
+                    ) : (
+                      <button
+                        key={s.slotStart}
+                        type="button"
+                        className="slot-box slot-box--off"
+                        disabled
+                        aria-label={`${formatSlotLabel(s.slotStart)}: not available`}
+                      >
+                        {formatSlotLabel(s.slotStart)}
+                        <span className="slot-box__note">{s.reason ? SLOT_NOTE[s.reason] : "Not available"}</span>
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+            )}
           </>
         )}
       </div>

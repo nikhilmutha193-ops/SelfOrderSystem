@@ -806,6 +806,13 @@ export interface PromoBanner {
   linkUrl?: string;
   sortOrder: number;
   isActive: boolean;
+  /** always: every time the landing page opens; session: once per visit; daily: once a day per device. */
+  showFrequency?: "always" | "session" | "daily";
+  /** Shown only between these (ISO times; null = no limit). */
+  startAt?: string | null;
+  endAt?: string | null;
+  /** Seconds after the page loads before it pops up (0 to 30). */
+  delaySeconds?: number;
 }
 
 export interface Review {

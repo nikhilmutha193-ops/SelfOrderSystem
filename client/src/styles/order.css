@@ -715,6 +715,90 @@
   transform: translateY(-1px);
 }
 
+/* Booking times by the sun (features/bookings/dayParts.ts): a tab per part of the day; only the chosen part's
+   times show under it. */
+.daypart-tabs {
+  display: grid;
+  /* One row whatever the number of parts (--parts is set by the form). */
+  grid-template-columns: repeat(var(--parts, 4), minmax(0, 1fr));
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+.daypart-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-height: 72px;
+  padding: var(--space-2);
+  font: inherit;
+  color: var(--color-text);
+  background-color: var(--color-bg);
+  border: 1.5px solid var(--color-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition:
+    border-color var(--transition),
+    background-color var(--transition);
+}
+.daypart-tab:hover {
+  border-color: var(--color-primary);
+}
+.daypart-tab--active {
+  background-color: var(--color-primary-tint);
+  border-color: var(--color-primary);
+}
+.daypart-tab__icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+}
+.daypart-tab--sunrise .daypart-tab__icon { color: #b45309; background-color: #fef3c7; }
+.daypart-tab--afternoon .daypart-tab__icon { color: #a16207; background-color: #fef9c3; }
+.daypart-tab--sunset .daypart-tab__icon { color: #c2410c; background-color: #ffedd5; }
+.daypart-tab--night .daypart-tab__icon { color: #3730a3; background-color: #e0e7ff; }
+.daypart-tab--late .daypart-tab__icon { color: #e0e7ff; background-color: #312e81; }
+.daypart-tab__label {
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+.daypart-tab__count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-primary);
+}
+.daypart-tab--off .daypart-tab__count,
+.daypart-tab--off .daypart-tab__label {
+  color: var(--color-text-muted, #8a8a8a);
+}
+.daypart-tab--off .daypart-tab__icon {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+@media (max-width: 480px) {
+  .daypart-tabs {
+    gap: 6px;
+  }
+  .daypart-tab {
+    min-height: 66px;
+    padding: 6px 2px;
+  }
+  .daypart-tab__label {
+    font-size: 12px;
+    line-height: 1.2;
+    text-align: center;
+  }
+  .daypart-tab__count {
+    font-size: 10px;
+  }
+}
+.daypart-panel__range {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-xs);
+  color: var(--color-text-muted, #8a8a8a);
+}
 .slot-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));

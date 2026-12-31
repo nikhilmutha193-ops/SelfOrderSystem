@@ -12,6 +12,7 @@ import { Reels } from "../features/landing/site/Reels";
 import { Reviews, type Testimonial } from "../features/landing/site/Reviews";
 import { JaipurScene, KaffiScene, TiffinScene } from "../features/landing/site/Scenes";
 import { Story } from "../features/landing/site/Story";
+import { markOfferShown, pickOffer } from "../features/landing/site/offerPick";
 import { OrderBand, VisitFooter, type Outlet } from "../features/landing/site/Visit";
 import "../features/landing/site/site.css";
 import type { LandingContent, LandingData } from "../lib/types";
@@ -83,22 +84,27 @@ export default function Landing() {
 
   function dismissBanner() {
     setBannerDismissed(true);
-    try {
-      localStorage.setItem("selforder_banner_dismissed_on", new Date().toDateString());
-    } catch {
-      /* ignore */
-    }
   }
 
-  function wasDismissedToday(): boolean {
-    try {
-      return localStorage.getItem("selforder_banner_dismissed_on") === new Date().toDateString();
-    } catch {
-      return false;
-    }
-  }
+  // One offer per visit, taking turns (features/landing/site/offerPick.ts): chosen once the page data arrives, and
+  // shown after its own delay; only then does this device remember it.
+  // Picked once per page load: a second arrival of the data (React's development double run, a refetch) must not
+  // take another turn.
+  const [offer, setOffer] = useState<LandingData["banners"][number] | undefined>(undefined);
+  const offerPicked = useRef(false);
+  useEffect(() => {
+    if (!data || offerPicked.current) return;
+    const next = pickOffer(data.banners ?? []);
+    if (!next) return;
+    const timer = window.setTimeout(() => {
+      offerPicked.current = true;
+      markOfferShown(next);
+      setOffer(next);
+    }, Math.max(0, Math.min(30, next.delaySeconds ?? 0)) * 1000);
+    return () => window.clearTimeout(timer);
+  }, [data]);
 
-  const showBanner = !bannerDismissed && !wasDismissedToday() && !!data?.banners?.[0];
+  const showBanner = !bannerDismissed && !!offer;
   useEffect(() => {
     document.body.classList.toggle("no-scroll", showBanner);
     return () => document.body.classList.remove("no-scroll");
@@ -134,8 +140,8 @@ export default function Landing() {
     return <div className="flex min-h-screen items-center justify-center bg-[#123f22] text-[#fff3cf]">Loading...</div>;
   }
 
-  const { restaurant, team, bestsellers, todaySpecials, banners, reviews, awards, googleReviews = [] } = data;
-  const activeBanner = showBanner ? banners[0] : undefined;
+  const { restaurant, team, bestsellers, todaySpecials, reviews, awards, googleReviews = [] } = data;
+  const activeBanner = showBanner ? offer : undefined;
   const c = data.content as LandingContent | undefined;
   const scenes = { ...DEFAULT_SCENES, ...c?.scenes };
   const logo = restaurant.logoUrl || FALLBACK_LOGO;

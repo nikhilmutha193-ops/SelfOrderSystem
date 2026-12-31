@@ -18,7 +18,7 @@
       "destination": "https://self-order-system-server.vercel.app/uploads/:path*"
     },
     {
-      "source": "/(.*)",
+      "source": "/((?!assets/).*)",
       "destination": "/index.html"
     }
   ]

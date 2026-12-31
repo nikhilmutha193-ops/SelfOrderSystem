@@ -184,7 +184,15 @@ export const getLandingPage = asyncHandler(async (req: Request, res: Response) =
       FoodItem.find({ restaurantId: req.restaurantId, isActive: true, ...ON_LANDING }).sort({ name: 1 }),
       FoodItem.find({ restaurantId: req.restaurantId, isActive: true, isTodaySpecial: true }).sort({ name: 1 }),
       Category.find({ restaurantId: req.restaurantId, isActive: true }).sort({ name: 1 }),
-      PromoBanner.find({ restaurantId: req.restaurantId, isActive: true }).sort({ sortOrder: 1, createdAt: 1 }),
+      // Only the offers whose dates include now (no start = already started, no end = until switched off).
+      PromoBanner.find({
+        restaurantId: req.restaurantId,
+        isActive: true,
+        $and: [
+          { $or: [{ startAt: null }, { startAt: { $lte: new Date() } }] },
+          { $or: [{ endAt: null }, { endAt: { $gt: new Date() } }] },
+        ],
+      }).sort({ sortOrder: 1, createdAt: 1 }),
       Review.find({ restaurantId: req.restaurantId, isApproved: true, source: { $ne: "google" } })
         .sort({ createdAt: -1 })
         .limit(60),
